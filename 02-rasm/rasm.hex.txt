@@ -1,0 +1,805 @@
+# 手写 ELF64 x86-64 rasm（汇编器第一版）
+
+这是一个**不依赖任何编译器/汇编器**、完全靠手工字节写出的 Linux 可执行文件。
+所有机器码都按 x86-64 指令编码规则逐字节写出，没有经过汇编器或编译器生成后转储。
+
+它是自举链里的第一个汇编器 `rasm` 的第一版，当前只支持两种语法元素：
+  - `.u8` / `.u16` / `.u32` / `.u64` 原始数据定义
+  - `//` 开头的单行注释
+
+用法：
+    rasm <输入.rasm> <输出.bin>
+
+`rasm.rasm` 是与之对应的汇编源码：当前语言只有原始数据定义，且 rasm 暂时不具备
+链接 / 生成 ELF 头的功能，所以 `rasm.rasm` 用 `.u8` 原始数据依次给出**整个 ELF 文件**
+（ELF 文件头 + Program header + 机器码 + 只读数据），注释与下面第 3 节一致。
+用 rasm 汇编 `rasm.rasm` 得到的输出与本二进制逐字节相同，可直接运行。
+
+目标平台：Linux, x86-64（ELF64，小端）。
+文件大小：1811 字节（0x713）。
+
+寄存器约定：除“确实是字节的数据”之外，全部使用 64 位寄存器（rax, rcx, rdx,
+rbx, rbp, rsi, rdi）。只有字节级读写和字节操作数使用 8 位形式。
+
+--------------------------------------------------------------------------
+## 完整十六进制转储（每行 16 字节，最后一列是 ASCII）
+
+0000  7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  .ELF............
+0010  02 00 3e 00 01 00 00 00 78 00 40 00 00 00 00 00  ..>.....x.@.....
+0020  40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  @...............
+0030  00 00 00 00 40 00 38 00 01 00 00 00 00 00 00 00  ....@.8.........
+0040  01 00 00 00 07 00 00 00 00 00 00 00 00 00 00 00  ................
+0050  00 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00  ..@.......@.....
+0060  13 07 00 00 00 00 00 00 00 00 22 00 00 00 00 00  ..........".....
+0070  00 10 00 00 00 00 00 00 48 89 e3 48 8b 03 48 83  ........H..H..H.
+0080  f8 03 0f 82 74 00 00 00 48 8b 7b 10 48 8b 43 18  ....t...H.{.H.C.
+0090  48 89 04 25 40 00 61 00 e8 e5 00 00 00 48 85 c0  H..%@.a......H..
+00a0  0f 88 80 00 00 00 48 c7 c3 00 00 41 00 48 89 1c  ......H....A.H..
+00b0  25 10 00 61 00 48 01 c3 48 89 1c 25 20 00 61 00  %..a.H..H..% .a.
+00c0  48 c7 c0 00 00 51 00 48 89 04 25 00 00 61 00 48  H....Q.H..%..a.H
+00d0  c7 c0 00 00 61 00 48 89 04 25 08 00 61 00 e8 92  ....a.H..%..a...
+00e0  01 00 00 48 8b 3c 25 40 00 61 00 e8 2e 01 00 00  ...H.<%@.a......
+00f0  48 31 ff 48 c7 c0 3c 00 00 00 0f 05 48 c7 c7 02  H1.H..<.....H...
+0100  00 00 00 48 c7 c6 f3 06 40 00 48 c7 c2 20 00 00  ...H....@.H.. ..
+0110  00 e8 3a 00 00 00 48 c7 c7 01 00 00 00 48 c7 c0  ..:...H......H..
+0120  3c 00 00 00 0f 05 48 c7 c7 02 00 00 00 48 c7 c6  <.....H......H..
+0130  e7 06 40 00 48 c7 c2 0c 00 00 00 e8 10 00 00 00  ..@.H...........
+0140  48 c7 c7 01 00 00 00 48 c7 c0 3c 00 00 00 0f 05  H......H..<.....
+0150  48 85 d2 0f 84 1d 00 00 00 48 c7 c0 01 00 00 00  H........H......
+0160  0f 05 48 85 c0 0f 8e 0f 00 00 00 48 01 c6 48 29  ..H........H..H)
+0170  c2 e9 da ff ff ff 48 31 c0 c3 48 c7 c0 ff ff ff  ......H1..H.....
+0180  ff c3 48 c7 c0 02 00 00 00 48 31 f6 48 31 d2 0f  ..H......H1.H1..
+0190  05 48 85 c0 0f 88 7c 00 00 00 48 89 c3 48 c7 c0  .H....|...H..H..
+01a0  00 00 41 00 48 89 04 25 48 00 61 00 48 8b 34 25  ..A.H..%H.a.H.4%
+01b0  48 00 61 00 48 c7 c7 00 00 51 00 48 39 fe 0f 83  H.a.H....Q.H9...
+01c0  2a 00 00 00 48 89 fa 48 29 f2 48 89 df 48 31 c0  *...H..H).H..H1.
+01d0  0f 05 48 85 c0 0f 88 2f 00 00 00 0f 84 0d 00 00  ..H..../........
+01e0  00 48 01 04 25 48 00 61 00 e9 be ff ff ff 48 89  .H..%H.a......H.
+01f0  df 48 c7 c0 03 00 00 00 0f 05 48 8b 04 25 48 00  .H........H..%H.
+0200  61 00 48 81 e8 00 00 41 00 c3 48 89 df 48 c7 c0  a.H....A..H..H..
+0210  03 00 00 00 0f 05 48 c7 c0 ff ff ff ff c3 48 c7  ......H.......H.
+0220  c0 02 00 00 00 48 c7 c6 41 02 00 00 48 c7 c2 a4  .....H..A...H...
+0230  01 00 00 0f 05 48 85 c0 0f 88 e8 fe ff ff 48 89  .....H........H.
+0240  c3 48 89 df 48 c7 c6 00 00 51 00 48 8b 14 25 00  .H..H....Q.H..%.
+0250  00 61 00 48 81 ea 00 00 51 00 e8 f1 fe ff ff 48  .a.H....Q......H
+0260  85 c0 0f 88 be fe ff ff 48 89 df 48 c7 c0 03 00  ........H..H....
+0270  00 00 0f 05 c3 48 8b 34 25 10 00 61 00 48 8b 3c  .....H.4%..a.H.<
+0280  25 20 00 61 00 48 39 fe 0f 83 83 00 00 00 e8 7f  % .a.H9.........
+0290  00 00 00 48 8b 34 25 10 00 61 00 48 8b 3c 25 20  ...H.4%..a.H.<% 
+02a0  00 61 00 48 39 fe 0f 83 65 00 00 00 48 0f b6 06  .a.H9...e...H...
+02b0  48 83 f8 0a 0f 84 1e 00 00 00 48 83 f8 2f 0f 84  H.........H../..
+02c0  24 00 00 00 48 83 f8 2e 0f 85 58 fe ff ff e8 05  $...H.....X.....
+02d0  01 00 00 e9 9d ff ff ff 48 ff c6 48 89 34 25 10  ........H..H.4%.
+02e0  00 61 00 e9 8d ff ff ff 48 89 f0 48 83 c0 02 48  .a......H..H...H
+02f0  39 f8 0f 87 2e fe ff ff 48 0f b6 46 01 48 83 f8  9.......H..F.H..
+0300  2f 0f 85 1f fe ff ff e8 57 00 00 00 e9 64 ff ff  /.......W....d..
+0310  ff c3 48 8b 34 25 10 00 61 00 48 8b 3c 25 20 00  ..H.4%..a.H.<% .
+0320  61 00 48 39 fe 0f 83 37 00 00 00 48 0f b6 06 48  a.H9...7...H...H
+0330  83 f8 20 0f 84 19 00 00 00 48 83 f8 09 0f 84 0f  .. ......H......
+0340  00 00 00 48 83 f8 0d 0f 84 05 00 00 00 e9 10 00  ...H............
+0350  00 00 48 ff c6 48 89 34 25 10 00 61 00 e9 b0 ff  ..H..H.4%..a....
+0360  ff ff c3 48 8b 34 25 10 00 61 00 48 8b 3c 25 20  ...H.4%..a.H.<% 
+0370  00 61 00 48 39 fe 0f 83 29 00 00 00 48 0f b6 06  .a.H9...)...H...
+0380  48 83 f8 0a 0f 84 10 00 00 00 48 ff c6 48 89 34  H.........H..H.4
+0390  25 10 00 61 00 e9 c9 ff ff ff 48 ff c6 48 89 34  %..a......H..H.4
+03a0  25 10 00 61 00 c3 48 83 f8 30 0f 82 76 fd ff ff  %..a..H..0..v...
+03b0  48 83 f8 39 0f 86 19 00 00 00 48 83 f8 61 0f 82  H..9......H..a..
+03c0  62 fd ff ff 48 83 f8 66 0f 87 58 fd ff ff 48 83  b...H..f..X...H.
+03d0  e8 57 c3 48 83 e8 30 c3 48 8b 34 25 10 00 61 00  .W.H..0.H.4%..a.
+03e0  48 8b 3c 25 20 00 61 00 48 89 f0 48 83 c0 03 48  H.<% .a.H..H...H
+03f0  39 f8 0f 87 2e fd ff ff 48 0f b6 46 01 48 83 f8  9.......H..F.H..
+0400  75 0f 85 1f fd ff ff 48 0f b6 46 02 48 83 f8 38  u......H..F.H..8
+0410  0f 84 a9 00 00 00 48 89 f0 48 83 c0 04 48 39 f8  ......H..H...H9.
+0420  0f 87 00 fd ff ff 48 0f b6 46 02 48 0f b6 56 03  ......H..F.H..V.
+0430  48 83 f8 31 0f 84 19 00 00 00 48 83 f8 33 0f 84  H..1......H..3..
+0440  33 00 00 00 48 83 f8 36 0f 84 4d 00 00 00 e9 d3  3...H..6..M.....
+0450  fc ff ff 48 83 fa 36 0f 85 c9 fc ff ff 48 c7 c1  ...H..6......H..
+0460  04 00 00 00 48 c7 c5 02 00 00 00 48 89 f0 48 83  ....H......H..H.
+0470  c0 04 e9 5d 00 00 00 48 83 fa 32 0f 85 a5 fc ff  ...]...H..2.....
+0480  ff 48 c7 c1 08 00 00 00 48 c7 c5 04 00 00 00 48  .H......H......H
+0490  89 f0 48 83 c0 04 e9 39 00 00 00 48 83 fa 34 0f  ..H....9...H..4.
+04a0  85 81 fc ff ff 48 c7 c1 10 00 00 00 48 c7 c5 08  .....H......H...
+04b0  00 00 00 48 89 f0 48 83 c0 04 e9 15 00 00 00 48  ...H..H........H
+04c0  c7 c1 02 00 00 00 48 c7 c5 01 00 00 00 48 89 f0  ......H......H..
+04d0  48 83 c0 03 48 89 0c 25 30 00 61 00 48 89 2c 25  H...H..%0.a.H.,%
+04e0  38 00 61 00 48 89 c6 48 39 fe 0f 83 0e 01 00 00  8.a.H..H9.......
+04f0  48 0f b6 06 48 83 f8 0a 0f 84 f4 00 00 00 48 83  H...H.........H.
+0500  f8 2f 0f 84 c5 00 00 00 48 83 f8 20 0f 84 14 00  ./......H.. ....
+0510  00 00 48 83 f8 09 0f 84 0a 00 00 00 48 83 f8 0d  ..H.........H...
+0520  0f 85 00 fc ff ff 48 89 34 25 10 00 61 00 e8 df  ......H.4%..a...
+0530  fd ff ff 48 8b 34 25 10 00 61 00 48 8b 3c 25 20  ...H.4%..a.H.<% 
+0540  00 61 00 48 39 fe 0f 83 b2 00 00 00 48 0f b6 06  .a.H9.......H...
+0550  48 83 f8 0a 0f 84 98 00 00 00 48 83 f8 2f 0f 84  H.........H../..
+0560  69 00 00 00 e8 a6 00 00 00 e9 00 00 00 00 e8 9f  i...............
+0570  fd ff ff 48 8b 34 25 10 00 61 00 48 8b 3c 25 20  ...H.4%..a.H.<% 
+0580  00 61 00 48 39 fe 0f 83 72 00 00 00 48 0f b6 06  .a.H9...r...H...
+0590  48 83 f8 0a 0f 84 58 00 00 00 48 83 f8 2c 0f 84  H.....X...H..,..
+05a0  0f 00 00 00 48 83 f8 2f 0f 84 1f 00 00 00 e9 73  ....H../.......s
+05b0  fb ff ff 48 ff c6 48 89 34 25 10 00 61 00 e8 4f  ...H..H.4%..a..O
+05c0  fd ff ff e8 47 00 00 00 e9 a1 ff ff ff 48 89 f0  ....G........H..
+05d0  48 83 c0 02 48 39 f8 0f 87 49 fb ff ff 48 0f b6  H...H9...I...H..
+05e0  46 01 48 83 f8 2f 0f 85 3a fb ff ff e8 72 fd ff  F.H../..:....r..
+05f0  ff c3 48 ff c6 48 89 34 25 10 00 61 00 c3 48 8b  ..H..H.4%..a..H.
+0600  04 25 20 00 61 00 48 89 04 25 10 00 61 00 c3 48  .% .a.H..%..a..H
+0610  8b 34 25 10 00 61 00 48 8b 3c 25 20 00 61 00 48  .4%..a.H.<% .a.H
+0620  39 fe 0f 83 fe fa ff ff 48 0f b6 06 48 83 f8 30  9.......H...H..0
+0630  0f 85 f0 fa ff ff 48 89 f0 48 83 c0 02 48 39 f8  ......H..H...H9.
+0640  0f 87 e0 fa ff ff 48 0f b6 46 01 48 83 f8 78 0f  ......H..F.H..x.
+0650  85 d1 fa ff ff 48 8b 0c 25 30 00 61 00 48 89 f0  .....H..%0.a.H..
+0660  48 83 c0 02 48 01 c8 48 39 f8 0f 87 b6 fa ff ff  H...H..H9.......
+0670  48 83 c6 02 48 31 d2 48 0f b6 06 e8 26 fd ff ff  H...H1.H....&...
+0680  48 c1 e2 04 48 09 c2 48 ff c6 48 ff c9 0f 85 e4  H...H..H..H.....
+0690  ff ff ff 48 89 34 25 10 00 61 00 48 8b 0c 25 38  ...H.4%..a.H..%8
+06a0  00 61 00 e8 01 00 00 00 c3 48 8b 3c 25 00 00 61  .a.......H.<%..a
+06b0  00 48 8b 04 25 08 00 61 00 48 39 c7 0f 83 64 fa  .H..%..a.H9...d.
+06c0  ff ff 48 89 d0 48 81 e0 ff 00 00 00 88 07 48 ff  ..H..H........H.
+06d0  c7 48 c1 ea 08 48 ff c9 0f 85 d3 ff ff ff 48 89  .H...H........H.
+06e0  3c 25 00 00 61 00 c3 72 61 73 6d 3a 20 65 72 72  <%..a..rasm: err
+06f0  6f 72 0a 75 73 61 67 65 3a 20 72 61 73 6d 20 3c  or.usage: rasm <
+0700  69 6e 2e 72 61 73 6d 3e 20 3c 6f 75 74 2e 62 69  in.rasm> <out.bi
+0710  6e 3e 0a                                         n>.
+
+--------------------------------------------------------------------------
+## 文件布局
+
+偏移        大小      内容
+0x000       64 B      ELF64 文件头 (Ehdr)
+0x040       56 B      Program header (Phdr)，一个 PT_LOAD
+0x078       0x66f B   机器码（_start..emit_bytes，共 1647 字节）
+0x6e7       0x2c B    只读数据：错误提示与用法提示
+0x713       -         文件结尾
+
+整份文件被映射到虚拟地址 0x400000，所以：
+  _start   = 0x400078
+  errmsg   = 0x4006e7
+  usagemsg = 0x4006f3
+
+--------------------------------------------------------------------------
+## 1. ELF64 文件头 (Ehdr, 偏移 0x00, 64 字节)
+
+偏移  字节                            含义
+0x00  7f 45 4c 46                     e_ident 魔数 "\x7fELF"
+0x04  02                              EI_CLASS = 2 (ELFCLASS64)
+0x05  01                              EI_DATA  = 1 (小端)
+0x06  01                              EI_VERSION = 1
+0x07  00                              EI_OSABI = 0 (SysV)
+0x08  00 00 00 00 00 00 00 00         e_ident 其余填充（共 16 字节，到 0x0F）
+0x10  02 00                           e_type = 2 (ET_EXEC)
+0x12  3e 00                           e_machine = 0x3e (EM_X86_64)
+0x14  01 00 00 00                     e_version = 1
+0x18  78 00 40 00 00 00 00 00         e_entry = 0x0000000000400078
+0x20  40 00 00 00 00 00 00 00         e_phoff = 0x40
+0x28  00 00 00 00 00 00 00 00         e_shoff = 0 (没有 section header)
+0x30  00 00 00 00                     e_flags = 0
+0x34  40 00                           e_ehsize = 0x40
+0x36  38 00                           e_phentsize = 0x38
+0x38  01 00                           e_phnum = 1
+0x3a  00 00                           e_shentsize = 0
+0x3c  00 00                           e_shnum = 0
+0x3e  00 00                           e_shstrndx = 0
+
+--------------------------------------------------------------------------
+## 2. Program header (Phdr, 偏移 0x40, 56 字节)
+
+只有一个 PT_LOAD，把整份文件映射到 0x400000，并设成可读可写可执行（RWX）。
+p_memsz 比 p_filesz 大，多出来的部分是内核自动清零的 BSS，里面放输入/输出缓冲区和变量。
+
+偏移  字节                            含义
+0x40  01 00 00 00                     p_type = 1 (PT_LOAD)
+0x44  07 00 00 00                     p_flags = 7 = PF_R(4)|PF_W(2)|PF_X(1)
+0x48  00 00 00 00 00 00 00 00         p_offset = 0
+0x50  00 00 40 00 00 00 00 00         p_vaddr = 0x400000
+0x58  00 00 40 00 00 00 00 00         p_paddr = 0x400000
+0x60  13 07 00 00 00 00 00 00         p_filesz = 0x713 = 1811
+0x68  00 00 22 00 00 00 00 00         p_memsz  = 0x220000
+0x70  00 10 00 00 00 00 00 00         p_align = 0x1000
+
+--------------------------------------------------------------------------
+## 3. ELF 头原始数据与机器码（逐字节、逐指令对照）
+
+说明：
+  - 偏移是**文件偏移**；虚拟地址 = 0x400000 + 文件偏移。
+  - 机器码列按内存中字节顺序列出；指令列是手工编码时对应的 x86-64 指令。
+  - 所有标号、call/jmp/jcc 的目标地址都已算出并填入。
+  - 所有通用数据都用 64 位寄存器；只有字节数据读写用 8 位形式。
+  - 3.1 节是 `rasm.rasm` 开头用 `.u8` 给出的 ELF 头与 Program header 原始数据；
+    3.2 节是其后用 `.u8` 逐条给出的机器码与只读数据。
+  - 标号写法：
+      纯标签直接写名称（如 `p_top:`）
+      函数写成 名称(参数) 的形式（参数为寄存器约定，如 `write_all(rdi=fd, rsi=buf, rdx=len):`）
+      `_start` 是程序入口；函数指被 call 调用、以 ret 返回的子程序
+
+### 3.1 ELF 文件头与 Program header（文件偏移 0x0000..0x0077，120 字节）
+
+以下为 `rasm.rasm` 开头的原始数据定义，字段含义见第 1、2 节：
+
+// ==== ELF64 文件头 (Ehdr, 偏移 0x00, 64 字节) ====
+.u8 0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // e_ident：魔数 "\x7fELF" + EI_CLASS=2(ELFCLASS64) + EI_DATA=1(小端) + EI_VERSION=1 + EI_OSABI=0 + 填充 0
+.u8 0x02, 0x00  // e_type = 2 (ET_EXEC)
+.u8 0x3e, 0x00  // e_machine = 0x3e (EM_X86_64)
+.u8 0x01, 0x00, 0x00, 0x00  // e_version = 1
+.u8 0x78, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00  // e_entry = 0x400078（程序入口）
+.u8 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // e_phoff = 0x40（Program header 偏移）
+.u8 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // e_shoff = 0（没有 section header）
+.u8 0x00, 0x00, 0x00, 0x00  // e_flags = 0
+.u8 0x40, 0x00  // e_ehsize = 0x40
+.u8 0x38, 0x00  // e_phentsize = 0x38
+.u8 0x01, 0x00  // e_phnum = 1
+.u8 0x00, 0x00  // e_shentsize = 0
+.u8 0x00, 0x00  // e_shnum = 0
+.u8 0x00, 0x00  // e_shstrndx = 0
+
+// ==== Program header (Phdr, 偏移 0x40, 56 字节) ====
+.u8 0x01, 0x00, 0x00, 0x00  // p_type = 1 (PT_LOAD)
+.u8 0x07, 0x00, 0x00, 0x00  // p_flags = 7 (PF_R|PF_W|PF_X)
+.u8 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // p_offset = 0
+.u8 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00  // p_vaddr = 0x400000
+.u8 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00  // p_paddr = 0x400000
+.u8 0x13, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // p_filesz = 0x713 = 1811
+.u8 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x00, 0x00  // p_memsz = 0x220000
+.u8 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // p_align = 0x1000
+
+### 3.2 代码与只读数据（文件偏移 0x0078 起）
+
+以下是 `rasm.rasm` 用 `.u8` 逐条给出的机器码（0x0078..0x06e6）与只读数据（第 4 节）：
+
+_start:                                   ; 文件偏移 0x0078 / 虚拟地址 0x400078
+0x0078  48 89 e3                 mov rbx, rsp                         ; rbx = 初始栈指针（指向 argc）
+0x007b  48 8b 03                 mov rax, qword [rbx]                 ; rax = argc
+0x007e  48 83 f8 03              cmp rax, 0x3                         ; 至少需要 2 个参数：输入与输出路径
+0x0082  0f 82 74 00 00 00        jb 0x4000fc                          ; argc < 3 则打印用法并退出
+0x0088  48 8b 7b 10              mov rdi, qword [rbx+16]              ; rdi = argv[1]（输入 .rasm 路径）
+0x008c  48 8b 43 18              mov rax, qword [rbx+24]              ; rax = argv[2]（输出二进制路径）
+0x0090  48 89 04 25 40 00 61 00  mov qword [0x610040], rax            ; 保存输出路径供后面使用
+0x0098  e8 e5 00 00 00           call 0x400182                        ; 把输入文件读入 INBUF，rax=长度
+0x009d  48 85 c0                 test rax, rax                        ; 测试 rax & rax
+0x00a0  0f 88 80 00 00 00        js 0x400126                          ; 读文件失败则报错退出
+0x00a6  48 c7 c3 00 00 41 00     mov rbx, 0x410000                    ; rbx = INBUF
+0x00ad  48 89 1c 25 10 00 61 00  mov qword [0x610010], rbx            ; CUR = INBUF
+0x00b5  48 01 c3                 add rbx, rax                         ; rbx = INBUF + 长度 = 输入结尾
+0x00b8  48 89 1c 25 20 00 61 00  mov qword [0x610020], rbx            ; END = 输入结尾
+0x00c0  48 c7 c0 00 00 51 00     mov rax, 0x510000                    ; rax = OUTBUF
+0x00c7  48 89 04 25 00 00 61 00  mov qword [0x610000], rax            ; OUTPTR = OUTBUF
+0x00cf  48 c7 c0 00 00 61 00     mov rax, 0x610000                    ; rax = OUTBUF + 1 MiB（输出缓冲区上限）
+0x00d6  48 89 04 25 08 00 61 00  mov qword [0x610008], rax            ; OUTEND = 输出缓冲区上限
+0x00de  e8 92 01 00 00           call 0x400275                        ; 解析整个输入，结果写入 OUTBUF
+0x00e3  48 8b 3c 25 40 00 61 00  mov rdi, qword [0x610040]            ; rdi = 输出路径
+0x00eb  e8 2e 01 00 00           call 0x40021e                        ; 把 OUTBUF 写到输出文件
+0x00f0  48 31 ff                 xor rdi, rdi                         ; 退出码 0
+0x00f3  48 c7 c0 3c 00 00 00     mov rax, 0x3c                        ; rax = 60 (sys_exit)
+0x00fa  0f 05                    syscall                              ; exit(0)
+
+usage_exit:                               ; 文件偏移 0x00fc / 虚拟地址 0x4000fc
+0x00fc  48 c7 c7 02 00 00 00     mov rdi, 0x2                         ; fd = 2 (stderr)
+0x0103  48 c7 c6 f3 06 40 00     mov rsi, 0x4006f3                    ; rsi = 用法提示字符串
+0x010a  48 c7 c2 20 00 00 00     mov rdx, 0x20                        ; rdx = 32（用法提示长度）
+0x0111  e8 3a 00 00 00           call 0x400150                        ; 调用 write_all(rdi=fd, rsi=buf, rdx=len)
+0x0116  48 c7 c7 01 00 00 00     mov rdi, 0x1                         ; 退出码 1
+0x011d  48 c7 c0 3c 00 00 00     mov rax, 0x3c                        ; rax = 60 (sys_exit)
+0x0124  0f 05                    syscall                              ; exit(1)
+
+die:                                      ; 文件偏移 0x0126 / 虚拟地址 0x400126
+0x0126  48 c7 c7 02 00 00 00     mov rdi, 0x2                         ; fd = 2 (stderr)
+0x012d  48 c7 c6 e7 06 40 00     mov rsi, 0x4006e7                    ; rsi = 错误提示字符串
+0x0134  48 c7 c2 0c 00 00 00     mov rdx, 0xc                         ; rdx = 12（错误提示长度）
+0x013b  e8 10 00 00 00           call 0x400150                        ; 调用 write_all(rdi=fd, rsi=buf, rdx=len)
+0x0140  48 c7 c7 01 00 00 00     mov rdi, 0x1                         ; 退出码 1
+0x0147  48 c7 c0 3c 00 00 00     mov rax, 0x3c                        ; rax = 60 (sys_exit)
+0x014e  0f 05                    syscall                              ; exit(1)
+
+write_all(rdi=fd, rsi=buf, rdx=len):      ; 文件偏移 0x0150 / 虚拟地址 0x400150
+wa_loop:                                  ; 文件偏移 0x0150 / 虚拟地址 0x400150
+0x0150  48 85 d2                 test rdx, rdx                        ; 测试 rdx & rdx
+0x0153  0f 84 1d 00 00 00        je 0x400176                          ; 若相等/为零则跳转到 wa_done
+0x0159  48 c7 c0 01 00 00 00     mov rax, 0x1                         ; rax = 1 (sys_write)
+0x0160  0f 05                    syscall                              ; write(rdi, rsi, rdx)
+0x0162  48 85 c0                 test rax, rax                        ; 测试 rax & rax
+0x0165  0f 8e 0f 00 00 00        jle 0x40017a                         ; 写失败（<=0）则返回 -1
+0x016b  48 01 c6                 add rsi, rax                         ; rsi += 已写字节数
+0x016e  48 29 c2                 sub rdx, rax                         ; rdx -= 已写字节数
+0x0171  e9 da ff ff ff           jmp 0x400150                         ; 跳转到 wa_loop
+
+wa_done:                                  ; 文件偏移 0x0176 / 虚拟地址 0x400176
+0x0176  48 31 c0                 xor rax, rax                         ; rax = 0（成功）
+0x0179  c3                       ret                                  ; 返回调用者
+
+wa_err:                                   ; 文件偏移 0x017a / 虚拟地址 0x40017a
+0x017a  48 c7 c0 ff ff ff ff     mov rax, -1                          ; rax = -1（失败）
+0x0181  c3                       ret                                  ; 返回调用者
+
+read_all(rdi=path):                       ; 文件偏移 0x0182 / 虚拟地址 0x400182
+0x0182  48 c7 c0 02 00 00 00     mov rax, 0x2                         ; rax = 2 (sys_open)
+0x0189  48 31 f6                 xor rsi, rsi                         ; flags = O_RDONLY
+0x018c  48 31 d2                 xor rdx, rdx                         ; mode = 0
+0x018f  0f 05                    syscall                              ; open(path, O_RDONLY, 0)
+0x0191  48 85 c0                 test rax, rax                        ; 测试 rax & rax
+0x0194  0f 88 7c 00 00 00        js 0x400216                          ; 打开失败返回 -1
+0x019a  48 89 c3                 mov rbx, rax                         ; rbx = fd
+0x019d  48 c7 c0 00 00 41 00     mov rax, 0x410000                    ; rax = INBUF
+0x01a4  48 89 04 25 48 00 61 00  mov qword [0x610048], rax            ; RDPOS = 当前读入位置（初值 INBUF）
+
+read_loop:                                ; 文件偏移 0x01ac / 虚拟地址 0x4001ac
+0x01ac  48 8b 34 25 48 00 61 00  mov rsi, qword [0x610048]            ; rsi = 当前读入位置
+0x01b4  48 c7 c7 00 00 51 00     mov rdi, 0x510000                    ; rdi = INBUF 末尾（INBUF + 1 MiB）
+0x01bb  48 39 fe                 cmp rsi, rdi                         ; 缓冲区满了吗
+0x01be  0f 83 2a 00 00 00        jae 0x4001ee                         ; 满了就结束读取
+0x01c4  48 89 fa                 mov rdx, rdi                         ; rdx = rdi
+0x01c7  48 29 f2                 sub rdx, rsi                         ; rdx = 剩余容量
+0x01ca  48 89 df                 mov rdi, rbx                         ; rdi = fd
+0x01cd  48 31 c0                 xor rax, rax                         ; rax = 0 (sys_read)
+0x01d0  0f 05                    syscall                              ; read(fd, 当前位置, 剩余容量)
+0x01d2  48 85 c0                 test rax, rax                        ; 测试 rax & rax
+0x01d5  0f 88 2f 00 00 00        js 0x40020a                          ; 读出错则关闭并返回 -1
+0x01db  0f 84 0d 00 00 00        je 0x4001ee                          ; 读到 EOF 就结束
+0x01e1  48 01 04 25 48 00 61 00  add qword [0x610048], rax            ; 读入位置 += 读到的字节数
+0x01e9  e9 be ff ff ff           jmp 0x4001ac                         ; 跳转到 read_loop
+
+read_done:                                ; 文件偏移 0x01ee / 虚拟地址 0x4001ee
+0x01ee  48 89 df                 mov rdi, rbx                         ; rdi = fd
+0x01f1  48 c7 c0 03 00 00 00     mov rax, 0x3                         ; rax = 3 (sys_close)
+0x01f8  0f 05                    syscall                              ; close(fd)
+0x01fa  48 8b 04 25 48 00 61 00  mov rax, qword [0x610048]            ; rax = 读入位置
+0x0202  48 81 e8 00 00 41 00     sub rax, 0x410000                    ; rax = 文件长度 = 读入位置 - INBUF
+0x0209  c3                       ret                                  ; 返回调用者
+
+read_fail_close:                          ; 文件偏移 0x020a / 虚拟地址 0x40020a
+0x020a  48 89 df                 mov rdi, rbx                         ; rdi = rbx
+0x020d  48 c7 c0 03 00 00 00     mov rax, 0x3                         ; rax = 3 (sys_close)
+0x0214  0f 05                    syscall                              ; close(fd)
+
+read_fail:                                ; 文件偏移 0x0216 / 虚拟地址 0x400216
+0x0216  48 c7 c0 ff ff ff ff     mov rax, -1                          ; rax = -1（失败）
+0x021d  c3                       ret                                  ; 返回调用者
+
+write_out(rdi=path):                      ; 文件偏移 0x021e / 虚拟地址 0x40021e
+0x021e  48 c7 c0 02 00 00 00     mov rax, 0x2                         ; rax = 2 (sys_open)
+0x0225  48 c7 c6 41 02 00 00     mov rsi, 0x241                       ; flags = O_WRONLY|O_CREAT|O_TRUNC
+0x022c  48 c7 c2 a4 01 00 00     mov rdx, 0x1a4                       ; mode = 0644
+0x0233  0f 05                    syscall                              ; open(path, O_WRONLY|O_CREAT|O_TRUNC, 0644)
+0x0235  48 85 c0                 test rax, rax                        ; 测试 rax & rax
+0x0238  0f 88 e8 fe ff ff        js 0x400126                          ; 打开输出文件失败则报错退出
+0x023e  48 89 c3                 mov rbx, rax                         ; rbx = fd
+0x0241  48 89 df                 mov rdi, rbx                         ; rdi = rbx
+0x0244  48 c7 c6 00 00 51 00     mov rsi, 0x510000                    ; rsi = OUTBUF
+0x024b  48 8b 14 25 00 00 61 00  mov rdx, qword [0x610000]            ; rdx = OUTPTR
+0x0253  48 81 ea 00 00 51 00     sub rdx, 0x510000                    ; rdx = OUTPTR - OUTBUF（输出长度）
+0x025a  e8 f1 fe ff ff           call 0x400150                        ; 调用 write_all(rdi=fd, rsi=buf, rdx=len)
+0x025f  48 85 c0                 test rax, rax                        ; 测试 rax & rax
+0x0262  0f 88 be fe ff ff        js 0x400126                          ; 写文件失败则报错退出
+0x0268  48 89 df                 mov rdi, rbx                         ; rdi = rbx
+0x026b  48 c7 c0 03 00 00 00     mov rax, 0x3                         ; rax = 3 (sys_close)
+0x0272  0f 05                    syscall                              ; close(fd)
+0x0274  c3                       ret                                  ; 返回调用者
+
+parse():                                  ; 文件偏移 0x0275 / 虚拟地址 0x400275
+p_top:                                    ; 文件偏移 0x0275 / 虚拟地址 0x400275
+0x0275  48 8b 34 25 10 00 61 00  mov rsi, qword [0x610010]            ; rsi = CUR
+0x027d  48 8b 3c 25 20 00 61 00  mov rdi, qword [0x610020]            ; rdi = END
+0x0285  48 39 fe                 cmp rsi, rdi                         ; 比较 rsi 与 rdi（rsi-rdi）
+0x0288  0f 83 83 00 00 00        jae 0x400311                         ; CUR >= END 则解析结束
+0x028e  e8 7f 00 00 00           call 0x400312                        ; 跳过行首空白（空格/Tab/CR）
+0x0293  48 8b 34 25 10 00 61 00  mov rsi, qword [0x610010]            ; rsi = [CUR(0x610010)]
+0x029b  48 8b 3c 25 20 00 61 00  mov rdi, qword [0x610020]            ; rdi = [END(0x610020)]
+0x02a3  48 39 fe                 cmp rsi, rdi                         ; 比较 rsi 与 rdi（rsi-rdi）
+0x02a6  0f 83 65 00 00 00        jae 0x400311                         ; 若大于等于(无符号)则跳转到 p_done
+0x02ac  48 0f b6 06              movzx rax, byte [rsi]                ; 取字节 [rsi] 零扩展到 rax
+0x02b0  48 83 f8 0a              cmp rax, 0xa                         ; 是换行吗
+0x02b4  0f 84 1e 00 00 00        je 0x4002d8                          ; 空行：消费换行后继续
+0x02ba  48 83 f8 2f              cmp rax, 0x2f ('/')                  ; 是 '/' 吗
+0x02be  0f 84 24 00 00 00        je 0x4002e8                          ; 可能是注释
+0x02c4  48 83 f8 2e              cmp rax, 0x2e ('.')                  ; 是 '.' 吗
+0x02c8  0f 85 58 fe ff ff        jne 0x400126                         ; 不是指令开头则报错
+0x02ce  e8 05 01 00 00           call 0x4003d8                        ; 解析 .u8/.u16/.u32/.u64 指令
+0x02d3  e9 9d ff ff ff           jmp 0x400275                         ; 跳转到 p_top
+
+p_empty:                                  ; 文件偏移 0x02d8 / 虚拟地址 0x4002d8
+0x02d8  48 ff c6                 inc rsi                              ; rsi++
+0x02db  48 89 34 25 10 00 61 00  mov qword [0x610010], rsi            ; CUR++（跳过换行）
+0x02e3  e9 8d ff ff ff           jmp 0x400275                         ; 跳转到 p_top
+
+p_comment:                                ; 文件偏移 0x02e8 / 虚拟地址 0x4002e8
+0x02e8  48 89 f0                 mov rax, rsi                         ; rax = rsi
+0x02eb  48 83 c0 02              add rax, 0x2                         ; 需要至少 2 个字符 '//'
+0x02ef  48 39 f8                 cmp rax, rdi                         ; 比较 rax 与 rdi（rax-rdi）
+0x02f2  0f 87 2e fe ff ff        ja 0x400126                          ; 行尾孤立 '/' 非法
+0x02f8  48 0f b6 46 01           movzx rax, byte [rsi+1]              ; 取第二个字符
+0x02fd  48 83 f8 2f              cmp rax, 0x2f ('/')                  ; 必须是 '/'
+0x0301  0f 85 1f fe ff ff        jne 0x400126                         ; 不是 '//' 则报错
+0x0307  e8 57 00 00 00           call 0x400363                        ; 跳过整行注释
+0x030c  e9 64 ff ff ff           jmp 0x400275                         ; 跳转到 p_top
+
+p_done:                                   ; 文件偏移 0x0311 / 虚拟地址 0x400311
+0x0311  c3                       ret                                  ; 返回调用者
+
+skip_ws():                                ; 文件偏移 0x0312 / 虚拟地址 0x400312
+sw_loop:                                  ; 文件偏移 0x0312 / 虚拟地址 0x400312
+0x0312  48 8b 34 25 10 00 61 00  mov rsi, qword [0x610010]            ; rsi = [CUR(0x610010)]
+0x031a  48 8b 3c 25 20 00 61 00  mov rdi, qword [0x610020]            ; rdi = [END(0x610020)]
+0x0322  48 39 fe                 cmp rsi, rdi                         ; 比较 rsi 与 rdi（rsi-rdi）
+0x0325  0f 83 37 00 00 00        jae 0x400362                         ; 若大于等于(无符号)则跳转到 sw_done
+0x032b  48 0f b6 06              movzx rax, byte [rsi]                ; 取字节 [rsi] 零扩展到 rax
+0x032f  48 83 f8 20              cmp rax, 0x20 (' ')                  ; 空格
+0x0333  0f 84 19 00 00 00        je 0x400352                          ; 若相等/为零则跳转到 sw_adv
+0x0339  48 83 f8 09              cmp rax, 0x9                         ; Tab
+0x033d  0f 84 0f 00 00 00        je 0x400352                          ; 若相等/为零则跳转到 sw_adv
+0x0343  48 83 f8 0d              cmp rax, 0xd                         ; CR
+0x0347  0f 84 05 00 00 00        je 0x400352                          ; 若相等/为零则跳转到 sw_adv
+0x034d  e9 10 00 00 00           jmp 0x400362                         ; 跳转到 sw_done
+
+sw_adv:                                   ; 文件偏移 0x0352 / 虚拟地址 0x400352
+0x0352  48 ff c6                 inc rsi                              ; rsi++
+0x0355  48 89 34 25 10 00 61 00  mov qword [0x610010], rsi            ; CUR++
+0x035d  e9 b0 ff ff ff           jmp 0x400312                         ; 跳转到 sw_loop
+
+sw_done:                                  ; 文件偏移 0x0362 / 虚拟地址 0x400362
+0x0362  c3                       ret                                  ; 返回调用者
+
+skip_line():                              ; 文件偏移 0x0363 / 虚拟地址 0x400363
+sl_loop:                                  ; 文件偏移 0x0363 / 虚拟地址 0x400363
+0x0363  48 8b 34 25 10 00 61 00  mov rsi, qword [0x610010]            ; rsi = [CUR(0x610010)]
+0x036b  48 8b 3c 25 20 00 61 00  mov rdi, qword [0x610020]            ; rdi = [END(0x610020)]
+0x0373  48 39 fe                 cmp rsi, rdi                         ; 比较 rsi 与 rdi（rsi-rdi）
+0x0376  0f 83 29 00 00 00        jae 0x4003a5                         ; 若大于等于(无符号)则跳转到 sl_done
+0x037c  48 0f b6 06              movzx rax, byte [rsi]                ; 取字节 [rsi] 零扩展到 rax
+0x0380  48 83 f8 0a              cmp rax, 0xa                         ; 换行结束
+0x0384  0f 84 10 00 00 00        je 0x40039a                          ; 若相等/为零则跳转到 sl_nl
+0x038a  48 ff c6                 inc rsi                              ; rsi++
+0x038d  48 89 34 25 10 00 61 00  mov qword [0x610010], rsi            ; CUR++
+0x0395  e9 c9 ff ff ff           jmp 0x400363                         ; 跳转到 sl_loop
+
+sl_nl:                                    ; 文件偏移 0x039a / 虚拟地址 0x40039a
+0x039a  48 ff c6                 inc rsi                              ; rsi++
+0x039d  48 89 34 25 10 00 61 00  mov qword [0x610010], rsi            ; CUR++（跳过换行）
+
+sl_done:                                  ; 文件偏移 0x03a5 / 虚拟地址 0x4003a5
+0x03a5  c3                       ret                                  ; 返回调用者
+
+hex_digit(rax=char):                      ; 文件偏移 0x03a6 / 虚拟地址 0x4003a6
+0x03a6  48 83 f8 30              cmp rax, 0x30 ('0')                  ; 比较 rax 与 0x30 ('0')
+0x03aa  0f 82 76 fd ff ff        jb 0x400126                          ; 若小于(无符号)则跳转到 die
+0x03b0  48 83 f8 39              cmp rax, 0x39 ('9')                  ; 比较 rax 与 0x39 ('9')
+0x03b4  0f 86 19 00 00 00        jbe 0x4003d3                         ; 若小于等于(无符号)则跳转到 hd_digit
+0x03ba  48 83 f8 61              cmp rax, 0x61 ('a')                  ; 比较 rax 与 0x61 ('a')
+0x03be  0f 82 62 fd ff ff        jb 0x400126                          ; 若小于(无符号)则跳转到 die
+0x03c4  48 83 f8 66              cmp rax, 0x66 ('f')                  ; 比较 rax 与 0x66 ('f')
+0x03c8  0f 87 58 fd ff ff        ja 0x400126                          ; 若大于(无符号)则跳转到 die
+0x03ce  48 83 e8 57              sub rax, 0x57 ('W')                  ; 'a'-'f' -> 10..15
+0x03d2  c3                       ret                                  ; 返回调用者
+
+hd_digit:                                 ; 文件偏移 0x03d3 / 虚拟地址 0x4003d3
+0x03d3  48 83 e8 30              sub rax, 0x30 ('0')                  ; '0'-'9' -> 0..9
+0x03d7  c3                       ret                                  ; 返回调用者
+
+parse_directive():                        ; 文件偏移 0x03d8 / 虚拟地址 0x4003d8
+0x03d8  48 8b 34 25 10 00 61 00  mov rsi, qword [0x610010]            ; rsi = 指令起始 '.'
+0x03e0  48 8b 3c 25 20 00 61 00  mov rdi, qword [0x610020]            ; rdi = END
+0x03e8  48 89 f0                 mov rax, rsi                         ; rax = rsi
+0x03eb  48 83 c0 03              add rax, 0x3                         ; 需要访问 +0,+1,+2 三个字节
+0x03ef  48 39 f8                 cmp rax, rdi                         ; 比较 rax 与 rdi（rax-rdi）
+0x03f2  0f 87 2e fd ff ff        ja 0x400126                          ; 长度不足则报错
+0x03f8  48 0f b6 46 01           movzx rax, byte [rsi+1]              ; 取第 2 个字符
+0x03fd  48 83 f8 75              cmp rax, 0x75 ('u')                  ; 必须是 'u'
+0x0401  0f 85 1f fd ff ff        jne 0x400126                         ; 若不相等/非零则跳转到 die
+0x0407  48 0f b6 46 02           movzx rax, byte [rsi+2]              ; 取第 3 个字符
+0x040c  48 83 f8 38              cmp rax, 0x38 ('8')                  ; 比较 rax 与 0x38 ('8')
+0x0410  0f 84 a9 00 00 00        je 0x4004bf                          ; .u8
+0x0416  48 89 f0                 mov rax, rsi                         ; rax = rsi
+0x0419  48 83 c0 04              add rax, 0x4                         ; 其余为 4 字符指令，需要 +3 字节存在
+0x041d  48 39 f8                 cmp rax, rdi                         ; 比较 rax 与 rdi（rax-rdi）
+0x0420  0f 87 00 fd ff ff        ja 0x400126                          ; 长度不足则报错
+0x0426  48 0f b6 46 02           movzx rax, byte [rsi+2]              ; 取字节 [rsi+2] 零扩展到 rax
+0x042b  48 0f b6 56 03           movzx rdx, byte [rsi+3]              ; 取第 4 个字符
+0x0430  48 83 f8 31              cmp rax, 0x31 ('1')                  ; 比较 rax 与 0x31 ('1')
+0x0434  0f 84 19 00 00 00        je 0x400453                          ; 若相等/为零则跳转到 pd_chk16
+0x043a  48 83 f8 33              cmp rax, 0x33 ('3')                  ; 比较 rax 与 0x33 ('3')
+0x043e  0f 84 33 00 00 00        je 0x400477                          ; 若相等/为零则跳转到 pd_chk32
+0x0444  48 83 f8 36              cmp rax, 0x36 ('6')                  ; 比较 rax 与 0x36 ('6')
+0x0448  0f 84 4d 00 00 00        je 0x40049b                          ; 若相等/为零则跳转到 pd_chk64
+0x044e  e9 d3 fc ff ff           jmp 0x400126                         ; 跳转到 die
+
+pd_chk16:                                 ; 文件偏移 0x0453 / 虚拟地址 0x400453
+0x0453  48 83 fa 36              cmp rdx, 0x36 ('6')                  ; 比较 rdx 与 0x36 ('6')
+0x0457  0f 85 c9 fc ff ff        jne 0x400126                         ; 必须是 .u16
+0x045d  48 c7 c1 04 00 00 00     mov rcx, 0x4                         ; 4 位十六进制数字
+0x0464  48 c7 c5 02 00 00 00     mov rbp, 0x2                         ; 2 字节宽
+0x046b  48 89 f0                 mov rax, rsi                         ; rax = rsi
+0x046e  48 83 c0 04              add rax, 0x4                         ; rax += 0x4
+0x0472  e9 5d 00 00 00           jmp 0x4004d4                         ; 跳转到 pd_have
+
+pd_chk32:                                 ; 文件偏移 0x0477 / 虚拟地址 0x400477
+0x0477  48 83 fa 32              cmp rdx, 0x32 ('2')                  ; 比较 rdx 与 0x32 ('2')
+0x047b  0f 85 a5 fc ff ff        jne 0x400126                         ; 必须是 .u32
+0x0481  48 c7 c1 08 00 00 00     mov rcx, 0x8                         ; 8 位十六进制数字
+0x0488  48 c7 c5 04 00 00 00     mov rbp, 0x4                         ; 4 字节宽
+0x048f  48 89 f0                 mov rax, rsi                         ; rax = rsi
+0x0492  48 83 c0 04              add rax, 0x4                         ; rax += 0x4
+0x0496  e9 39 00 00 00           jmp 0x4004d4                         ; 跳转到 pd_have
+
+pd_chk64:                                 ; 文件偏移 0x049b / 虚拟地址 0x40049b
+0x049b  48 83 fa 34              cmp rdx, 0x34 ('4')                  ; 比较 rdx 与 0x34 ('4')
+0x049f  0f 85 81 fc ff ff        jne 0x400126                         ; 必须是 .u64
+0x04a5  48 c7 c1 10 00 00 00     mov rcx, 0x10                        ; 16 位十六进制数字
+0x04ac  48 c7 c5 08 00 00 00     mov rbp, 0x8                         ; 8 字节宽
+0x04b3  48 89 f0                 mov rax, rsi                         ; rax = rsi
+0x04b6  48 83 c0 04              add rax, 0x4                         ; rax += 0x4
+0x04ba  e9 15 00 00 00           jmp 0x4004d4                         ; 跳转到 pd_have
+
+pd_is8:                                   ; 文件偏移 0x04bf / 虚拟地址 0x4004bf
+0x04bf  48 c7 c1 02 00 00 00     mov rcx, 0x2                         ; 2 位十六进制数字
+0x04c6  48 c7 c5 01 00 00 00     mov rbp, 0x1                         ; 1 字节宽
+0x04cd  48 89 f0                 mov rax, rsi                         ; rax = rsi
+0x04d0  48 83 c0 03              add rax, 0x3                         ; rax += 0x3
+
+pd_have:                                  ; 文件偏移 0x04d4 / 虚拟地址 0x4004d4
+0x04d4  48 89 0c 25 30 00 61 00  mov qword [0x610030], rcx            ; DIGITS = 每组十六进制位数
+0x04dc  48 89 2c 25 38 00 61 00  mov qword [0x610038], rbp            ; WIDTH = 每组输出字节数
+0x04e4  48 89 c6                 mov rsi, rax                         ; rsi = 指令名之后的字符
+0x04e7  48 39 fe                 cmp rsi, rdi                         ; 比较 rsi 与 rdi（rsi-rdi）
+0x04ea  0f 83 0e 01 00 00        jae 0x4005fe                         ; 直接到文件末尾：0 个值
+0x04f0  48 0f b6 06              movzx rax, byte [rsi]                ; 取字节 [rsi] 零扩展到 rax
+0x04f4  48 83 f8 0a              cmp rax, 0xa                         ; 换行
+0x04f8  0f 84 f4 00 00 00        je 0x4005f2                          ; 0 个值
+0x04fe  48 83 f8 2f              cmp rax, 0x2f ('/')                  ; 注释
+0x0502  0f 84 c5 00 00 00        je 0x4005cd                          ; 若相等/为零则跳转到 pd_comment
+0x0508  48 83 f8 20              cmp rax, 0x20 (' ')                  ; 空格
+0x050c  0f 84 14 00 00 00        je 0x400526                          ; 若相等/为零则跳转到 pd_wsok
+0x0512  48 83 f8 09              cmp rax, 0x9                         ; Tab
+0x0516  0f 84 0a 00 00 00        je 0x400526                          ; 若相等/为零则跳转到 pd_wsok
+0x051c  48 83 f8 0d              cmp rax, 0xd                         ; CR
+0x0520  0f 85 00 fc ff ff        jne 0x400126                         ; 指令名后必须是空白或行尾
+
+pd_wsok:                                  ; 文件偏移 0x0526 / 虚拟地址 0x400526
+0x0526  48 89 34 25 10 00 61 00  mov qword [0x610010], rsi            ; CUR = 指令名后位置
+0x052e  e8 df fd ff ff           call 0x400312                        ; 跳过指令后的空白
+0x0533  48 8b 34 25 10 00 61 00  mov rsi, qword [0x610010]            ; rsi = [CUR(0x610010)]
+0x053b  48 8b 3c 25 20 00 61 00  mov rdi, qword [0x610020]            ; rdi = [END(0x610020)]
+0x0543  48 39 fe                 cmp rsi, rdi                         ; 比较 rsi 与 rdi（rsi-rdi）
+0x0546  0f 83 b2 00 00 00        jae 0x4005fe                         ; 到达文件末尾：空指令结束
+0x054c  48 0f b6 06              movzx rax, byte [rsi]                ; 取字节 [rsi] 零扩展到 rax
+0x0550  48 83 f8 0a              cmp rax, 0xa                         ; 换行
+0x0554  0f 84 98 00 00 00        je 0x4005f2                          ; 允许 0 个值
+0x055a  48 83 f8 2f              cmp rax, 0x2f ('/')                  ; 注释
+0x055e  0f 84 69 00 00 00        je 0x4005cd                          ; 若相等/为零则跳转到 pd_comment
+0x0564  e8 a6 00 00 00           call 0x40060f                        ; 解析一个值并输出
+0x0569  e9 00 00 00 00           jmp 0x40056e                         ; 跳转到 pd_after_value
+
+pd_after_value:                           ; 文件偏移 0x056e / 虚拟地址 0x40056e
+0x056e  e8 9f fd ff ff           call 0x400312                        ; 调用 skip_ws()
+0x0573  48 8b 34 25 10 00 61 00  mov rsi, qword [0x610010]            ; rsi = [CUR(0x610010)]
+0x057b  48 8b 3c 25 20 00 61 00  mov rdi, qword [0x610020]            ; rdi = [END(0x610020)]
+0x0583  48 39 fe                 cmp rsi, rdi                         ; 比较 rsi 与 rdi（rsi-rdi）
+0x0586  0f 83 72 00 00 00        jae 0x4005fe                         ; 若大于等于(无符号)则跳转到 pd_enddir
+0x058c  48 0f b6 06              movzx rax, byte [rsi]                ; 取字节 [rsi] 零扩展到 rax
+0x0590  48 83 f8 0a              cmp rax, 0xa                         ; 比较 rax 与 0xa
+0x0594  0f 84 58 00 00 00        je 0x4005f2                          ; 若相等/为零则跳转到 pd_eol
+0x059a  48 83 f8 2c              cmp rax, 0x2c (',')                  ; 逗号后应跟下一个值
+0x059e  0f 84 0f 00 00 00        je 0x4005b3                          ; 若相等/为零则跳转到 pd_comma
+0x05a4  48 83 f8 2f              cmp rax, 0x2f ('/')                  ; 行内注释
+0x05a8  0f 84 1f 00 00 00        je 0x4005cd                          ; 若相等/为零则跳转到 pd_comment
+0x05ae  e9 73 fb ff ff           jmp 0x400126                         ; 跳转到 die
+
+pd_comma:                                 ; 文件偏移 0x05b3 / 虚拟地址 0x4005b3
+0x05b3  48 ff c6                 inc rsi                              ; rsi++
+0x05b6  48 89 34 25 10 00 61 00  mov qword [0x610010], rsi            ; CUR++（跳过逗号）
+0x05be  e8 4f fd ff ff           call 0x400312                        ; 调用 skip_ws()
+0x05c3  e8 47 00 00 00           call 0x40060f                        ; 逗号后必须还有值
+0x05c8  e9 a1 ff ff ff           jmp 0x40056e                         ; 跳转到 pd_after_value
+
+pd_comment:                               ; 文件偏移 0x05cd / 虚拟地址 0x4005cd
+0x05cd  48 89 f0                 mov rax, rsi                         ; rax = rsi
+0x05d0  48 83 c0 02              add rax, 0x2                         ; rax += 0x2
+0x05d4  48 39 f8                 cmp rax, rdi                         ; 比较 rax 与 rdi（rax-rdi）
+0x05d7  0f 87 49 fb ff ff        ja 0x400126                          ; 若大于(无符号)则跳转到 die
+0x05dd  48 0f b6 46 01           movzx rax, byte [rsi+1]              ; 取字节 [rsi+1] 零扩展到 rax
+0x05e2  48 83 f8 2f              cmp rax, 0x2f ('/')                  ; 比较 rax 与 0x2f ('/')
+0x05e6  0f 85 3a fb ff ff        jne 0x400126                         ; 若不相等/非零则跳转到 die
+0x05ec  e8 72 fd ff ff           call 0x400363                        ; 跳过本行注释
+0x05f1  c3                       ret                                  ; 返回调用者
+
+pd_eol:                                   ; 文件偏移 0x05f2 / 虚拟地址 0x4005f2
+0x05f2  48 ff c6                 inc rsi                              ; rsi++
+0x05f5  48 89 34 25 10 00 61 00  mov qword [0x610010], rsi            ; CUR++（跳过换行）
+0x05fd  c3                       ret                                  ; 返回调用者
+
+pd_enddir:                                ; 文件偏移 0x05fe / 虚拟地址 0x4005fe
+0x05fe  48 8b 04 25 20 00 61 00  mov rax, qword [0x610020]            ; rax = END
+0x0606  48 89 04 25 10 00 61 00  mov qword [0x610010], rax            ; CUR = END（消费到文件末尾）
+0x060e  c3                       ret                                  ; 返回调用者
+
+parse_value():                            ; 文件偏移 0x060f / 虚拟地址 0x40060f
+0x060f  48 8b 34 25 10 00 61 00  mov rsi, qword [0x610010]            ; rsi = [CUR(0x610010)]
+0x0617  48 8b 3c 25 20 00 61 00  mov rdi, qword [0x610020]            ; rdi = [END(0x610020)]
+0x061f  48 39 fe                 cmp rsi, rdi                         ; 比较 rsi 与 rdi（rsi-rdi）
+0x0622  0f 83 fe fa ff ff        jae 0x400126                         ; 若大于等于(无符号)则跳转到 die
+0x0628  48 0f b6 06              movzx rax, byte [rsi]                ; 取字节 [rsi] 零扩展到 rax
+0x062c  48 83 f8 30              cmp rax, 0x30 ('0')                  ; 值必须以 '0' 开头
+0x0630  0f 85 f0 fa ff ff        jne 0x400126                         ; 若不相等/非零则跳转到 die
+0x0636  48 89 f0                 mov rax, rsi                         ; rax = rsi
+0x0639  48 83 c0 02              add rax, 0x2                         ; 需要 '0x' 两个字符
+0x063d  48 39 f8                 cmp rax, rdi                         ; 比较 rax 与 rdi（rax-rdi）
+0x0640  0f 87 e0 fa ff ff        ja 0x400126                          ; 若大于(无符号)则跳转到 die
+0x0646  48 0f b6 46 01           movzx rax, byte [rsi+1]              ; 取字节 [rsi+1] 零扩展到 rax
+0x064b  48 83 f8 78              cmp rax, 0x78 ('x')                  ; 第二个字符必须是 'x'
+0x064f  0f 85 d1 fa ff ff        jne 0x400126                         ; 若不相等/非零则跳转到 die
+0x0655  48 8b 0c 25 30 00 61 00  mov rcx, qword [0x610030]            ; rcx = 需要的十六进制位数
+0x065d  48 89 f0                 mov rax, rsi                         ; rax = rsi
+0x0660  48 83 c0 02              add rax, 0x2                         ; rax += 0x2
+0x0664  48 01 c8                 add rax, rcx                         ; 数字区末尾位置
+0x0667  48 39 f8                 cmp rax, rdi                         ; 比较 rax 与 rdi（rax-rdi）
+0x066a  0f 87 b6 fa ff ff        ja 0x400126                          ; 剩余字符不足以容纳数字
+0x0670  48 83 c6 02              add rsi, 0x2                         ; rsi 指向第一个十六进制数字
+0x0674  48 31 d2                 xor rdx, rdx                         ; rdx = 累加值 0
+
+pv_scan:                                  ; 文件偏移 0x0677 / 虚拟地址 0x400677
+0x0677  48 0f b6 06              movzx rax, byte [rsi]                ; 取字节 [rsi] 零扩展到 rax
+0x067b  e8 26 fd ff ff           call 0x4003a6                        ; 转成 0..15，非法则报错
+0x0680  48 c1 e2 04              shl rdx, 4                           ; rdx <<= 4
+0x0684  48 09 c2                 or rdx, rax                          ; rdx |= 数字
+0x0687  48 ff c6                 inc rsi                              ; rsi++
+0x068a  48 ff c9                 dec rcx                              ; rcx--
+0x068d  0f 85 e4 ff ff ff        jne 0x400677                         ; 若不相等/非零则跳转到 pv_scan
+0x0693  48 89 34 25 10 00 61 00  mov qword [0x610010], rsi            ; CUR = 值之后位置
+0x069b  48 8b 0c 25 38 00 61 00  mov rcx, qword [0x610038]            ; rcx = 输出字节数
+0x06a3  e8 01 00 00 00           call 0x4006a9                        ; 把 rdx 按小端输出 rcx 个字节
+0x06a8  c3                       ret                                  ; 返回调用者
+
+emit_bytes(rdx=value, rcx=width):         ; 文件偏移 0x06a9 / 虚拟地址 0x4006a9
+0x06a9  48 8b 3c 25 00 00 61 00  mov rdi, qword [0x610000]            ; rdi = OUTPTR
+
+eb_loop:                                  ; 文件偏移 0x06b1 / 虚拟地址 0x4006b1
+0x06b1  48 8b 04 25 08 00 61 00  mov rax, qword [0x610008]            ; rax = 输出缓冲区上限
+0x06b9  48 39 c7                 cmp rdi, rax                         ; 比较 rdi 与 rax（rdi-rax）
+0x06bc  0f 83 64 fa ff ff        jae 0x400126                         ; 输出超过 1 MiB 则报错
+0x06c2  48 89 d0                 mov rax, rdx                         ; rax = rdx
+0x06c5  48 81 e0 ff 00 00 00     and rax, 0xff                        ; 取最低字节
+0x06cc  88 07                    mov byte [rdi], al                   ; 写入该字节
+0x06ce  48 ff c7                 inc rdi                              ; rdi++
+0x06d1  48 c1 ea 08              shr rdx, 8                           ; 右移 8 位，处理下一个字节
+0x06d5  48 ff c9                 dec rcx                              ; rcx--
+0x06d8  0f 85 d3 ff ff ff        jne 0x4006b1                         ; 若不相等/非零则跳转到 eb_loop
+0x06de  48 89 3c 25 00 00 61 00  mov qword [0x610000], rdi            ; OUTPTR 更新到新位置
+0x06e6  c3                       ret                                  ; 返回调用者
+
+--------------------------------------------------------------------------
+## 4. 只读数据（字符串）
+
+符号        文件偏移   虚拟地址   字节数   内容
+errmsg      0x06e7    0x4006e7    12     "rasm: error\n"
+usagemsg    0x06f3    0x4006f3    32     "usage: rasm <in.rasm> <out.bin>\n"
+
+--------------------------------------------------------------------------
+## 5. BSS（运行时内存，文件里不出现）
+
+地址        符号      大小     用途
+0x410000    INBUF     1 MiB    输入文件缓冲区（0x410000..0x50FFFF）
+0x510000    OUTBUF    1 MiB    输出缓冲区（0x510000..0x60FFFF）
+0x610000    OUTPTR    8        当前输出写指针（指向 OUTBUF 内）
+0x610008    OUTEND    8        输出缓冲区上限（OUTBUF + 1 MiB）
+0x610010    CUR       8        当前解析位置指针
+0x610020    END       8        输入数据结尾指针
+0x610030    DIGITS    8        每个值需要的十六进制位数（2/4/8/16）
+0x610038    WIDTH     8        每个值输出的字节数（1/2/4/8）
+0x610040    OUTPATH   8        输出文件路径指针（argv[2]）
+0x610048    RDPOS     8        当前读入位置指针
+
+--------------------------------------------------------------------------
+## 6. 代码结构（相对 _start=0x400078 的偏移）
+
+偏移       符号                                    作用
+0x0000   _start:                               程序入口：解析命令行参数，读入源文件，调用 parse，最后写输出文件
+0x0084   usage_exit:                           打印 usage 到 stderr 并以状态 1 退出
+0x00ae   die:                                  打印 "rasm: error\n" 到 stderr 并以状态 1 退出
+0x00d8   write_all(rdi=fd, rsi=buf, rdx=len):  循环 write(fd, buf, len)，处理部分写；返回 0 成功 / -1 失败
+0x010a   read_all(rdi=path):                   打开文件并把全部内容读入 INBUF，返回读到的字节数（失败 -1）
+0x01a6   write_out(rdi=path):                  创建/截断输出文件并写出 OUTBUF[0..OUTPTR)，失败则 die
+0x01fd   parse():                              主解析循环：按行处理空白、注释与 .u8/.u16/.u32/.u64 指令
+0x029a   skip_ws():                            跳过空格/Tab/CR
+0x02eb   skip_line():                          跳过当前行直到并包含换行
+0x032e   hex_digit(rax=char):                  把 rax 中的一个小写十六进制字符转为 0..15，非法则 die
+0x0360   parse_directive():                    解析一条 .u8/.u16/.u32/.u64 指令并逐个输出值
+0x0597   parse_value():                        解析一个 0x.... 值（指定位宽）并调用 emit_bytes 输出
+0x0631   emit_bytes(rdx=value, rcx=width):     把 rdx 的值按小端序写出 rcx 个字节到 OUTBUF，检查 1 MiB 上限
+0x066f   errmsg                                只读字符串 "rasm: error\n"
+0x067b   usagemsg                              只读字符串 "usage: rasm <in.rasm> <out.bin>\n"
+
+用到的 Linux 系统调用：
+  rax=0  read(fd, buf, len)         读取输入文件
+  rax=1  write(fd, buf, len)        写 stderr（错误/用法）或输出文件
+  rax=2  open(path, flags, mode)    输入 O_RDONLY；输出 O_WRONLY|O_CREAT|O_TRUNC, 0644
+  rax=3  close(fd)
+  rax=60 exit(code)
+
+--------------------------------------------------------------------------
+## 7. 手工编码说明
+
+全部通用操作使用 64 位寄存器 + REX.W（0x48）前缀。
+
+主要字节形式（/r=ModRM，id=imm32，ib=imm8）：
+
+  48 31 /r             xor r/m64, r64
+  48 89 /r             mov r/m64, r64
+  48 C7 /0 id          mov r/m64, sign-extended imm32（-1 即 ff ff ff ff）
+  48 8B /r             mov r64, r/m64（mod 位选择 [reg] / [reg+disp8] / [reg+disp32]）
+  48 89 /r             反向的 mov [reg+disp], r64
+  48 89 04+25 id       mov [disp32], rax（其他寄存器改 ModRM 的 reg 位）
+  48 8B 04+25 id       mov rax, [disp32]（其他寄存器改 reg 位）
+  48 01/29/09/39/85 /r add / sub / or / cmp / test r/m64, r64
+  48 81 /n id, 48 83 /n ib  立即数算术与比较（add=0,or=1,and=4,sub=5,cmp=7）
+  48 C1 /4 ib / /5 ib  shl / shr r64, imm8
+  48 FF /0, 48 FF /1   inc r64 / dec r64
+  48 0F B6 /r          movzx r64, r/m8（读入一个字节并零扩展到 64 位）
+  88 /r                mov r/m8, r8（写一个字节）
+  C6 /0 ib             mov r/m8, imm8（写一个字节立即数）
+  E8 rel32             call
+  E9 rel32             jmp
+  0F 8x rel32          jcc（条件码 x）
+  0F 05                syscall
+  C3                   ret
+
+说明：
+  - 地址（0x400000..0x61xxxx）与普通常数都 < 0x80000000，用 48 C7 /0 的 32 位
+    符号扩展立即数即可表示；-1 用 0xFFFFFFFF 得到 0xFFFFFFFFFFFFFFFF。
+  - syscall 会破坏 rcx 和 r11，因此跨系统调用需要保留的值放在其它寄存器或内存里
+    （例如 read_all 用 RDPOS 保存读入位置）。
+  - 条件跳转一律用 rel32 形式（0F 8x），手工计算 rel = 目标偏移 - (位移字段结束偏移)。
+
+程序开头的实际编码（文件偏移 0x78，虚拟地址 0x400078）：
+  48 89 e3                    mov rbx, rsp             ; rbx = 初始栈指针（指向 argc）
+  48 8b 03                    mov rax, qword [rbx]     ; rax = argc
+  48 83 f8 03                 cmp rax, 3
+  0f 82 74 00 00 00           jb 0x4000fc              ; argc < 3 则打印用法并退出
+
+--------------------------------------------------------------------------
+## 8. 源文件语法与行为
+
+语法（按行解析，行以 '\n' 结束；'\r' 作为空白忽略）：
+
+  - 空行：忽略。
+  - 注释：`//` 开始到行尾；可整行，也可跟在指令数据之后。
+  - 数据指令：`.u8` / `.u16` / `.u32` / `.u64`，后跟一组逗号分隔的值
+    （0 个或多个）。
+  - 值：`0x` + 指定位宽的小写十六进制数字，必须带完整前导 0：
+        .u8   0xHH                  （2 位，1 字节）
+        .u16  0xHHHH                （4 位，2 字节）
+        .u32  0xHHHHHHHH            （8 位，4 字节）
+        .u64  0xHHHHHHHHHHHHHHHH    （16 位，8 字节）
+    只允许小写 a-f；位数必须恰好等于指定位宽。
+  - 输出按小端序：先写最低有效字节。
+  - 空白（空格、Tab、CR）允许出现在行首、指令名后、逗号两侧、行尾。
+  - 指令名后可以是行尾/EOF（0 个值），也可以是空白再接值；值之间用逗号分隔。
+  - 逗号后必须还有值（不允许尾随逗号、连续逗号或前导逗号）。
+
+错误处理：
+  - 任何语法不符合上述规则、无法打开输入文件、无法创建/写入输出文件、
+    输出超过 1 MiB，都会向 stderr 输出 `rasm: error\n` 并以退出码 1 退出。
+  - 命令行参数不足（argc < 3）时向 stderr 输出
+    `usage: rasm <in.rasm> <out.bin>\n` 并以退出码 1 退出。
+  - 输入文件最多读入 1 MiB（超出部分不读取）。
+
+例：
+    .u8 0x48, 0x31, 0xc0   // xor rax, rax
+    .u16 0x0001            // 输出 01 00
+    .u32 0x12345678        // 输出 78 56 34 12
+    .u64 0x000000000000000a// 输出 0a 00 00 00 00 00 00 00
+
+--------------------------------------------------------------------------
+## 9. 如何把它变成可执行文件
+
+方法 A（手动）：用十六进制编辑器按上面 0x0000..0x0712 写入 1811 个字节，
+或用 hex-writer 按转储逐行录入：
+
+    #在 hex-writer 中依次输入转储里的字节，然后：
+    #w rasm
+    chmod +x rasm
+
+方法 B（自举）：用本程序自己汇编 rasm.rasm：
+
+    rasm rasm.rasm rasm.new
+    # rasm.rasm 用 .u8 描述了整个 ELF 文件（含 ELF 头与 Program header），
+    # 输出应与本二进制逐字节相同（1811 字节），可直接 chmod +x 运行。
+
+验证要点：
+  - 文件恰好 1811 字节。
+  - e_entry（0x18 处）= 0x400078，0x0078 起第一条指令是 48 89 e3（mov rbx, rsp）。
+  - `rasm in.rasm out.bin` 正常时退出码 0；错误时 stderr 为 `rasm: error\n`、退出码 1。
+  - `rasm rasm.rasm out.bin` 的输出与本二进制逐字节相同。
