@@ -9,10 +9,8 @@
 ```
 00-hello-world/   手写 ELF64 hello world（文档 + 二进制）
 01-hex-writer/    手写交互式十六进制写入/加载工具（文档 + 二进制）
-02-rasm/          手写汇编器 rasm（汇编源码 rasm.rasm + 二进制 rasm）
-rasm              上一版 rasm 可执行文件（1811 字节，尚不支持符号语法）
-rasm-next         用上一版 rasm 汇编 rasm.rasm 得到的下一版 rasm（2148 字节，支持符号语法）
-rasm-next-new     用 rasm-next 再次汇编 rasm.rasm 的结果（与 rasm-next 逐字节相同）
+02-rasm/          手写汇编器 rasm 的源码 rasm.rasm
+rasm              当前版 rasm 可执行文件（2148 字节，支持符号语法；由 rasm-next 汇编 rasm.rasm 得到）
 ```
 
 ## 已完成
@@ -34,12 +32,11 @@ rasm-next-new     用 rasm-next 再次汇编 rasm.rasm 的结果（与 rasm-next
   - `#a <hex>`、`#a +/-<hex>`、`#w <path>`、`#l <path>`、`#s` 命令
   - 向高地址跳转时中间区域补 0；`#s` 每行输出 8 个字节
 - 已验证：覆盖写入/作废/绝对与相对地址/补零/文件写出/文件加载/非法命令提示等场景。
-- 用途：手工录入二进制；已用它写出 `02-rasm/rasm`。
+- 用途：手工录入二进制；曾用它写出最初的 rasm 二进制（该中间文件后已清理）。
 
 ### 步骤 2：rasm（汇编器第一版）
 
-- 文件：`02-rasm/rasm.rasm`（对应的汇编源码）、`02-rasm/rasm`（二进制）、
-  `rasm`（上一版）、`rasm-next` / `rasm-next-new`（新版自举产物）。
+- 文件：`02-rasm/rasm.rasm`（对应的汇编源码）、`rasm`（当前版二进制）。
   原 `rasm.hex.txt` 文本描述已删除。
 - 内容：直接按 x86-64 指令编码手工写出的 2148 字节 ELF64 程序（Linux 系统调用，无 libc，
   除字节数据外全用 64 位寄存器）。当前语言支持：
@@ -56,13 +53,14 @@ rasm-next-new     用 rasm-next 再次汇编 rasm.rasm 的结果（与 rasm-next
   上一版 rasm 还不认识符号语法（自举时源文件只能用旧 rasm 支持的语法）。
 - 已验证：功能/错误用例（含符号语法各类合法/非法情形）通过。
 - 自举链验证（按手工步骤执行）：
-  1. `./rasm` 为上一版（1811 字节，不含符号语法）；`./rasm 02-rasm/rasm.rasm rasm-next`
-     得到 `rasm-next`（2148 字节，支持符号语法）。
+  1. 上一版 rasm（1811 字节，不含符号语法）汇编 `02-rasm/rasm.rasm` 得到 `rasm-next`
+     （2148 字节，支持符号语法）。
   2. 用 `rasm-next` 汇编同一份 `02-rasm/rasm.rasm` 得到 `rasm-next-new`。
-  3. `rasm-next` 与 `rasm-next-new` 逐字节对比完全一致，且均与 `02-rasm/rasm` 一致。
-  说明含符号语法的新版 rasm 已到达自举不动点：能生成与自身完全相同的二进制。
-- 当前状态：根目录 `./rasm` 已退回上一版（1811 字节）；新版（2148 字节，含符号语法）
-  以 `rasm-next` / `rasm-next-new` / `02-rasm/rasm` 的形式存在。
+  3. `rasm-next` 与 `rasm-next-new` 逐字节对比完全一致，说明含符号语法的新版 rasm 已到达
+     自举不动点：能生成与自身完全相同的二进制。
+- 当前状态：根目录 `./rasm` 已替换为通过 `rasm-next` 编译 `02-rasm/rasm.rasm` 得到的
+  2148 字节可执行文件（含符号语法）；中间产物 `rasm-next` / `rasm-next-new` 及
+  `02-rasm/rasm` 已清理，只保留 `./rasm` 和 `02-rasm/rasm.rasm`。
 
 ## 下一步
 
