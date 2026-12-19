@@ -8,7 +8,7 @@ ELF64 可执行文件或原始二进制镜像。目标文件格式规范见 [`OB
 ## 使用
 
 ```sh
-./rld/rld <elf|raw> [--entry <sym>] <out> <obj>...
+./.install/rld <elf|raw> [--entry <sym>] <out> <obj>...
 ```
 
 - 第一个参数为输出格式：`elf` 生成单 `PT_LOAD` 的 ELF64 可执行文件，`raw` 生成不带头的原始镜像。
@@ -31,8 +31,8 @@ ELF64 可执行文件或原始二进制镜像。目标文件格式规范见 [`OB
 
 - `src/rld.rasm`：入口、命令行参数解析与链接流程编排
 - `src/defs.rasmh`：内存布局、对象表字段、ROBJ 常量与重定位类型
-- `src/io.rasm`：基于 `std.io.file` 的对象文件读取与输出封装
-- `src/util.rasm`：范围检查、内存拷贝、字符串长度与名称比较
+- `src/io.rasm`：基于 `std.io.file` 的对象文件读取封装
+- `src/util.rasm`：范围检查
 - `src/object.rasm`：ROBJ 文件头、镜像区与导出表解析校验
 - `src/symbols.rasm`：符号重名检查、符号解析与入口解析
 - `src/reloc.rasm`：重定位宽度、范围/重叠检查与回填
@@ -41,22 +41,32 @@ ELF64 可执行文件或原始二进制镜像。目标文件格式规范见 [`OB
 
 ## 构建
 
-各模块及 `std/src/io/file.rasm` 分别由 `rasm` 汇编为 ROBJ 对象，再由当前 `rld elf` 按下列顺序链接为可执行文件：
+各模块及依赖的 `std` 模块分别由 `.install/rasm` 汇编为 ROBJ 对象到 `build/` 下对应原程序目录结构，再由 `.install/rld elf` 按下列顺序链接为 `build/rld/rld`，比较后复制安装：
 
 ```sh
-./rasm/rasm --include-dir std/include rld/src/rld.rasm /tmp/rld_main.obj
-./rasm/rasm --include-dir std/include rld/src/io.rasm /tmp/rld_io.obj
-./rasm/rasm --include-dir std/include rld/src/util.rasm /tmp/rld_util.obj
-./rasm/rasm --include-dir std/include rld/src/object.rasm /tmp/rld_object.obj
-./rasm/rasm --include-dir std/include rld/src/symbols.rasm /tmp/rld_symbols.obj
-./rasm/rasm --include-dir std/include rld/src/reloc.rasm /tmp/rld_reloc.obj
-./rasm/rasm --include-dir std/include rld/src/layout.rasm /tmp/rld_layout.obj
-./rasm/rasm --include-dir std/include rld/src/elf.rasm /tmp/rld_elf.obj
-./rasm/rasm --include-dir std/include std/src/io/file.rasm /tmp/std_io_file.obj
-./rld/rld elf /tmp/rld.new /tmp/rld_main.obj /tmp/rld_io.obj /tmp/rld_util.obj \
-    /tmp/rld_object.obj /tmp/rld_symbols.obj /tmp/rld_reloc.obj /tmp/rld_layout.obj \
-    /tmp/rld_elf.obj /tmp/std_io_file.obj
-cmp /tmp/rld.new rld/rld
+mkdir -p build/rld/src build/std/src/core build/std/src/io build/std/src/mem
+./.install/rasm --include-dir std/include rld/src/rld.rasm build/rld/src/rld.obj
+./.install/rasm --include-dir std/include rld/src/io.rasm build/rld/src/io.obj
+./.install/rasm --include-dir std/include rld/src/util.rasm build/rld/src/util.obj
+./.install/rasm --include-dir std/include rld/src/object.rasm build/rld/src/object.obj
+./.install/rasm --include-dir std/include rld/src/symbols.rasm build/rld/src/symbols.obj
+./.install/rasm --include-dir std/include rld/src/reloc.rasm build/rld/src/reloc.obj
+./.install/rasm --include-dir std/include rld/src/layout.rasm build/rld/src/layout.obj
+./.install/rasm --include-dir std/include rld/src/elf.rasm build/rld/src/elf.obj
+./.install/rasm --include-dir std/include std/src/io/file.rasm build/std/src/io/file.obj
+./.install/rasm std/src/io/stdio.rasm build/std/src/io/stdio.obj
+./.install/rasm std/src/process.rasm build/std/src/process.obj
+./.install/rasm std/src/core/mem.rasm build/std/src/core/mem.obj
+./.install/rasm std/src/mem/copy.rasm build/std/src/mem/copy.obj
+./.install/rasm std/src/core/text.rasm build/std/src/core/text.obj
+./.install/rasm std/src/text.rasm build/std/src/text.obj
+./.install/rld elf build/rld/rld build/rld/src/rld.obj build/rld/src/io.obj build/rld/src/util.obj \
+    build/rld/src/object.obj build/rld/src/symbols.obj build/rld/src/reloc.obj build/rld/src/layout.obj \
+    build/rld/src/elf.obj build/std/src/io/file.obj build/std/src/io/stdio.obj build/std/src/process.obj \
+    build/std/src/core/mem.obj build/std/src/mem/copy.obj build/std/src/core/text.obj build/std/src/text.obj
+chmod +x build/rld/rld
+cmp build/rld/rld .install/rld
+cp build/rld/rld .install/rld
 ```
 
 ## 测试

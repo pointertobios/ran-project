@@ -4,11 +4,11 @@
     .include "../../include/std/buf.rasmh"
 
     .export std.io.file.read_all_buf
-std.io.file.read_all_buf: // rdi=path, rsi=buf -> rax=字节数或 STD_ERR
+std.io.file.read_all_buf: // rdi=path, rsi=path_len, rdx=buf -> rax=字节数或 STD_ERR
     push rbx
     push r12
     push r13
-    mov r12, rsi
+    mov r12, rdx
     call std.io.file.open_read
     test rax, rax
     js L_read_all_buf_open_fail

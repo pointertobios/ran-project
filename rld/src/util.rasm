@@ -1,4 +1,4 @@
-// rld 模块：范围检查、内存拷贝、字符串长度与名称比较辅助
+// rld 模块：范围检查辅助
     .include "defs.rasmh"
 
     .extern die
@@ -11,65 +11,4 @@ check_range: // rdi=off, rsi=len, rdx=total；越界调用 die
     sub rax, rdi
     cmp rsi, rax
     ja die
-    ret
-
-    .export memcpy_rcx
-memcpy_rcx: // rdi=dst, rsi=src, rcx=len
-mc_qloop:
-    cmp rcx, 0x8
-    jb short mc_bytes
-    mov rax, [rsi]
-    mov [rdi], rax
-    add rsi, 0x8
-    add rdi, 0x8
-    sub rcx, 0x8
-    jmp mc_qloop
-mc_bytes:
-    test rcx, rcx
-    je short mc_done
-    movzx eax, byte [rsi]
-    mov [rdi], al
-    inc rsi
-    inc rdi
-    dec rcx
-    jmp mc_bytes
-mc_done:
-    ret
-
-    .export strlen_c
-strlen_c: // rdi=NUL 结尾字符串 -> rax=长度
-    xor rax, rax
-    mov rcx, rdi
-sc_loop:
-    cmp byte [rcx], 0x0
-    je short sc_done
-    inc rcx
-    inc rax
-    jmp sc_loop
-sc_done:
-    ret
-
-    .export name_eq
-name_eq: // rdi=ptr1, rsi=len1, rdx=ptr2, rcx=len2 -> rax=0/1
-    cmp rsi, rcx
-    jne short ne_no
-    xor r8, r8
-ne_loop:
-    cmp r8, rsi
-    jae short ne_yes
-    mov r9, rdi
-    add r9, r8
-    movzx rax, byte [r9]
-    mov r10, rdx
-    add r10, r8
-    movzx r11, byte [r10]
-    cmp rax, r11
-    jne short ne_no
-    inc r8
-    jmp ne_loop
-ne_yes:
-    mov rax, 0x1
-    ret
-ne_no:
-    xor rax, rax
     ret

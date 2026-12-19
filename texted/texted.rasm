@@ -18,6 +18,7 @@
     .include "std/buf.rasmh"
     .include "std/parse.rasmh"
     .include "std/text.rasmh"
+    .include "std/process.rasmh"
 
 alias DOC_BUF = 0x520000
 
@@ -45,14 +46,12 @@ main_loop:
     jmp short main_loop
 
 exit0:
-    mov eax, 0x3c
     xor edi, edi
-    syscall
+    jmp std.process.exit
 
 startup_fail:
-    mov eax, 0x3c
     mov edi, 0x1
-    syscall
+    jmp std.process.exit
 
 print_stdout: // rsi=buf, rdx=len
     mov rdi, rsi
@@ -71,18 +70,11 @@ read_line: // -> rax=字节数 / STD_EOF / STD_TOO_LONG / STD_ERR
     jmp std.io.file.read_line_fd
 
 skip_ws:
-    cmp r12, r13
-    jae short L_skip_ws_done
-    movzx eax, byte [r12]
-    cmp al, 0x20
-    je short L_skip_ws_inc
-    cmp al, 0x9
-    je short L_skip_ws_inc
-    ret
-L_skip_ws_inc:
-    inc r12
-    jmp short skip_ws
-L_skip_ws_done:
+    mov rdi, r12
+    mov rsi, r13
+    sub rsi, r12
+    call std.text.skip_ws
+    mov r12, rax
     ret
 
 parse_uint: // r12=ptr, r13=end -> rax=value, rdx=1 成功/0 失败; 前进 r12
@@ -382,14 +374,17 @@ L_do_delete_line_exit:
     pop rbx
     ret
 
-load_file: // rdi=path -> rax=0 或 -1
+load_file: // rdi=path, rsi=path_len -> rax=0 或 -1
     push rbx
-    sub rsp, 0x20
+    push r12
+    sub rsp, 0x28
     mov rbx, rdi
+    mov r12, rsi
     mov rdi, rsp
     call std.buf.init
     mov rdi, rbx
-    mov rsi, rsp
+    mov rsi, r12
+    mov rdx, rsp
     call std.io.file.read_all_buf
     test rax, rax
     js L_load_file_fail
@@ -397,12 +392,9 @@ load_file: // rdi=path -> rax=0 或 -1
     call std.buf.free
     test rax, rax
     js L_load_file_fail
-    mov rax, qword [rsp + STD_BUF_OFF_PTR]
-    mov qword [DOC_BUF + STD_BUF_OFF_PTR], rax
-    mov rax, qword [rsp + STD_BUF_OFF_LEN]
-    mov qword [DOC_BUF + STD_BUF_OFF_LEN], rax
-    mov rax, qword [rsp + STD_BUF_OFF_CAP]
-    mov qword [DOC_BUF + STD_BUF_OFF_CAP], rax
+    mov rdi, DOC_BUF
+    mov rsi, rsp
+    call std.buf.swap
     xor eax, eax
     jmp L_load_file_exit
 L_load_file_fail:
@@ -410,13 +402,14 @@ L_load_file_fail:
     call std.buf.free
     mov rax, -1
 L_load_file_exit:
-    add rsp, 0x20
+    add rsp, 0x28
+    pop r12
     pop rbx
     ret
 
-save_file: // rdi=path -> rax=0 或 -1
-    mov rsi, qword [DOC_BUF + STD_BUF_OFF_PTR]
-    mov rdx, qword [DOC_BUF + STD_BUF_OFF_LEN]
+save_file: // rdi=path, rsi=path_len -> rax=0 或 -1
+    mov rcx, qword [DOC_BUF + STD_BUF_OFF_LEN]
+    mov rdx, qword [DOC_BUF + STD_BUF_OFF_PTR]
     jmp std.io.file.write_file
 
 do_show:
@@ -497,9 +490,8 @@ L_handle_line_cmd_q:
     call skip_ws
     cmp r12, r13
     jb L_handle_line_err
-    mov eax, 0x3c
     xor edi, edi
-    syscall
+    jmp std.process.exit
 L_handle_line_cmd_h:
     call skip_ws
     cmp r12, r13
@@ -524,9 +516,8 @@ L_handle_line_cmd_l:
     call std.text.trim
     test rdx, rdx
     je L_handle_line_err
-    lea r14, [rax + rdx]
-    mov byte [r14], 0x0
     mov rdi, rax
+    mov rsi, rdx
     call load_file
     test eax, eax
     jne L_handle_line_err
@@ -541,9 +532,8 @@ L_handle_line_cmd_w:
     call std.text.trim
     test rdx, rdx
     je L_handle_line_err
-    lea r14, [rax + rdx]
-    mov byte [r14], 0x0
     mov rdi, rax
+    mov rsi, rdx
     call save_file
     test eax, eax
     jne L_handle_line_err
@@ -716,8 +706,6 @@ nl_char:
     .str "\n"
 colon_sp:
     .str ": "
-scratch_byte:
-    .u8 0x00  // "."
 helpmsg:
     .str "Commands (1-based line:column):\n"
     .str " #i <line> <text>       insert line before <line>\n"

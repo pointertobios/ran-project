@@ -1,0 +1,6 @@
+// std.mem.compare：std.core.mem.compare 的跨平台包装
+    .include "../../include/std/core/mem.rasmh"
+
+    .export std.mem.compare
+std.mem.compare: // rdi=a, rsi=b, rdx=len -> rax=-1/0/1
+    jmp std.core.mem.compare

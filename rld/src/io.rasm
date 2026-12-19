@@ -1,18 +1,12 @@
-// rld 模块：基于 std.io.file 的对象文件读取与输出封装
+// rld 模块：基于 std.io.file 的对象文件读取封装
     .include "defs.rasmh"
 
     .include "std/io/file.rasmh"
     .extern die
 
-    .export write_all_fd
-write_all_fd: // rdi=fd, rsi=buf, rdx=len
-    call std.io.file.write_all_fd
-    test rax, rax
-    js die
-    ret
 
     .export read_file
-read_file: // rdi=path -> rax=file_ptr, rdx=size
+read_file: // rdi=path, rsi=path_len -> rax=file_ptr, rdx=size
     push rbx
     push r12
     mov rbx, [S_ARENA]
@@ -20,8 +14,8 @@ read_file: // rdi=path -> rax=file_ptr, rdx=size
     sub r12, rbx
     test r12, r12
     je die
-    mov rsi, rbx
-    mov rdx, r12
+    mov rdx, rbx
+    mov rcx, r12
     call std.io.file.read_file
     test rax, rax
     js die

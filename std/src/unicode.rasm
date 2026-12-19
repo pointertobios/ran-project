@@ -1,0 +1,6 @@
+// std.unicode：std.core.unicode 的跨平台包装
+    .include "../include/std/core/unicode.rasmh"
+
+    .export std.unicode.encode_utf8
+std.unicode.encode_utf8: // rdi=codepoint, rsi=buf, rdx=len -> rax=字节数 或 STD_ERR
+    jmp std.core.unicode.encode_utf8

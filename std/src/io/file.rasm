@@ -3,11 +3,11 @@
     .include "file.linux.rasmh"
 
     .export std.io.file.open_read
-std.io.file.open_read: // rdi=path -> rax=fd 或 -1
+std.io.file.open_read: // rdi=path, rsi=len -> rax=fd 或 -1
     jmp std.io.file.linux.open_read
 
     .export std.io.file.open_write
-std.io.file.open_write: // rdi=path -> rax=fd 或 -1
+std.io.file.open_write: // rdi=path, rsi=len -> rax=fd 或 -1
     jmp std.io.file.linux.open_write
 
     .export std.io.file.close
@@ -23,14 +23,14 @@ std.io.file.write_all_fd: // rdi=fd, rsi=buf, rdx=len -> rax=0 或 -1
     jmp std.io.file.linux.write_all_fd
 
     .export std.io.file.read_file
-std.io.file.read_file: // rdi=path, rsi=buf, rdx=capacity -> rax=字节数或 -1
+std.io.file.read_file: // rdi=path, rsi=path_len, rdx=buf, rcx=capacity -> rax=字节数或 -1
     push rbx
     push r12
     push r13
     push r14
     sub rsp, 0x8
-    mov rbx, rsi
-    mov r12, rdx
+    mov rbx, rdx
+    mov r12, rcx
     call std.io.file.linux.open_read
     test rax, rax
     js short std_io_file_read_file_fail
@@ -77,12 +77,12 @@ std_io_file_read_file_ret:
     ret
 
     .export std.io.file.write_file
-std.io.file.write_file: // rdi=path, rsi=buf, rdx=len -> rax=0 或 -1
+std.io.file.write_file: // rdi=path, rsi=path_len, rdx=buf, rcx=len -> rax=0 或 -1
     push rbx
     push r12
     push r13
-    mov rbx, rsi
-    mov r12, rdx
+    mov rbx, rdx
+    mov r12, rcx
     call std.io.file.linux.open_write
     test rax, rax
     js short std_io_file_write_file_fail
@@ -109,7 +109,7 @@ std_io_file_write_file_ret:
     ret
 
     .export std.io.file.read_all
-std.io.file.read_all: // rdi=path, rsi=buf, rdx=len -> rax=字节数或 -1
+std.io.file.read_all: // rdi=path, rsi=path_len, rdx=buf, rcx=len -> rax=字节数或 -1
     jmp std.io.file.read_file
 
     .export std.io.file.read_all_fd

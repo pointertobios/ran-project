@@ -20,22 +20,41 @@
 - `tables.rasm`：词法/语法/编码数据表
 - `defs.rasmh`：被各模块 `.include` 的共享内存布局、结构与常量定义
 
-自举构建使用当前 `rasm/rasm` 分别输出各模块的 ROBJ 目标文件，再由 `rld elf` 链接为可执行文件：
+自举构建使用当前 `.install/rasm` 分别输出各模块的 ROBJ 目标文件到 `build/rasm/src/`，再由 `.install/rld elf` 链接为可执行文件 `build/rasm/rasm`，与 `.install/rasm` 比较后复制安装：
 
 ```sh
+mkdir -p build/rasm/src build/std/src/core build/std/src/io build/std/src/mem
 for f in rasm preprocess front encode actions parser object directives instructions tables; do
-    ./rasm/rasm --include-dir std/include "rasm/src/$f.rasm" "/tmp/$f.obj"
+    ./.install/rasm --include-dir std/include "rasm/src/$f.rasm" "build/rasm/src/$f.obj"
 done
-./rasm/rasm std/src/io/file.rasm /tmp/std_io_file.obj
-./rld/rld elf rasm/rasm /tmp/rasm.obj /tmp/preprocess.obj /tmp/front.obj /tmp/encode.obj \
-    /tmp/actions.obj /tmp/parser.obj /tmp/object.obj /tmp/directives.obj \
-    /tmp/instructions.obj /tmp/tables.obj /tmp/std_io_file.obj
+./.install/rasm std/src/io/file.rasm build/std/src/io/file.obj
+./.install/rasm std/src/io/stdio.rasm build/std/src/io/stdio.obj
+./.install/rasm std/src/core/mem.rasm build/std/src/core/mem.obj
+./.install/rasm std/src/mem/copy.rasm build/std/src/mem/copy.obj
+./.install/rasm std/src/mem/compare.rasm build/std/src/mem/compare.obj
+./.install/rasm std/src/mem/fill.rasm build/std/src/mem/fill.obj
+./.install/rasm std/src/core/text.rasm build/std/src/core/text.obj
+./.install/rasm std/src/text.rasm build/std/src/text.obj
+./.install/rasm std/src/core/parse.rasm build/std/src/core/parse.obj
+./.install/rasm std/src/parse.rasm build/std/src/parse.obj
+./.install/rasm std/src/core/unicode.rasm build/std/src/core/unicode.obj
+./.install/rasm std/src/unicode.rasm build/std/src/unicode.obj
+./.install/rasm std/src/process.rasm build/std/src/process.obj
+./.install/rld elf build/rasm/rasm build/rasm/src/rasm.obj build/rasm/src/preprocess.obj build/rasm/src/front.obj build/rasm/src/encode.obj \
+    build/rasm/src/actions.obj build/rasm/src/parser.obj build/rasm/src/object.obj build/rasm/src/directives.obj \
+    build/rasm/src/instructions.obj build/rasm/src/tables.obj build/std/src/io/file.obj build/std/src/io/stdio.obj \
+    build/std/src/core/mem.obj build/std/src/mem/copy.obj build/std/src/mem/compare.obj build/std/src/mem/fill.obj \
+    build/std/src/core/text.obj build/std/src/text.obj build/std/src/core/parse.obj build/std/src/parse.obj \
+    build/std/src/core/unicode.obj build/std/src/unicode.obj build/std/src/process.obj
+chmod +x build/rasm/rasm
+cmp build/rasm/rasm .install/rasm
+cp build/rasm/rasm .install/rasm
 ```
 
 汇编器用法：
 
 ```sh
-./rasm/rasm [--include-dir <dir>]... <in.rasm> <out.obj>
+./.install/rasm [--include-dir <dir>]... <in.rasm> <out.obj>
 ```
 
 命令行中的 `--include-dir <dir>` 可多次指定。
@@ -63,8 +82,8 @@ done
 - 地址设置：`.address [+]<表达式>` 设置符号地址计数器，后续符号基于当前基地址；无 `+` 设置绝对地址，有 `+` 相对当前地址增加指定数值，表达式求出负数时报错；对象模式要求符号地址保持线性，非零基地址报错
 - 对齐：`.align <表达式>` 用零字节填充当前符号地址到最近的 `<表达式>` 倍数对齐边界，对齐值必须为正
 - 字符串：
-  - `.str "..."`：转义字符串，支持 C/C++ 转义字符（简单转义、1–3 位八进制、`\x` 十六进制、`\uXXXX` / `\UXXXXXXXX` UTF-8）
-  - `.rstr #*"..."#*`：原始字符串，两侧 `#` 数量相同（可为 0），内容原样输出且可跨行
+  - `.str "..."`：转义字符串，支持 C/C++ 转义字符（简单转义、1–3 位八进制、`\x` 十六进制、`\uXXXX` / `\UXXXXXXXX` UTF-8）；输出原始字节，不附加终止符，使用处显式给出长度
+  - `.rstr #*"..."#*`：原始字符串，两侧 `#` 数量相同（可为 0），内容原样输出且可跨行；所有字符串数据均不附加终止符，使用处显式给出长度
 - 符号与别名：`label:` 程序符号；`.export 符号[,符号...]` 将符号标记为 `GLOBAL`（可在定义前后出现）；`.extern 符号[,符号...]` 声明定义在其他 ROBJ 中的外部符号（不进入导出表；本地定义不得与其同名；重定位符号必须已定义或已声明）；`alias 名称 = 值` 编译期纯文本替换
   - 符号名可包含 `.`（不能以 `.` 开头，行首 `.` 保留给汇编器指令），可利用 `模块.符号` 的形式实现命名空间
 - 包含：`.include "<path>"` 在预处理阶段读取目标文件（相对路径先按当前正在汇编的源码文件所在目录解析，支持嵌套；以 `/` 开头按绝对路径；相对路径找不到时按 `--include-dir` 指定目录顺序搜索），并将内容插入指令位置；被包含文件中的 `alias` 也会生效；被包含的共享源码使用 `.rasmh` 后缀以区别直接汇编的 `.rasm` 文件

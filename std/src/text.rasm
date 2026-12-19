@@ -12,3 +12,15 @@ std.text.find_line: // rdi=ptr, rsi=len, rdx=line -> rax=start, rdx=line_len
     .export std.text.trim
 std.text.trim: // rdi=ptr, rsi=len -> rax=ptr, rdx=len
     jmp std.core.text.trim
+
+    .export std.text.equals
+std.text.equals: // rdi=a, rsi=a_len, rdx=b, rcx=b_len -> rax=1/0
+    jmp std.core.text.equals
+
+    .export std.text.starts_with
+std.text.starts_with: // rdi=text, rsi=text_len, rdx=prefix, rcx=prefix_len -> rax=1/0
+    jmp std.core.text.starts_with
+
+    .export std.text.skip_ws
+std.text.skip_ws: // rdi=ptr, rsi=len -> rax=跳过后指针, rdx=剩余长度
+    jmp std.core.text.skip_ws

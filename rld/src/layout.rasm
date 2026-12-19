@@ -1,7 +1,8 @@
 // rld 模块：输出布局计算与对象镜像拷贝
     .include "defs.rasmh"
+    .include "std/mem/copy.rasmh"
 
-    .extern die, memcpy_rcx
+    .extern die
 
     .export layout_images
 layout_images:
@@ -53,8 +54,8 @@ ci_loop:
     mov rsi, [rbx + OBF_IMAGEPTR]
     mov rdi, OUTBUF
     add rdi, [rbx + OBF_PLACE]
-    mov rcx, [rbx + OBF_IMAGESIZE]
-    call memcpy_rcx
+    mov rdx, [rbx + OBF_IMAGESIZE]
+    call std.mem.copy
     inc r12
     jmp ci_loop
 ci_done:

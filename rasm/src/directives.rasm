@@ -1,5 +1,8 @@
 // rasm 模块：汇编器指令解析（.str/.rstr/.address/.align/.export/.extern/.i386/.amd64）
     .include "defs.rasmh"
+    .include "std/mem/copy.rasmh"
+    .include "std/mem/fill.rasmh"
+    .include "std/unicode.rasmh"
 
     .extern die, tok_advance, expr_parse, parse_directive_values, emit_byte, simple_escape_table
 
@@ -189,70 +192,16 @@ hv_bad:
     mov eax, 0x10
     ret
 emit_utf8: // 将 rax 码点编码为 UTF-8 字节
-    cmp rax, 0x7f
-    ja short eu2
-    call emit_byte
-    ret
-eu2:
-    cmp rax, 0x7ff
-    ja short eu3
-    mov r9, rax
-    mov r8, rax
-    shr r8, 6
-    or r8, 0xc0
-    mov rax, r8
-    call emit_byte
-    mov r8, r9
-    and r8, 0x3f
-    or r8, 0x80
-    mov rax, r8
-    call emit_byte
-    ret
-eu3:
-    cmp rax, 0xffff
-    ja short eu4
-    mov r9, rax
-    mov r8, rax
-    shr r8, 12
-    or r8, 0xe0
-    mov rax, r8
-    call emit_byte
-    mov r8, r9
-    shr r8, 6
-    and r8, 0x3f
-    or r8, 0x80
-    mov rax, r8
-    call emit_byte
-    mov r8, r9
-    and r8, 0x3f
-    or r8, 0x80
-    mov rax, r8
-    call emit_byte
-    ret
-eu4:
-    mov r9, rax
-    mov r8, rax
-    shr r8, 18
-    or r8, 0xf0
-    mov rax, r8
-    call emit_byte
-    mov r8, r9
-    shr r8, 12
-    and r8, 0x3f
-    or r8, 0x80
-    mov rax, r8
-    call emit_byte
-    mov r8, r9
-    shr r8, 6
-    and r8, 0x3f
-    or r8, 0x80
-    mov rax, r8
-    call emit_byte
-    mov r8, r9
-    and r8, 0x3f
-    or r8, 0x80
-    mov rax, r8
-    call emit_byte
+    mov rdi, rax
+    mov rsi, [0x610000]
+    mov rdx, [0x610008]
+    sub rdx, rsi
+    call std.unicode.encode_utf8
+    test rax, rax
+    js die
+    mov rdx, [0x610000]
+    add rdx, rax
+    mov [0x610000], rdx
     ret
 
 // .rstr：输出 #*"..."#* 定界符内的原始字节
@@ -409,17 +358,12 @@ pex_next:
 pex_flag_ok:
     mov [rdi + 0x1], al
     add rdi, 0x2
+    mov rdx, r13
     mov rsi, r12
-    mov rcx, r13
-pex_copy:
-    test rcx, rcx
-    je short pex_copied
-    movzx eax, byte [rsi]
-    mov [rdi], al
-    inc rsi
-    inc rdi
-    dec rcx
-    jmp short pex_copy
+    mov r15, rdi
+    add r15, rdx
+    call std.mem.copy
+    mov rdi, r15
 pex_copied:
     mov [0x610100], rdi
     call tok_advance
@@ -471,11 +415,19 @@ pal_args_ok:
     sub r13, rdx
     test rdx, rdx
     je short pal_done
-pal_loop:
-    xor eax, eax
-    call emit_byte
-    dec r13
-    jne short pal_loop
+    mov rax, r13
+    mov rdi, [0x610000]
+    add rdi, rax
+    jc die
+    cmp rdi, [0x610008]
+    ja die
+    mov rdi, [0x610000]
+    mov rsi, r13
+    xor edx, edx
+    call std.mem.fill
+    mov rax, [0x610000]
+    add rax, r13
+    mov [0x610000], rax
 pal_done:
     pop r13
     pop r12

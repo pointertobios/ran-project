@@ -8,3 +8,4 @@ alias STD_BUF_SIZE = 0x18
     .extern std.core.buf.next_capacity, std.core.buf.install
     .extern std.core.buf.reserve, std.core.buf.resize
     .extern std.core.buf.append, std.core.buf.insert, std.core.buf.delete
+    .extern std.core.buf.swap

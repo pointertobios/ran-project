@@ -139,3 +139,7 @@ L_buf_wrap_insert_exit:
     .export std.buf.delete
 std.buf.delete: // rdi=buf, rsi=offset, rdx=count -> rax=0 或 STD_ERR
     jmp std.core.buf.delete
+
+    .export std.buf.swap
+std.buf.swap: // rdi=a, rsi=b -> rax=0
+    jmp std.core.buf.swap

@@ -99,3 +99,72 @@ L_text_trim_right_dec:
     jmp L_text_trim_right
 L_text_trim_done:
     ret
+
+    .export std.core.text.equals
+std.core.text.equals: // rdi=a, rsi=a_len, rdx=b, rcx=b_len -> rax=1/0
+    cmp rsi, rcx
+    jne short L_text_equals_no
+    mov r8, rdi
+    mov r9, rdx
+    mov r10, rsi
+    test r10, r10
+    je short L_text_equals_yes
+L_text_equals_loop:
+    mov al, byte [r8]
+    cmp al, byte [r9]
+    jne short L_text_equals_no
+    inc r8
+    inc r9
+    dec r10
+    jne short L_text_equals_loop
+L_text_equals_yes:
+    mov eax, 0x1
+    ret
+L_text_equals_no:
+    xor eax, eax
+    ret
+
+    .export std.core.text.starts_with
+std.core.text.starts_with: // rdi=text, rsi=text_len, rdx=prefix, rcx=prefix_len -> rax=1/0
+    cmp rcx, rsi
+    ja short L_text_starts_with_no
+    mov r8, rdi
+    mov r9, rdx
+    mov r10, rcx
+    test r10, r10
+    je short L_text_starts_with_yes
+L_text_starts_with_loop:
+    mov al, byte [r8]
+    cmp al, byte [r9]
+    jne short L_text_starts_with_no
+    inc r8
+    inc r9
+    dec r10
+    jne short L_text_starts_with_loop
+L_text_starts_with_yes:
+    mov eax, 0x1
+    ret
+L_text_starts_with_no:
+    xor eax, eax
+    ret
+
+    .export std.core.text.skip_ws
+std.core.text.skip_ws: // rdi=ptr, rsi=len -> rax=跳过后指针, rdx=剩余长度
+    mov rax, rdi
+    mov rdx, rsi
+L_text_skip_ws_loop:
+    test rdx, rdx
+    je L_text_skip_ws_done
+    movzx ecx, byte [rax]
+    cmp cl, 0x20
+    je short L_text_skip_ws_inc
+    cmp cl, 0x09
+    je short L_text_skip_ws_inc
+    cmp cl, 0x0d
+    jne L_text_skip_ws_done
+L_text_skip_ws_inc:
+    inc rax
+    dec rdx
+    jmp short L_text_skip_ws_loop
+L_text_skip_ws_done:
+    ret

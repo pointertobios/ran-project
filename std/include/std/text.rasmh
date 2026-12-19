@@ -1,3 +1,5 @@
 // std.text 对外声明
     .extern std.text.count_lines, std.text.find_line
     .extern std.text.trim
+    .extern std.text.equals, std.text.starts_with
+    .extern std.text.skip_ws

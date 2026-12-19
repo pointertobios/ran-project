@@ -1,0 +1,2 @@
+// std.mem.compare 对外声明
+    .extern std.mem.compare

@@ -1,0 +1,85 @@
+// std.core.unicode：平台无关 Unicode 编码
+    .include "../../include/std/core/defs.rasmh"
+
+    .export std.core.unicode.encode_utf8
+std.core.unicode.encode_utf8: // rdi=codepoint, rsi=buf, rdx=len -> rax=字节数 或 STD_ERR
+    cmp rdi, 0x10ffff
+    ja L_unicode_encode_fail
+    cmp rdi, 0xd800
+    jb L_unicode_not_surrogate
+    cmp rdi, 0xdfff
+    jbe L_unicode_encode_fail
+L_unicode_not_surrogate:
+    test rsi, rsi
+    je L_unicode_encode_fail
+    cmp rdi, 0x7f
+    jbe L_unicode_encode_1
+    cmp rdi, 0x7ff
+    jbe L_unicode_encode_2
+    cmp rdi, 0xffff
+    jbe L_unicode_encode_3
+    jmp L_unicode_encode_4
+L_unicode_encode_1:
+    cmp rdx, 0x1
+    jb L_unicode_encode_fail
+    mov rax, rdi
+    mov byte [rsi], al
+    mov eax, 0x1
+    ret
+L_unicode_encode_2:
+    cmp rdx, 0x2
+    jb L_unicode_encode_fail
+    mov rax, rdi
+    shr rax, 6
+    or rax, 0xc0
+    mov byte [rsi], al
+    mov rax, rdi
+    and rax, 0x3f
+    or rax, 0x80
+    mov byte [rsi + 0x1], al
+    mov eax, 0x2
+    ret
+L_unicode_encode_3:
+    cmp rdx, 0x3
+    jb L_unicode_encode_fail
+    mov rax, rdi
+    shr rax, 12
+    or rax, 0xe0
+    mov byte [rsi], al
+    mov rax, rdi
+    shr rax, 6
+    and rax, 0x3f
+    or rax, 0x80
+    mov byte [rsi + 0x1], al
+    mov rax, rdi
+    and rax, 0x3f
+    or rax, 0x80
+    mov byte [rsi + 0x2], al
+    mov eax, 0x3
+    ret
+L_unicode_encode_4:
+    cmp rdx, 0x4
+    jb L_unicode_encode_fail
+    mov rax, rdi
+    shr rax, 18
+    or rax, 0xf0
+    mov byte [rsi], al
+    mov rax, rdi
+    shr rax, 12
+    and rax, 0x3f
+    or rax, 0x80
+    mov byte [rsi + 0x1], al
+    mov rax, rdi
+    shr rax, 6
+    and rax, 0x3f
+    or rax, 0x80
+    mov byte [rsi + 0x2], al
+    mov rax, rdi
+    and rax, 0x3f
+    or rax, 0x80
+    mov byte [rsi + 0x3], al
+    mov eax, 0x4
+    ret
+L_unicode_encode_fail:
+    mov rax, STD_ERR
+    ret

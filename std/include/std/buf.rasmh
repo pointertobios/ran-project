@@ -4,3 +4,4 @@
     .extern std.buf.init, std.buf.free
     .extern std.buf.reserve, std.buf.resize
     .extern std.buf.append, std.buf.insert, std.buf.delete
+    .extern std.buf.swap

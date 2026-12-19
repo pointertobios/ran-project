@@ -1,7 +1,8 @@
 // rld 模块：符号重名检查、符号解析与入口解析
     .include "defs.rasmh"
+    .include "std/text.rasmh"
 
-    .extern die, name_eq
+    .extern die
 
 // ==== 符号重名检查 ====
     .export check_dups
@@ -77,7 +78,7 @@ cd_same_loop:
     mov rdi, [S_TMP7]
     mov rsi, [S_TMP8]
     mov rdx, r8
-    call name_eq
+    call std.text.equals
     test rax, rax
     jne die
     mov rax, [S_TMP4]
@@ -134,7 +135,7 @@ cd_f_loop:
     mov rdi, [S_TMP7]
     mov rsi, [S_TMP8]
     mov rdx, r8
-    call name_eq
+    call std.text.equals
     test rax, rax
     jne die
 cd_f_next:
@@ -214,7 +215,7 @@ fs_same_loop:
     mov rsi, rcx
     mov rdx, rbp
     mov rcx, r12
-    call name_eq
+    call std.text.equals
     test rax, rax
     jne fs_same_found
     add r14, EXPORT_SIZE
@@ -267,7 +268,7 @@ fs_exp_loop:
     mov rsi, rcx
     mov rdx, rbp
     mov rcx, r12
-    call name_eq
+    call std.text.equals
     test rax, rax
     je fs_exp_next
     mov rax, [rsp + 0]

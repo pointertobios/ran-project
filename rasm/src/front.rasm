@@ -1,5 +1,9 @@
 // ---- 自动机前端：词法 DFA + token 流 + 两趟解析 ----
     .include "defs.rasmh"
+    .include "std/mem/copy.rasmh"
+    .include "std/mem/compare.rasmh"
+    .include "std/parse.rasmh"
+    .include "std/text.rasmh"
 
     .extern die, lookup_reg, char_class, lex_trans, punct_kind, digit_val
 
@@ -123,37 +127,26 @@ lex_act_word_emit:
     mov qword [0x6100e0], 0x0
     mov rcx, r9
     sub rcx, rax
-    cmp rcx, 0x5
-    jne short lwe_done
-    cmp byte [rax], 0x2e
-    jne short lwe_done
-    cmp byte [rax + 0x1], 0x72
-    jne short lwe_done
-    cmp byte [rax + 0x2], 0x73
-    jne short lwe_done
-    cmp byte [rax + 0x3], 0x74
-    jne short lwe_done
-    cmp byte [rax + 0x4], 0x72
-    jne short lwe_done
+    mov rdi, rax
+    mov rsi, rcx
+    lea rdx, [rel front_rstr_kw]
+    mov ecx, 0x5
+    call std.text.equals
+    test rax, rax
+    je short lwe_done
     mov qword [0x6100e0], 0x1
 lwe_done:
     ret
-// 数字起始：初始化累加值、位数上限和默认十进制基数
+// 数字起始：记录词法位置与默认十进制基数
 lex_act_start_num:
-    movzx rax, byte [r9]
-    lea rcx, [rel digit_val]
-    movzx rax, byte [rcx + rax]
     mov [0x610358], r9
-    mov [0x610360], rax
-    mov qword [0x610368], 0x1
+    mov [0x610380], r9
     mov qword [0x610370], 0xa
     mov qword [0x610378], 0x14
     inc r9
     jmp lex_loop
-// 处理 0x/0b/0o 前缀：重置数字状态并设置基数与位数上限
+// 处理 0x/0b/0o 前缀：设置基数与位数上限
 lex_act_set_prefix:
-    mov qword [0x610360], 0x0
-    mov qword [0x610368], 0x0
     mov [0x610370], rdx
     cmp rdx, 0x10
     je short lex_sp_hex
@@ -169,8 +162,9 @@ lex_sp_bin:
 lex_sp_set:
     mov [0x610378], rax
     inc r9
+    mov [0x610380], r9
     jmp lex_loop
-// 追加数字：检查字符值、溢出和位数上限后做累加
+// 追加数字：按基数验证字符并推进扫描
 lex_act_num_append:
     movzx rax, byte [r9]
     lea rcx, [rel digit_val]
@@ -180,27 +174,49 @@ lex_act_num_append:
     mov rax, [0x610370]
     cmp r11, rax
     jae short lex_act_num_emit
-    mov rax, [0x610368]
-    cmp rax, [0x610378]
-    jae die
-    mov rax, [0x610360]
-    mov rcx, [0x610370]
-    mul rcx
-    test rdx, rdx
-    jne die
-    add rax, r11
-    jb die
-    mov [0x610360], rax
-    inc qword [0x610368]
     inc r9
     jmp lex_loop
-// 数字结束：产出 T_NUM，值写入 TK_VAL
+// 数字结束：调用标准库解析并产出 T_NUM
 lex_act_num_emit:
-    cmp qword [0x610368], 0x0
+    mov rax, [0x610380]
+    mov rsi, r9
+    sub rsi, rax
     je die
-    mov rax, [0x610358]
-    mov [r8 + 0x10], rax
-    mov rax, [0x610360]
+    cmp rsi, [0x610378]
+    ja die
+    push r8
+    push r9
+    push r10
+    mov rdi, rax
+    mov rax, [0x610370]
+    cmp rax, 0x2
+    je short lne_bin
+    cmp rax, 0x8
+    je short lne_oct
+    cmp rax, 0x10
+    je short lne_hex
+    call std.parse.u64_dec
+    jmp short lne_done
+lne_bin:
+    call std.parse.u64_bin
+    jmp short lne_done
+lne_oct:
+    call std.parse.u64_oct
+    jmp short lne_done
+lne_hex:
+    call std.parse.u64_hex
+lne_done:
+    pop r10
+    pop r9
+    pop r8
+    test rdx, rdx
+    je die
+    mov rcx, r9
+    sub rcx, [0x610380]
+    cmp rdx, rcx
+    jne die
+    mov rcx, [0x610358]
+    mov [r8 + 0x10], rcx
     mov [r8 + 0x8], rax
     mov qword [r8], 0x3
     mov [r8 + 0x18], r9
@@ -359,16 +375,8 @@ slot_reg_lookup: // 查 token 槽对应寄存器（TOKBUF/TOKLEN）
     mov [0x610038], rdx
     mov rsi, rcx
     mov rdi, 0x611000
-    mov rcx, rdx
-srl_copy:
-    test rcx, rcx
-    je short srl_copied
-    movzx rax, byte [rsi]
-    mov [rdi], al
-    inc rsi
-    inc rdi
-    dec rcx
-    jmp short srl_copy
+    call std.mem.copy
+    jmp short srl_copied
 // 复制完成：把 TOKBUF 作为寄存器名查表
 srl_copied:
     call lookup_reg
@@ -397,18 +405,7 @@ slot_to_tokbuf: // 把 WORD token 复制到 TOKBUF/TOKLEN
     mov [0x610038], rdx
     mov rsi, rcx
     mov rdi, 0x611000
-    mov rcx, rdx
-// 将 WORD token 文本复制到 TOKBUF
-stb_copy:
-    test rcx, rcx
-    je short stb_done
-    movzx rax, byte [rsi]
-    mov [rdi], al
-    inc rsi
-    inc rdi
-    dec rcx
-    jmp short stb_copy
-stb_done:
+    call std.mem.copy
     ret
 tok_to_tokbuf: // 把当前 token 转为 TOKBUF/TOKLEN
     mov rdi, 0x610300
@@ -423,32 +420,25 @@ lookup_cur_table: // 用当前 WORD token 线性查找 32 字节项表
     sub rdx, rax
     mov [0x610080], rdx
 // 每项 32 字节：{name_ptr, name_len, value, param}
+    mov r8, rdi
 lct_loop:
-    mov rax, [rdi + 0x8]
+    mov rax, [r8 + 0x8]
     test rax, rax
     je short lct_fail
     cmp rax, [0x610080]
     jne short lct_next
-    mov rsi, [0x610078]
-    mov rdx, rdi
-    mov rcx, rax
-lct_cmp:
-    test rcx, rcx
+    mov rdi, [0x610078]
+    mov rsi, r8
+    mov rdx, rax
+    call std.mem.compare
+    test rax, rax
     je short lct_found
-    movzx r8, byte [rsi]
-    movzx r9, byte [rdx]
-    cmp r8, r9
-    jne short lct_next
-    inc rsi
-    inc rdx
-    dec rcx
-    jmp short lct_cmp
-lct_found:
-    mov rax, rdi
-    ret
 lct_next:
-    add rdi, 0x20
+    add r8, 0x20
     jmp short lct_loop
+lct_found:
+    mov rax, r8
+    ret
 lct_fail:
     xor rax, rax
     ret
@@ -485,29 +475,24 @@ define_symbol_cur: // 定义符号（名字与相对文件偏移）
     cmp r9, 0xff
     ja die
     mov rdi, 0x620000
-    mov rdx, [0x610018]
-    test rdx, rdx
+    mov r11, [0x610018]
+    test r11, r11
     jne short dsd_loop
-    mov rdx, 0x620000
+    mov r11, 0x620000
 dsd_loop:
-    cmp rdi, rdx
+    cmp rdi, r11
     jae short dsd_ok
     movzx rax, byte [rdi]
     cmp rax, r9
     jne short dsd_next
-    lea r10, [rdi + 0x1]
-    mov r11, r8
-    mov rcx, r9
-dsd_cmp:
-    test rcx, rcx
+    mov r10, rdi
+    mov rdi, r8
+    lea rsi, [r10 + 0x1]
+    mov rdx, r9
+    call std.mem.compare
+    test rax, rax
     je die
-    movzx eax, byte [r11]
-    cmp al, [r10]
-    jne short dsd_next
-    inc r11
-    inc r10
-    dec rcx
-    jmp short dsd_cmp
+    mov rdi, r10
 dsd_next:
     movzx rax, byte [rdi]
     lea rdi, [rdi + rax + 0x9]
@@ -529,16 +514,11 @@ ds_have:
     mov [r10], al
     lea rdi, [r10 + 0x1]
     mov rsi, r8
-    mov rcx, r9
-ds_copy:
-    test rcx, rcx
-    je short ds_copied
-    movzx rax, byte [rsi]
-    mov [rdi], al
-    inc rsi
-    inc rdi
-    dec rcx
-    jmp short ds_copy
+    mov rdx, r9
+    mov r10, rdi
+    add r10, r9
+    call std.mem.copy
+    mov rdi, r10
 // 记录当前符号地址（输出偏移 + 地址基偏移）
 ds_copied:
     mov rax, [0x610000]
@@ -550,38 +530,31 @@ ds_copied:
     ret
 lookup_symbol: // 第二趟按符号表查找符号；未定义报错
     mov rdi, 0x620000
-    mov rdx, [0x610018]
+    mov r11, [0x610018]
     mov r8, [0x610038]
 // 按 [len][name][value] 变长格式遍历符号表
 ls_loop:
-    cmp rdi, rdx
+    cmp rdi, r11
     jae short ls_fail
     movzx rax, byte [rdi]
     cmp rax, r8
     jne short ls_next
-    lea r9, [rdi + 0x1]
-    mov rsi, 0x611000
-    mov r10, r8
-ls_cmp:
-    test r10, r10
+    mov r10, rdi
+    lea rsi, [r10 + 0x1]
+    mov rdi, 0x611000
+    mov rdx, r8
+    call std.mem.compare
+    test rax, rax
     je short ls_found
-    movzx rax, byte [rsi]
-    movzx rcx, byte [r9]
-    cmp rax, rcx
-    jne short ls_next
-    inc rsi
-    inc r9
-    dec r10
-    jmp short ls_cmp
-ls_found:
-    lea r9, [rdi + r8]
-    mov rax, [r9 + 0x1]
-    ret
-// 跳过当前符号项：len + 1 + 8 字节
+    mov rdi, r10
 ls_next:
     movzx rax, byte [rdi]
     lea rdi, [rdi + rax + 0x9]
     jmp short ls_loop
+ls_found:
+    lea r9, [rdi + r8]
+    mov rax, [r9 + 0x1]
+    ret
 ls_fail:
     jmp die
     .export record_fixup
@@ -786,17 +759,9 @@ fixexpr_append_range: // 把表达式源文本复制到 FIXEXPR 缓冲区
     mov rdi, rax
     mov rdx, rcx
 // 追加复制表达式文本到 FIXEXPR 区
-fe_copy:
-    test rdx, rdx
-    je short fe_done
-    movzx r8d, byte [rsi]
-    mov [rdi], r8b
-    inc rsi
-    inc rdi
-    dec rdx
-    jmp short fe_copy
-fe_done:
-    mov rdx, rcx
+    mov r8, rax
+    call std.mem.copy
+    mov rax, r8
     ret
     .export fixexpr_append_char
 fixexpr_append_char: // 向修复表达式区追加一个字符
@@ -1059,3 +1024,6 @@ edp_zero:
 edp_pos:
     xor edx, edx
     ret
+
+front_rstr_kw:
+    .str ".rstr"

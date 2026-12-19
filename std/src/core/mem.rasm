@@ -29,3 +29,46 @@ L_mem_copy_forward_loop:
 L_mem_copy_done:
     xor eax, eax
     ret
+
+    .export std.core.mem.compare
+std.core.mem.compare: // rdi=a, rsi=b, rdx=len -> rax=-1/0/1
+    push rdi
+    push rsi
+    test rdx, rdx
+    je L_mem_compare_equal
+L_mem_compare_loop:
+    movzx eax, byte [rdi]
+    movzx ecx, byte [rsi]
+    cmp eax, ecx
+    jb L_mem_compare_less
+    ja L_mem_compare_greater
+    inc rdi
+    inc rsi
+    dec rdx
+    jne L_mem_compare_loop
+L_mem_compare_equal:
+    xor eax, eax
+    jmp L_mem_compare_exit
+L_mem_compare_less:
+    mov rax, -1
+    jmp L_mem_compare_exit
+L_mem_compare_greater:
+    mov eax, 0x1
+L_mem_compare_exit:
+    pop rsi
+    pop rdi
+    ret
+
+    .export std.core.mem.fill
+std.core.mem.fill: // rdi=dst, rsi=len, rdx=value -> rax=0
+    test rsi, rsi
+    je L_mem_fill_done
+    mov al, dl
+L_mem_fill_loop:
+    mov byte [rdi], al
+    inc rdi
+    dec rsi
+    jne L_mem_fill_loop
+L_mem_fill_done:
+    xor eax, eax
+    ret

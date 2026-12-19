@@ -252,3 +252,20 @@ L_buf_delete_exit:
     pop r12
     pop rbx
     ret
+
+    .export std.core.buf.swap
+std.core.buf.swap: // rdi=a, rsi=b -> rax=0
+    mov rax, qword [rdi + BUF_OFF_PTR]
+    mov rcx, qword [rsi + BUF_OFF_PTR]
+    mov [rdi + BUF_OFF_PTR], rcx
+    mov [rsi + BUF_OFF_PTR], rax
+    mov rax, qword [rdi + BUF_OFF_LEN]
+    mov rcx, qword [rsi + BUF_OFF_LEN]
+    mov [rdi + BUF_OFF_LEN], rcx
+    mov [rsi + BUF_OFF_LEN], rax
+    mov rax, qword [rdi + BUF_OFF_CAP]
+    mov rcx, qword [rsi + BUF_OFF_CAP]
+    mov [rdi + BUF_OFF_CAP], rcx
+    mov [rsi + BUF_OFF_CAP], rax
+    xor eax, eax
+    ret

@@ -2,12 +2,13 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-TMP=${TMPDIR:-/tmp}/rld-tests-$$
+mkdir -p "$ROOT/build/rld/tests"
+TMP="$ROOT/build/rld/tests/tmp-$$"
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
-RASM="$ROOT/rasm/rasm"
-RLD="$ROOT/rld/rld"
+RASM="$ROOT/.install/rasm"
+RLD="$ROOT/.install/rld"
 TESTS="$ROOT/rld/tests"
 
 assemble() {

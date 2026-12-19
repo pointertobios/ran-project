@@ -1,0 +1,6 @@
+// std.mem.fill：std.core.mem.fill 的跨平台包装
+    .include "../../include/std/core/mem.rasmh"
+
+    .export std.mem.fill
+std.mem.fill: // rdi=dst, rsi=len, rdx=value -> rax=0
+    jmp std.core.mem.fill

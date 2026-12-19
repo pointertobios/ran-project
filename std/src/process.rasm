@@ -1,0 +1,7 @@
+// std.process：跨平台进程接口
+    .include "../include/std/core/defs.rasmh"
+    .include "process.linux.rasmh"
+
+    .export std.process.exit
+std.process.exit: // rdi=status，不返回
+    jmp std.process.linux.exit

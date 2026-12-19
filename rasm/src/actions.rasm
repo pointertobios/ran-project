@@ -1,5 +1,8 @@
 // rasm 模块：操作数解析辅助与分支/调用/数据指令编码入口
     .include "defs.rasmh"
+    .include "std/mem/compare.rasmh"
+    .include "std/mem/fill.rasmh"
+    .include "std/text.rasmh"
 
     .extern die, tok_advance, cur_prefix_value, expr_parse, validate_patch
     .extern record_fixup, fixexpr_append_range
@@ -10,31 +13,25 @@
 lookup_reg: // 寄存器表查找
     lea rsi, [rel reg_table]
 lr_loop:
-    movzx rax, byte [rsi]
+    mov r10, rsi
+    movzx rax, byte [r10]
     test rax, rax
     je short lr_fail
     cmp rax, [0x610038]
     jne short lr_next
-    lea r9, [rsi + 0x1]
     mov rdi, 0x611000
-    mov rcx, rax
-lr_cmp:
-    test rcx, rcx
+    lea rsi, [r10 + 0x1]
+    mov rdx, rax
+    call std.mem.compare
+    test rax, rax
     je short lr_match
-    movzx rax, byte [rdi]
-    cmp al, [r9]
-    jne short lr_next
-    inc rdi
-    inc r9
-    dec rcx
-    jmp short lr_cmp
-lr_match:
-    movzx rax, byte [rsi + 0x5]
-    movzx rdx, byte [rsi + 0x6]
-    ret
 lr_next:
-    add rsi, 0x8
+    lea rsi, [r10 + 0x8]
     jmp short lr_loop
+lr_match:
+    movzx rax, byte [r10 + 0x5]
+    movzx rdx, byte [r10 + 0x6]
+    ret
 lr_fail:
     xor rax, rax
     ret
@@ -52,18 +49,12 @@ parse_two_operands: // 解析逗号分隔的两个操作数到 OP1/OP2
 cur_is_res: // 当前 token 是否为 res
     cmp qword [0x610300], 0x2
     jne short cir_no
-    mov rax, [0x610310]
-    mov rcx, [0x610318]
-    sub rcx, rax
-    cmp rcx, 0x3
-    jne short cir_no
-    cmp byte [rax], 0x72
-    jne short cir_no
-    cmp byte [rax + 0x1], 0x65
-    jne short cir_no
-    cmp byte [rax + 0x2], 0x73
-    jne short cir_no
-    mov rax, 0x1
+    mov rdi, [0x610310]
+    mov rsi, [0x610318]
+    sub rsi, rdi
+    lea rdx, [rel act_res_kw]
+    mov ecx, 0x3
+    call std.text.equals
     ret
 cir_no:
     xor rax, rax
@@ -200,15 +191,23 @@ pdv_res: // res(n)：按当前位宽预留 n 个零
 pdv_res_ok:
     test rbp, rbp
     je short pdv_res_after
-pdv_res_item:
-    mov r13, r12
-pdv_res_byte:
-    xor eax, eax
-    call emit_byte
-    dec r13
-    jne short pdv_res_byte
-    dec rbp
-    jne short pdv_res_item
+    mov rax, rbp
+    mul r12
+    test rdx, rdx
+    jne die
+    mov r13, rax
+    mov rdi, [0x610000]
+    add rdi, r13
+    jc die
+    cmp rdi, [0x610008]
+    ja die
+    mov rdi, [0x610000]
+    mov rsi, r13
+    xor edx, edx
+    call std.mem.fill
+    mov rax, [0x610000]
+    add rax, r13
+    mov [0x610000], rax
 pdv_res_after:
     jmp pdv_sep
 
@@ -482,3 +481,6 @@ acp_emit:
     mov rax, 0xa2
     call emit_byte
     ret
+
+act_res_kw:
+    .str "res"

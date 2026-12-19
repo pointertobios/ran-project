@@ -1,3 +1,6 @@
 // std.core.parse 对外声明
-    .extern std.core.parse.u32, std.core.parse.u64
-    .extern std.core.parse.u64_to_dec
+    .extern std.core.parse.u32_bin, std.core.parse.u32_oct, std.core.parse.u32_dec, std.core.parse.u32_hex
+    .extern std.core.parse.u32
+    .extern std.core.parse.u64_bin, std.core.parse.u64_oct, std.core.parse.u64_dec, std.core.parse.u64_hex
+    .extern std.core.parse.u64
+    .extern std.core.parse.u64_to_bin, std.core.parse.u64_to_oct, std.core.parse.u64_to_dec, std.core.parse.u64_to_hex

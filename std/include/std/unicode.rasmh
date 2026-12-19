@@ -1,0 +1,2 @@
+// std.unicode 对外声明
+    .extern std.unicode.encode_utf8

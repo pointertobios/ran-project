@@ -31,6 +31,9 @@
 
     .include "defs.rasmh"
     .include "std/io/file.rasmh"
+    .include "std/io/stdio.rasmh"
+    .include "std/process.rasmh"
+    .include "std/text.rasmh"
 
     .extern preprocess, pass1, build_object, lex_init, sx_expr_parse
 
@@ -40,9 +43,10 @@ _start: // 程序入口：解析参数、读入源文件、预处理、两趟解
     mov rbx, rsp
     mov r13, [rbx]
     mov qword [INCDIR_COUNT], 0x0
-    mov qword [0x610170], 0x0
-    mov qword [0x610178], 0x0
-    mov qword [0x610010], 0x0
+    mov qword [INPATH], 0x0
+    mov qword [INPATH_LEN], 0x0
+    mov qword [OUTPATH], 0x0
+    mov qword [OUTPATH_LEN], 0x0
     mov r12, 0x1
 arg_loop:
     cmp r12, r13
@@ -51,34 +55,20 @@ arg_loop:
     shl rax, 0x3
     add rax, rbx
     mov r14, [rax + 0x8]
+    mov rdi, r14
+    call arg_len
+    mov [CUR_ARG_LEN], rax
+    test rax, rax
+    je arg_positional
     cmp byte [r14], 0x2d
     jne arg_positional
-    cmp byte [r14 + 0x1], 0x2d
-    jne usage_exit
-    cmp byte [r14 + 0x2], 0x69
-    jne usage_exit
-    cmp byte [r14 + 0x3], 0x6e
-    jne usage_exit
-    cmp byte [r14 + 0x4], 0x63
-    jne usage_exit
-    cmp byte [r14 + 0x5], 0x6c
-    jne usage_exit
-    cmp byte [r14 + 0x6], 0x75
-    jne usage_exit
-    cmp byte [r14 + 0x7], 0x64
-    jne usage_exit
-    cmp byte [r14 + 0x8], 0x65
-    jne usage_exit
-    cmp byte [r14 + 0x9], 0x2d
-    jne usage_exit
-    cmp byte [r14 + 0xa], 0x64
-    jne usage_exit
-    cmp byte [r14 + 0xb], 0x69
-    jne usage_exit
-    cmp byte [r14 + 0xc], 0x72
-    jne usage_exit
-    cmp byte [r14 + 0xd], 0x0
-    jne usage_exit
+    mov rdi, r14
+    mov rsi, [CUR_ARG_LEN]
+    lea rdx, [rel include_dir_opt]
+    mov ecx, 0xd
+    call std.text.equals
+    test rax, rax
+    je usage_exit
     inc r12
     cmp r12, r13
     jae usage_exit
@@ -86,6 +76,9 @@ arg_loop:
     shl rax, 0x3
     add rax, rbx
     mov r15, [rax + 0x8]
+    mov rdi, r15
+    call arg_len
+    mov [CUR_ARG_LEN], rax
     mov rax, [INCDIR_COUNT]
     cmp rax, 0x40
     jae usage_exit
@@ -93,38 +86,38 @@ arg_loop:
     shl rcx, 0x3
     add rcx, INCDIR_LIST
     mov [rcx], r15
+    mov rcx, rax
+    shl rcx, 0x3
+    add rcx, INCDIR_LENS
+    mov rdx, [CUR_ARG_LEN]
+    mov [rcx], rdx
     inc rax
     mov [INCDIR_COUNT], rax
     inc r12
     jmp arg_loop
 arg_positional:
-    cmp qword [0x610170], 0x0
+    cmp qword [INPATH], 0x0
     jne arg_out
-    mov [0x610170], r14
-    mov rax, r14
-    xor ecx, ecx
-ip_len_loop:
-    cmp byte [rax], 0x0
-    je ip_len_done
-    inc rax
-    inc rcx
-    jmp short ip_len_loop
-ip_len_done:
-    mov [0x610178], rcx
+    mov [INPATH], r14
+    mov rax, [CUR_ARG_LEN]
+    mov [INPATH_LEN], rax
     inc r12
     jmp arg_loop
 arg_out:
-    cmp qword [0x610010], 0x0
+    cmp qword [OUTPATH], 0x0
     jne usage_exit
-    mov [0x610010], r14
+    mov [OUTPATH], r14
+    mov rax, [CUR_ARG_LEN]
+    mov [OUTPATH_LEN], rax
     inc r12
     jmp arg_loop
 arg_done:
-    cmp qword [0x610170], 0x0
+    cmp qword [INPATH], 0x0
     je usage_exit
-    cmp qword [0x610010], 0x0
+    cmp qword [OUTPATH], 0x0
     je usage_exit
-    mov rdi, [0x610170]
+    mov rdi, [INPATH]
+    mov rsi, [INPATH_LEN]
     call read_all
     mov rsi, rax
     mov rdi, 0x410000
@@ -136,33 +129,31 @@ arg_done:
     mov [0x610008], rax
     call pass1
     call build_object
-    mov rdi, [0x610010]
+    mov rdi, [OUTPATH]
+    mov rsi, [OUTPATH_LEN]
     call write_out
-    xor rdi, rdi
-    mov rax, 0x3c
-    syscall
+    xor edi, edi
+    jmp std.process.exit
 usage_exit: // 参数不足：向 stderr 输出 usage 并退出 1
-    mov rdi, 0x2
-    lea rsi, [rel usage_msg]
-    mov rdx, 0x39
-    call std.io.file.write_all_fd
-    mov rdi, 0x1
-    mov rax, 0x3c
-    syscall
+    lea rdi, [rel usage_msg]
+    mov esi, 0x39
+    call std.io.write_stderr
+    mov edi, 0x1
+    jmp std.process.exit
     .export die
 die: // 出错：向 stderr 输出错误信息并退出 1
-    mov rdi, 0x2
-    lea rsi, [rel err_msg]
-    mov rdx, 0xc
-    call std.io.file.write_all_fd
-    mov rdi, 0x1
-    mov rax, 0x3c
-    syscall
+    lea rdi, [rel err_msg]
+    mov esi, 0xc
+    call std.io.write_stderr
+    mov edi, 0x1
+    jmp std.process.exit
 err_msg: // 错误信息
     .str "rasm: error\n"
 usage_msg: // 参数用法提示
     .str "usage: rasm [--include-dir <dir>]... <in.rasm> <out.obj>\n"
-write_out: // 写出 ROBJ：文件头、镜像、导出表、重定位表与字符串表
+include_dir_opt:
+    .str "--include-dir"
+write_out: // rdi=path, rsi=path_len；写出 ROBJ：文件头、镜像、导出表、重定位表与字符串表
     push rbx
     push rbp
     push r12
@@ -245,10 +236,22 @@ write_all: // 写出全部字节；失败退出
     test rax, rax
     js die
     ret
-read_all: // 读取输入文件到 INBUF；失败退出
-    mov rsi, 0x410000
-    mov rdx, 0x100000
-    call std.io.file.read_file
+read_all: // rdi=path, rsi=path_len -> rax=读取字节数；失败退出
+    mov rdx, 0x410000
+    mov rcx, 0x100000
+    call std.io.file.read_all
     test rax, rax
     js die
+    ret
+
+arg_len: // Linux argv 边界：确定参数运行时长度 -> rax
+    xor eax, eax
+arg_len_loop:
+    cmp rax, 0x20000
+    jae usage_exit
+    cmp byte [rdi + rax], 0x0
+    je short arg_len_done
+    inc rax
+    jmp short arg_len_loop
+arg_len_done:
     ret

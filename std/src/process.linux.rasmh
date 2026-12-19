@@ -1,0 +1,6 @@
+// std.process 的 Linux 平台实现；仅由 process.rasm 间接 include 与调用
+alias SYS_EXIT = 60
+
+std.process.linux.exit: // rdi=status，不返回
+    mov rax, SYS_EXIT
+    syscall

@@ -15,7 +15,7 @@
 内核镜像不包含 ELF 封装，直接以 Multiboot2 头开头：
 
 ```sh
-./rasm/rasm metaverse/src/entry.rasm metaverse/build/entry.mb2
+./.install/rasm metaverse/src/entry.rasm metaverse/build/entry.mb2
 ```
 
 当前镜像布局：

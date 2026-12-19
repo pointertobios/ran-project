@@ -5,29 +5,54 @@ alias SYS_OPEN = 2
 alias SYS_CLOSE = 3
 alias OPEN_WRITE_FLAGS = 0x241
 alias OPEN_FILE_MODE = 0x1a4
+alias OPEN_PATH_MAX = 0x1000
 
-std.io.file.linux.open_read: // rdi=path -> rax=fd 或 -1
-    xor esi, esi
+std.io.file.linux.open_read: // rdi=path, rsi=len -> rax=fd 或 STD_ERR
     xor edx, edx
-    mov rax, SYS_OPEN
-    syscall
-    test rax, rax
-    js short linux_open_read_fail
-    ret
-linux_open_read_fail:
-    mov rax, STD_ERR
-    ret
+    xor ecx, ecx
+    jmp std.io.file.linux.open_path
 
-std.io.file.linux.open_write: // rdi=path -> rax=fd 或 -1
-    mov esi, OPEN_WRITE_FLAGS
-    mov edx, OPEN_FILE_MODE
-    mov rax, SYS_OPEN
+std.io.file.linux.open_write: // rdi=path, rsi=len -> rax=fd 或 STD_ERR
+    mov edx, OPEN_WRITE_FLAGS
+    mov ecx, OPEN_FILE_MODE
+    jmp std.io.file.linux.open_path
+
+std.io.file.linux.open_path: // rdi=path, rsi=len, rdx=flags, rcx=mode -> rax=fd 或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r10, rcx
+    cmp r12, OPEN_PATH_MAX
+    jae short linux_open_path_fail
+    sub rsp, OPEN_PATH_MAX
+    xor ecx, ecx
+    mov rdi, rsp
+linux_open_path_copy:
+    cmp rcx, r12
+    jae short linux_open_path_copy_done
+    mov al, byte [rbx + rcx]
+    mov byte [rdi + rcx], al
+    inc rcx
+    jmp short linux_open_path_copy
+linux_open_path_copy_done:
+    mov byte [rdi + rcx], 0x0
+    mov rsi, r13
+    mov rdx, r10
+    mov eax, SYS_OPEN
     syscall
+    add rsp, OPEN_PATH_MAX
     test rax, rax
-    js short linux_open_write_fail
-    ret
-linux_open_write_fail:
+    js short linux_open_path_fail
+    jmp short linux_open_path_exit
+linux_open_path_fail:
     mov rax, STD_ERR
+linux_open_path_exit:
+    pop r13
+    pop r12
+    pop rbx
     ret
 
 std.io.file.linux.close: // rdi=fd -> rax=0 或 -1

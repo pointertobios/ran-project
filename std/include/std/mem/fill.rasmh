@@ -1,0 +1,2 @@
+// std.mem.fill 对外声明
+    .extern std.mem.fill

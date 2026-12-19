@@ -1,3 +1,6 @@
 // std.parse 对外声明
-    .extern std.parse.u32, std.parse.u64
-    .extern std.parse.u64_to_dec
+    .extern std.parse.u32_bin, std.parse.u32_oct, std.parse.u32_dec, std.parse.u32_hex
+    .extern std.parse.u32
+    .extern std.parse.u64_bin, std.parse.u64_oct, std.parse.u64_dec, std.parse.u64_hex
+    .extern std.parse.u64
+    .extern std.parse.u64_to_bin, std.parse.u64_to_oct, std.parse.u64_to_dec, std.parse.u64_to_hex

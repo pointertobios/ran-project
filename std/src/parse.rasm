@@ -1,14 +1,58 @@
 // std.parse：std.core.parse 的跨平台包装
     .include "../include/std/core/parse.rasmh"
 
+    .export std.parse.u32_bin
+std.parse.u32_bin: // rdi=ptr, rsi=len -> rax=value, rdx=consumed 或 rdx=0
+    jmp std.core.parse.u32_bin
+
+    .export std.parse.u32_oct
+std.parse.u32_oct:
+    jmp std.core.parse.u32_oct
+
+    .export std.parse.u32_dec
+std.parse.u32_dec:
+    jmp std.core.parse.u32_dec
+
+    .export std.parse.u32_hex
+std.parse.u32_hex:
+    jmp std.core.parse.u32_hex
+
     .export std.parse.u32
-std.parse.u32: // rdi=ptr, rsi=len -> rax=value, rdx=consumed 或 rdx=0
+std.parse.u32:
     jmp std.core.parse.u32
 
+    .export std.parse.u64_bin
+std.parse.u64_bin: // rdi=ptr, rsi=len -> rax=value, rdx=consumed 或 rdx=0
+    jmp std.core.parse.u64_bin
+
+    .export std.parse.u64_oct
+std.parse.u64_oct:
+    jmp std.core.parse.u64_oct
+
+    .export std.parse.u64_dec
+std.parse.u64_dec:
+    jmp std.core.parse.u64_dec
+
+    .export std.parse.u64_hex
+std.parse.u64_hex:
+    jmp std.core.parse.u64_hex
+
     .export std.parse.u64
-std.parse.u64: // rdi=ptr, rsi=len -> rax=value, rdx=consumed 或 rdx=0
+std.parse.u64:
     jmp std.core.parse.u64
 
+    .export std.parse.u64_to_bin
+std.parse.u64_to_bin: // rdi=value, rsi=buf, rdx=len -> rax=digits 或 STD_ERR
+    jmp std.core.parse.u64_to_bin
+
+    .export std.parse.u64_to_oct
+std.parse.u64_to_oct:
+    jmp std.core.parse.u64_to_oct
+
     .export std.parse.u64_to_dec
-std.parse.u64_to_dec: // rdi=value, rsi=buf, rdx=len -> rax=digits 或 STD_ERR
+std.parse.u64_to_dec:
     jmp std.core.parse.u64_to_dec
+
+    .export std.parse.u64_to_hex
+std.parse.u64_to_hex:
+    jmp std.core.parse.u64_to_hex

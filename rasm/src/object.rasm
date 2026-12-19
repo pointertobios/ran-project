@@ -1,5 +1,6 @@
 // rasm 模块：ROBJ 目标文件生成与符号化表达式解析
     .include "defs.rasmh"
+    .include "std/mem/compare.rasmh"
 
     .extern die, lex_init, tok_advance, expr_mul_pair, expr_div_pair
 
@@ -266,7 +267,8 @@ bo_rel_done:
 exp_mark: // 标记并返回符号是否在 .export 名称表中
     mov r8, 0x613000
     mov r9, [0x610100]
-    xor eax, eax
+    mov r10, rdi
+    mov r11, rsi
 expm_loop:
     cmp r8, r9
     jae expm_done
@@ -274,32 +276,28 @@ expm_loop:
     test rcx, 0x2
     jne expm_next
     movzx rcx, byte [r8]
-    cmp rcx, rsi
+    cmp rcx, r11
     jne expm_next
-    mov r10, 0x0
-expm_cmp:
-    cmp r10, rsi
-    jae expm_match
-    mov r11, r8
-    add r11, r10
-    movzx edx, byte [r11 + 0x2]
-    mov r11, rdi
-    add r11, r10
-    movzx ecx, byte [r11]
-    cmp edx, ecx
+    mov rdi, r10
+    lea rsi, [r8 + 0x2]
+    mov rdx, r11
+    call std.mem.compare
+    test rax, rax
     jne expm_next
-    inc r10
-    jmp expm_cmp
-expm_match:
-    mov r11, r8
     mov rdx, 0x1
-    mov [r11 + 0x1], dl
+    mov [r8 + 0x1], dl
     mov rax, 0x1
+    mov rdi, r10
+    mov rsi, r11
+    ret
 expm_next:
     movzx rcx, byte [r8]
     lea r8, [r8 + rcx + 0x2]
     jmp expm_loop
 expm_done:
+    xor eax, eax
+    mov rdi, r10
+    mov rsi, r11
     ret
 
 exp_verify: // 校验所有 .export 名称都已对应已定义符号
@@ -323,7 +321,8 @@ expv_done:
 is_extern_name: // rdi=name ptr, rsi=len -> rax=1 表示命中 .extern 项
     mov r8, 0x613000
     mov r9, [0x610100]
-    xor eax, eax
+    mov r10, rdi
+    mov r11, rsi
 ien_loop:
     cmp r8, r9
     jae ien_done
@@ -331,59 +330,49 @@ ien_loop:
     test rcx, 0x2
     je ien_next
     movzx rcx, byte [r8]
-    cmp rcx, rsi
+    cmp rcx, r11
     jne ien_next
-    lea r10, [r8 + 0x2]
-    mov r11, rdi
-    mov rdx, rsi
-ien_cmp:
-    test rdx, rdx
+    mov rdi, r10
+    lea rsi, [r8 + 0x2]
+    mov rdx, r11
+    call std.mem.compare
+    test rax, rax
     je ien_match
-    movzx eax, byte [r10]
-    movzx ecx, byte [r11]
-    cmp eax, ecx
-    jne ien_next
-    inc r11
-    inc r10
-    dec rdx
-    jmp ien_cmp
-ien_match:
-    mov rax, 0x1
-    ret
 ien_next:
     movzx rcx, byte [r8]
     lea r8, [r8 + rcx + 0x2]
     jmp ien_loop
+ien_match:
+    mov rax, 0x1
+    mov rdi, r10
+    mov rsi, r11
+    ret
 ien_done:
     xor eax, eax
+    mov rdi, r10
+    mov rsi, r11
     ret
 
 symbol_ref_valid: // rdi=name ptr, rsi=len -> rax=1 表示本地符号已定义或已由 .extern 声明
     mov r8, 0x620000
     mov r9, [0x610018]
+    mov r10, rdi
+    mov r11, rsi
     test r9, r9
-    jne srv_sym_loop
+    jne short srv_sym_loop
     mov r9, 0x620000
 srv_sym_loop:
     cmp r8, r9
     jae srv_ext_start
     movzx rcx, byte [r8]
-    cmp rcx, rsi
+    cmp rcx, r11
     jne srv_sym_next
-    lea r10, [r8 + 0x1]
-    mov r11, rdi
-    mov rdx, rsi
-srv_sym_cmp:
-    test rdx, rdx
+    mov rdi, r10
+    lea rsi, [r8 + 0x1]
+    mov rdx, r11
+    call std.mem.compare
+    test rax, rax
     je srv_yes
-    movzx eax, byte [r10]
-    movzx ecx, byte [r11]
-    cmp eax, ecx
-    jne srv_sym_next
-    inc r11
-    inc r10
-    dec rdx
-    jmp srv_sym_cmp
 srv_sym_next:
     movzx rcx, byte [r8]
     lea r8, [r8 + rcx + 0x9]
@@ -398,31 +387,27 @@ srv_ext_loop:
     test rcx, 0x2
     je srv_ext_next
     movzx rcx, byte [r8]
-    cmp rcx, rsi
+    cmp rcx, r11
     jne srv_ext_next
-    lea r10, [r8 + 0x2]
-    mov r11, rdi
-    mov rdx, rsi
-srv_ext_cmp:
-    test rdx, rdx
+    mov rdi, r10
+    lea rsi, [r8 + 0x2]
+    mov rdx, r11
+    call std.mem.compare
+    test rax, rax
     je srv_yes
-    movzx eax, byte [r10]
-    movzx ecx, byte [r11]
-    cmp eax, ecx
-    jne srv_ext_next
-    inc r11
-    inc r10
-    dec rdx
-    jmp srv_ext_cmp
 srv_ext_next:
     movzx rcx, byte [r8]
     lea r8, [r8 + rcx + 0x2]
     jmp srv_ext_loop
 srv_yes:
     mov rax, 0x1
+    mov rdi, r10
+    mov rsi, r11
     ret
 srv_no:
     xor eax, eax
+    mov rdi, r10
+    mov rsi, r11
     ret
 
     .export sx_expr_parse

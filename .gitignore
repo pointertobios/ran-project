@@ -1,1 +1,4 @@
+.install/*
+!.install/rasm
+!.install/rld
 build/

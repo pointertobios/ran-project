@@ -7,10 +7,13 @@
 
     .include "defs.rasmh"
     .include "std/io/file.rasmh"
+    .include "std/io/stdio.rasmh"
+    .include "std/process.rasmh"
+    .include "std/text.rasmh"
 
     .extern read_file, parse_object, check_dups, check_relocs
     .extern layout_images, copy_images, resolve_relocs, resolve_entry
-    .extern write_elf_header, write_all_fd, strlen_c
+    .extern write_elf_header
 
 // ==== 程序入口与命令行处理 ====
     .export _start
@@ -21,34 +24,33 @@ _start:
     mov [S_ARGV], rbx
     cmp rax, 0x4
     jb usage_exit
-    mov rcx, [rbx + 0x10]
-    movzx eax, byte [rcx]
-    cmp al, 0x65
-    je short mode_chk_elf
-    cmp al, 0x72
+    mov r14, [rbx + 0x10]
+    mov rdi, r14
+    call argv_len
+    mov r15, rax
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rel mode_elf_name]
+    mov ecx, 0x3
+    call std.text.equals
+    test rax, rax
     je short mode_chk_raw
-    jmp usage_exit
-mode_chk_elf:
-    cmp byte [rcx + 0x1], 0x6c
-    jne usage_exit
-    cmp byte [rcx + 0x2], 0x66
-    jne usage_exit
-    cmp byte [rcx + 0x3], 0x0
-    jne usage_exit
     mov qword [S_MODE], 0x1
     jmp short mode_ok
 mode_chk_raw:
-    cmp byte [rcx + 0x1], 0x61
-    jne usage_exit
-    cmp byte [rcx + 0x2], 0x77
-    jne usage_exit
-    cmp byte [rcx + 0x3], 0x0
-    jne usage_exit
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rel mode_raw_name]
+    mov ecx, 0x3
+    call std.text.equals
+    test rax, rax
+    je usage_exit
     mov qword [S_MODE], 0x0
 mode_ok:
     mov qword [S_ARENA], INARENA
     mov qword [S_LINKBASE], 0x0
     mov qword [S_OUTPATH], 0x0
+    mov qword [S_OUTPATH_LEN], 0x0
     mov qword [S_OBJCOUNT], 0x0
     mov qword [S_ENTRY_SET], 0x0
     lea rax, [rel default_entry_name]
@@ -67,22 +69,16 @@ arg_loop:
     add rax, 0x8
     add rax, r14
     mov rbx, [rax]
-    cmp byte [rbx], 0x2d
-    jne arg_positional
-    cmp byte [rbx + 0x1], 0x2d
-    jne arg_positional
-    cmp byte [rbx + 0x2], 0x65
-    jne arg_positional
-    cmp byte [rbx + 0x3], 0x6e
-    jne arg_positional
-    cmp byte [rbx + 0x4], 0x74
-    jne arg_positional
-    cmp byte [rbx + 0x5], 0x72
-    jne arg_positional
-    cmp byte [rbx + 0x6], 0x79
-    jne arg_positional
-    cmp byte [rbx + 0x7], 0x0
-    jne arg_positional
+    mov rdi, rbx
+    call argv_len
+    mov r15, rax
+    mov rdi, rbx
+    mov rsi, r15
+    lea rdx, [rel entry_opt]
+    mov ecx, 0x7
+    call std.text.equals
+    test rax, rax
+    je arg_positional
     inc r12
     cmp r12, r13
     jae usage_exit
@@ -92,7 +88,7 @@ arg_loop:
     add rax, r14
     mov rdi, [rax]
     mov [S_ENTRY_PTR], rdi
-    call strlen_c
+    call argv_len
     mov [S_ENTRY_LEN], rax
     mov qword [S_ENTRY_SET], 0x1
     inc r12
@@ -101,16 +97,21 @@ arg_positional:
     cmp qword [S_OUTPATH], 0x0
     jne arg_is_object
     mov [S_OUTPATH], rbx
+    mov [S_OUTPATH_LEN], r15
     inc r12
     jmp arg_loop
 arg_is_object:
     mov rax, [S_OBJCOUNT]
     cmp rax, 0x80
     jae die
-    shl rax, 3
-    add rax, OBJPATHS
-    mov [rax], rbx
-    mov rax, [S_OBJCOUNT]
+    mov rcx, rax
+    shl rcx, 3
+    add rcx, OBJPATHS
+    mov [rcx], rbx
+    mov rcx, rax
+    shl rcx, 3
+    add rcx, OBJLENS
+    mov [rcx], r15
     inc rax
     mov [S_OBJCOUNT], rax
     inc r12
@@ -135,6 +136,10 @@ load_loop:
     shl rax, 3
     add rax, OBJPATHS
     mov rbx, [rax]
+    mov rax, r12
+    shl rax, 3
+    add rax, OBJLENS
+    mov rsi, [rax]
     mov rdi, rbx
     call read_file
     mov rsi, rax
@@ -156,39 +161,30 @@ skip_elf:
 
 // ==== 写出输出文件 ====
     mov rdi, [S_OUTPATH]
-    call std.io.file.open_write
+    mov rsi, [S_OUTPATH_LEN]
+    mov rdx, OUTBUF
+    mov rcx, [S_OUTSIZE]
+    call std.io.file.write_file
     test rax, rax
     js die
-    mov rbx, rax
-    mov rdi, rbx
-    mov rsi, OUTBUF
-    mov rdx, [S_OUTSIZE]
-    call write_all_fd
-    mov rdi, rbx
-    call std.io.file.close
-    xor rdi, rdi
-    mov rax, 0x3c
-    syscall
+    xor edi, edi
+    jmp std.process.exit
 
 // ==== 错误与帮助 ====
     .export die
 die:
-    mov rdi, 0x2
-    lea rsi, [rel rld_errmsg]
-    mov rdx, 0xb
-    call std.io.file.write_all_fd
-    mov rdi, 0x1
-    mov rax, 0x3c
-    syscall
+    lea rdi, [rel rld_errmsg]
+    mov esi, 0xb
+    call std.io.write_stderr
+    mov edi, 0x1
+    jmp std.process.exit
 
 usage_exit:
-    mov rdi, 0x2
-    lea rsi, [rel rld_usage]
-    mov rdx, 0x34
-    call std.io.file.write_all_fd
-    mov rdi, 0x1
-    mov rax, 0x3c
-    syscall
+    lea rdi, [rel rld_usage]
+    mov esi, 0x34
+    call std.io.write_stderr
+    mov edi, 0x1
+    jmp std.process.exit
 
 // ==== 只读数据 ====
 default_entry_name:
@@ -197,3 +193,22 @@ rld_errmsg:
     .str "rld: error\n"
 rld_usage:
     .str "usage: rld <elf|raw> [--entry <sym>] <out> <obj>...\n"
+
+mode_elf_name:
+    .str "elf"
+mode_raw_name:
+    .str "raw"
+entry_opt:
+    .str "--entry"
+
+argv_len: // Linux argv 边界：确定参数运行时长度 -> rax
+    xor eax, eax
+argv_len_loop:
+    cmp rax, 0x20000
+    jae die
+    cmp byte [rdi + rax], 0x0
+    je short argv_len_done
+    inc rax
+    jmp short argv_len_loop
+argv_len_done:
+    ret

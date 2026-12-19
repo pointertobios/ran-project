@@ -1,2 +1,3 @@
 // std.core.mem 对外声明
     .extern std.core.mem.copy
+    .extern std.core.mem.compare, std.core.mem.fill
