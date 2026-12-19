@@ -1,0 +1,10 @@
+// std.core.buf 对外声明
+alias STD_BUF_OFF_PTR = 0x0
+alias STD_BUF_OFF_LEN = 0x8
+alias STD_BUF_OFF_CAP = 0x10
+alias STD_BUF_SIZE = 0x18
+
+    .extern std.core.buf.init, std.core.buf.free
+    .extern std.core.buf.next_capacity, std.core.buf.install
+    .extern std.core.buf.reserve, std.core.buf.resize
+    .extern std.core.buf.append, std.core.buf.insert, std.core.buf.delete

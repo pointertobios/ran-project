@@ -1,0 +1,87 @@
+// std.mem.allocate：操作系统页分配与 std.core.allocate 的跨平台包装
+    .include "../../include/std/core/defs.rasmh"
+    .include "allocate.linux.rasmh"
+    .include "../../include/std/core/allocate.rasmh"
+
+alias MEM_ALLOCATE_CHUNK = 0x10000
+
+    .export std.mem.page.allocate
+std.mem.page.allocate: // rdi=size -> rax=页对齐地址或 0
+    jmp std.mem.page.linux.allocate
+
+    .export std.mem.page.deallocate
+std.mem.page.deallocate: // rdi=ptr, rsi=size -> rax=0 或 -1
+    jmp std.mem.page.linux.deallocate
+
+    .export std.mem.allocate
+std.mem.allocate: // rdi=size -> rax=指针 或 0
+    mov esi, 0x10
+    jmp std.mem.aligned_allocate
+
+    .export std.mem.aligned_allocate
+std.mem.aligned_allocate: // rdi=size, rsi=alignment -> rax=指针 或 0
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r14, rsi
+    test rbx, rbx
+    je mem_allocate_fail
+    mov rax, r14
+    test rax, rax
+    je mem_allocate_fail
+    mov rcx, rax
+    sub rcx, 1
+    test rax, rcx
+    jne mem_allocate_fail
+    cmp rax, 0x10
+    jae mem_allocate_align_ok
+    mov eax, 0x10
+    mov r14, rax
+mem_allocate_align_ok:
+mem_allocate_retry:
+    mov rdi, rbx
+    mov rsi, r14
+    call std.core.allocate.aligned_allocate
+    test rax, rax
+    jne mem_allocate_ret
+    mov r12, rbx
+    add r12, r14
+    jc mem_allocate_fail
+    add r12, 0x1000
+    jc mem_allocate_fail
+    add r12, 0xfff
+    jc mem_allocate_fail
+    and r12, -0x1000
+    cmp r12, MEM_ALLOCATE_CHUNK
+    jae mem_allocate_size_ok
+    mov r12, MEM_ALLOCATE_CHUNK
+mem_allocate_size_ok:
+    mov rdi, r12
+    call std.mem.page.allocate
+    test rax, rax
+    je mem_allocate_fail
+    mov r13, rax
+    mov rdi, r13
+    mov rsi, r12
+    call std.core.allocate.add_region
+    test rax, rax
+    js mem_allocate_region_fail
+    jmp mem_allocate_retry
+mem_allocate_region_fail:
+    mov rdi, r13
+    mov rsi, r12
+    call std.mem.page.deallocate
+mem_allocate_fail:
+    xor eax, eax
+mem_allocate_ret:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.mem.deallocate
+std.mem.deallocate: // rdi=ptr -> rax=0 或 -1
+    jmp std.core.allocate.deallocate

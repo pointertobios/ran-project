@@ -1,0 +1,226 @@
+// std.core.allocate：平台无关的固定块空闲链表分配器
+    .include "../../include/std/core/defs.rasmh"
+
+alias ALLOCATE_HDR_SIZE = 0x20
+alias ALLOCATE_ALIGN = 0x10
+alias ALLOCATE_MIN_BLOCK = 0x30
+alias ALLOCATE_OFF_SIZE = 0x0
+alias ALLOCATE_OFF_NEXT = 0x8
+alias ALLOCATE_OFF_PREV = 0x10
+alias ALLOCATE_OFF_USED = 0x18
+
+    .export std.core.allocate.init
+std.core.allocate.init: // 清空分配器块链表 -> rax=0
+    lea rax, [rel std_core_allocate_head]
+    mov qword [rax], 0x0
+    xor eax, eax
+    ret
+
+    .export std.core.allocate.add_region
+std.core.allocate.add_region: // rdi=base, rsi=size -> rax=0 或 -1
+    test rdi, rdi
+    je allocate_add_fail
+    test rsi, rsi
+    je allocate_add_fail
+    mov r8, rdi
+    add r8, ALLOCATE_ALIGN - 1
+    jc allocate_add_fail
+    and r8, -ALLOCATE_ALIGN
+    mov rax, rdi
+    add rax, rsi
+    jc allocate_add_fail
+    and rax, -ALLOCATE_ALIGN
+    cmp rax, r8
+    jbe allocate_add_fail
+    sub rax, r8
+    cmp rax, ALLOCATE_MIN_BLOCK
+    jb allocate_add_fail
+    mov [r8 + ALLOCATE_OFF_SIZE], rax
+    mov qword [r8 + ALLOCATE_OFF_NEXT], 0x0
+    mov qword [r8 + ALLOCATE_OFF_PREV], 0x0
+    mov qword [r8 + ALLOCATE_OFF_USED], 0x0
+    lea r9, [rel std_core_allocate_head]
+    mov r10, [r9]
+    xor r11d, r11d
+allocate_add_scan:
+    test r10, r10
+    je allocate_add_insert
+    cmp r10, r8
+    ja allocate_add_insert
+    mov r11, r10
+    mov r10, [r10 + ALLOCATE_OFF_NEXT]
+    jmp short allocate_add_scan
+allocate_add_insert:
+    mov [r8 + ALLOCATE_OFF_NEXT], r10
+    mov [r8 + ALLOCATE_OFF_PREV], r11
+    test r11, r11
+    je allocate_add_head
+    mov [r11 + ALLOCATE_OFF_NEXT], r8
+    jmp short allocate_add_link_next
+allocate_add_head:
+    mov [r9], r8
+allocate_add_link_next:
+    test r10, r10
+    je allocate_add_ok
+    mov [r10 + ALLOCATE_OFF_PREV], r8
+allocate_add_ok:
+    xor eax, eax
+    ret
+allocate_add_fail:
+    mov rax, STD_ERR
+    ret
+
+    .export std.core.allocate.allocate
+std.core.allocate.allocate: // rdi=size -> rax=指针 或 0
+    mov rsi, ALLOCATE_ALIGN
+    jmp std.core.allocate.aligned_allocate
+
+    .export std.core.allocate.aligned_allocate
+std.core.allocate.aligned_allocate: // rdi=size, rsi=alignment -> rax=指针 或 0
+    mov rax, rsi
+    test rax, rax
+    je allocate_aligned_fail
+    mov rcx, rax
+    sub rcx, 1
+    test rax, rcx
+    jne allocate_aligned_fail
+    cmp rax, ALLOCATE_ALIGN
+    jae allocate_aligned_norm
+    mov eax, ALLOCATE_ALIGN
+allocate_aligned_norm:
+    mov rdx, rax
+    test rdi, rdi
+    je allocate_aligned_fail
+    mov rsi, rdi
+    add rsi, ALLOCATE_HDR_SIZE + ALLOCATE_ALIGN - 1
+    jc allocate_aligned_fail
+    and rsi, -ALLOCATE_ALIGN
+    lea r9, [rel std_core_allocate_head]
+    mov r10, [r9]
+allocate_aligned_scan:
+    test r10, r10
+    je allocate_aligned_fail
+    cmp qword [r10 + ALLOCATE_OFF_USED], 0x0
+    jne allocate_aligned_next
+    mov rax, r10
+    add rax, ALLOCATE_HDR_SIZE
+    mov rcx, rdx
+    sub rcx, 1
+    add rax, rcx
+    jc allocate_aligned_next
+    not rcx
+    and rax, rcx
+    sub rax, ALLOCATE_HDR_SIZE
+    sub rax, r10
+    jb allocate_aligned_next
+    test rax, rax
+    je allocate_aligned_offset_ok
+    cmp rax, ALLOCATE_MIN_BLOCK
+    jae allocate_aligned_offset_ok
+    add rax, rdx
+    jc allocate_aligned_next
+allocate_aligned_offset_ok:
+    mov rcx, rax
+    add rcx, rsi
+    jc allocate_aligned_next
+    cmp rcx, [r10 + ALLOCATE_OFF_SIZE]
+    ja allocate_aligned_next
+    mov rdi, [r10 + ALLOCATE_OFF_SIZE]
+    sub rdi, rax
+    mov r11, rax
+    mov r8, r10
+    add r8, r11
+    mov rcx, [r10 + ALLOCATE_OFF_NEXT]
+    test r11, r11
+    je allocate_aligned_no_prefix
+    mov [r10 + ALLOCATE_OFF_SIZE], r11
+    mov [r8 + ALLOCATE_OFF_PREV], r10
+    mov [r8 + ALLOCATE_OFF_NEXT], rcx
+    mov [r10 + ALLOCATE_OFF_NEXT], r8
+    test rcx, rcx
+    je allocate_aligned_no_prefix
+    mov [rcx + ALLOCATE_OFF_PREV], r8
+allocate_aligned_no_prefix:
+    mov rax, rdi
+    sub rax, rsi
+    cmp rax, ALLOCATE_MIN_BLOCK
+    jb allocate_aligned_whole
+    mov [r8 + ALLOCATE_OFF_SIZE], rsi
+    mov r11, r8
+    add r11, rsi
+    mov [r11 + ALLOCATE_OFF_SIZE], rax
+    mov [r11 + ALLOCATE_OFF_NEXT], rcx
+    mov [r11 + ALLOCATE_OFF_PREV], r8
+    mov qword [r11 + ALLOCATE_OFF_USED], 0x0
+    mov [r8 + ALLOCATE_OFF_NEXT], r11
+    test rcx, rcx
+    je allocate_aligned_mark
+    mov [rcx + ALLOCATE_OFF_PREV], r11
+    jmp allocate_aligned_mark
+allocate_aligned_whole:
+    mov [r8 + ALLOCATE_OFF_SIZE], rdi
+allocate_aligned_mark:
+    mov qword [r8 + ALLOCATE_OFF_USED], 0x1
+    lea rax, [r8 + ALLOCATE_HDR_SIZE]
+    ret
+allocate_aligned_next:
+    mov r10, [r10 + ALLOCATE_OFF_NEXT]
+    jmp allocate_aligned_scan
+allocate_aligned_fail:
+    xor eax, eax
+    ret
+
+    .export std.core.allocate.deallocate
+std.core.allocate.deallocate: // rdi=ptr -> rax=0 或 -1
+    test rdi, rdi
+    je allocate_deallocate_fail
+    mov r10, rdi
+    sub r10, ALLOCATE_HDR_SIZE
+    cmp qword [r10 + ALLOCATE_OFF_USED], 0x1
+    jne allocate_deallocate_fail
+    mov qword [r10 + ALLOCATE_OFF_USED], 0x0
+    mov r11, [r10 + ALLOCATE_OFF_NEXT]
+    test r11, r11
+    je allocate_deallocate_merge_prev
+    cmp qword [r11 + ALLOCATE_OFF_USED], 0x0
+    jne allocate_deallocate_merge_prev
+    mov rax, [r10 + ALLOCATE_OFF_SIZE]
+    add rax, r10
+    cmp rax, r11
+    jne allocate_deallocate_merge_prev
+    mov rax, [r10 + ALLOCATE_OFF_SIZE]
+    add rax, [r11 + ALLOCATE_OFF_SIZE]
+    mov [r10 + ALLOCATE_OFF_SIZE], rax
+    mov rcx, [r11 + ALLOCATE_OFF_NEXT]
+    mov [r10 + ALLOCATE_OFF_NEXT], rcx
+    test rcx, rcx
+    je allocate_deallocate_merge_prev
+    mov [rcx + ALLOCATE_OFF_PREV], r10
+allocate_deallocate_merge_prev:
+    mov r11, [r10 + ALLOCATE_OFF_PREV]
+    test r11, r11
+    je allocate_deallocate_ok
+    cmp qword [r11 + ALLOCATE_OFF_USED], 0x0
+    jne allocate_deallocate_ok
+    mov rax, [r11 + ALLOCATE_OFF_SIZE]
+    add rax, r11
+    cmp rax, r10
+    jne allocate_deallocate_ok
+    mov rax, [r10 + ALLOCATE_OFF_SIZE]
+    mov rcx, [r11 + ALLOCATE_OFF_SIZE]
+    add rcx, rax
+    mov [r11 + ALLOCATE_OFF_SIZE], rcx
+    mov rcx, [r10 + ALLOCATE_OFF_NEXT]
+    mov [r11 + ALLOCATE_OFF_NEXT], rcx
+    test rcx, rcx
+    je allocate_deallocate_ok
+    mov [rcx + ALLOCATE_OFF_PREV], r11
+allocate_deallocate_ok:
+    xor eax, eax
+    ret
+allocate_deallocate_fail:
+    mov rax, STD_ERR
+    ret
+
+std_core_allocate_head: // 按地址排序的块链表头
+    .u64 0

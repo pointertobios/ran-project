@@ -1,0 +1,231 @@
+// std.io.file：跨平台文件读写接口；平台实现由本文件间接 include 与调用
+    .include "../../include/std/core/defs.rasmh"
+    .include "file.linux.rasmh"
+
+    .export std.io.file.open_read
+std.io.file.open_read: // rdi=path -> rax=fd 或 -1
+    jmp std.io.file.linux.open_read
+
+    .export std.io.file.open_write
+std.io.file.open_write: // rdi=path -> rax=fd 或 -1
+    jmp std.io.file.linux.open_write
+
+    .export std.io.file.close
+std.io.file.close: // rdi=fd -> rax=0 或 -1
+    jmp std.io.file.linux.close
+
+    .export std.io.file.read_fd
+std.io.file.read_fd: // rdi=fd, rsi=buf, rdx=count -> rax=字节数或 -1
+    jmp std.io.file.linux.read_fd
+
+    .export std.io.file.write_all_fd
+std.io.file.write_all_fd: // rdi=fd, rsi=buf, rdx=len -> rax=0 或 -1
+    jmp std.io.file.linux.write_all_fd
+
+    .export std.io.file.read_file
+std.io.file.read_file: // rdi=path, rsi=buf, rdx=capacity -> rax=字节数或 -1
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 0x8
+    mov rbx, rsi
+    mov r12, rdx
+    call std.io.file.linux.open_read
+    test rax, rax
+    js short std_io_file_read_file_fail
+    mov r13, rax
+    xor r14d, r14d
+std_io_file_read_file_loop:
+    cmp r14, r12
+    jae short std_io_file_read_file_extra
+    mov rdi, r13
+    mov rsi, rbx
+    add rsi, r14
+    mov rdx, r12
+    sub rdx, r14
+    call std.io.file.linux.read_fd
+    test rax, rax
+    js short std_io_file_read_file_close_fail
+    je short std_io_file_read_file_done
+    add r14, rax
+    jmp short std_io_file_read_file_loop
+std_io_file_read_file_extra:
+    mov rdi, r13
+    mov rsi, rsp
+    mov edx, 0x1
+    call std.io.file.linux.read_fd
+    test rax, rax
+    js short std_io_file_read_file_close_fail
+    jne short std_io_file_read_file_close_fail
+std_io_file_read_file_done:
+    mov rdi, r13
+    call std.io.file.linux.close
+    mov rax, r14
+    jmp short std_io_file_read_file_ret
+std_io_file_read_file_close_fail:
+    mov rdi, r13
+    call std.io.file.linux.close
+std_io_file_read_file_fail:
+    mov rax, STD_ERR
+std_io_file_read_file_ret:
+    add rsp, 0x8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.io.file.write_file
+std.io.file.write_file: // rdi=path, rsi=buf, rdx=len -> rax=0 或 -1
+    push rbx
+    push r12
+    push r13
+    mov rbx, rsi
+    mov r12, rdx
+    call std.io.file.linux.open_write
+    test rax, rax
+    js short std_io_file_write_file_fail
+    mov r13, rax
+    mov rdi, r13
+    mov rsi, rbx
+    mov rdx, r12
+    call std.io.file.linux.write_all_fd
+    test rax, rax
+    js short std_io_file_write_file_close_fail
+    mov rdi, r13
+    call std.io.file.linux.close
+    xor eax, eax
+    jmp short std_io_file_write_file_ret
+std_io_file_write_file_close_fail:
+    mov rdi, r13
+    call std.io.file.linux.close
+std_io_file_write_file_fail:
+    mov rax, STD_ERR
+std_io_file_write_file_ret:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.io.file.read_all
+std.io.file.read_all: // rdi=path, rsi=buf, rdx=len -> rax=字节数或 -1
+    jmp std.io.file.read_file
+
+    .export std.io.file.read_all_fd
+std.io.file.read_all_fd: // rdi=fd, rsi=buf, rdx=len -> rax=字节数或 -1
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 0x8
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    xor r14d, r14d
+L_read_all_fd_loop:
+    cmp r14, r13
+    jae L_read_all_fd_extra
+    mov rdi, rbx
+    mov rsi, r12
+    add rsi, r14
+    mov rdx, r13
+    sub rdx, r14
+    call std.io.file.read_fd
+    test rax, rax
+    js L_read_all_fd_fail
+    je L_read_all_fd_done
+    add r14, rax
+    jmp L_read_all_fd_loop
+L_read_all_fd_extra:
+    mov rdi, rbx
+    mov rsi, rsp
+    mov edx, 0x1
+    call std.io.file.read_fd
+    test rax, rax
+    js L_read_all_fd_fail
+    jne L_read_all_fd_fail
+L_read_all_fd_done:
+    mov rax, r14
+    jmp L_read_all_fd_exit
+L_read_all_fd_fail:
+    mov rax, STD_ERR
+L_read_all_fd_exit:
+    add rsp, 0x8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.io.file.read_line_fd
+std.io.file.read_line_fd: // rdi=fd, rsi=buf, rdx=len -> rax=字节数/STD_EOF/STD_TOO_LONG/STD_ERR
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x8
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    xor r14d, r14d
+    xor r15d, r15d
+L_read_line_fd_loop:
+    mov rdi, rbx
+    mov rsi, rsp
+    mov edx, 0x1
+    call std.io.file.read_fd
+    test rax, rax
+    js L_read_line_fd_err
+    je L_read_line_fd_eof
+    mov al, byte [rsp]
+    cmp al, 0xa
+    je L_read_line_fd_newline
+    test r15, r15
+    jne L_read_line_fd_loop
+    cmp r14, r13
+    jae L_read_line_fd_overflow
+    mov rcx, r12
+    add rcx, r14
+    mov byte [rcx], al
+    inc r14
+    jmp L_read_line_fd_loop
+L_read_line_fd_overflow:
+    mov r15d, 0x1
+    jmp L_read_line_fd_loop
+L_read_line_fd_newline:
+    test r15, r15
+    jne L_read_line_fd_too_long
+    test r14, r14
+    je L_read_line_fd_ok
+    mov rcx, r12
+    add rcx, r14
+    dec rcx
+    cmp byte [rcx], 0xd
+    jne L_read_line_fd_ok
+    dec r14
+L_read_line_fd_ok:
+    mov rax, r14
+    jmp L_read_line_fd_exit
+L_read_line_fd_eof:
+    test r15, r15
+    jne L_read_line_fd_too_long
+    test r14, r14
+    jne L_read_line_fd_ok
+    mov rax, STD_EOF
+    jmp L_read_line_fd_exit
+L_read_line_fd_too_long:
+    mov rax, STD_TOO_LONG
+    jmp L_read_line_fd_exit
+L_read_line_fd_err:
+    mov rax, STD_ERR
+L_read_line_fd_exit:
+    add rsp, 0x8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+

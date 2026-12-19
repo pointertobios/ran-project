@@ -1,0 +1,14 @@
+// std.text：std.core.text 的跨平台包装
+    .include "../include/std/core/text.rasmh"
+
+    .export std.text.count_lines
+std.text.count_lines: // rdi=ptr, rsi=len -> rax=行数
+    jmp std.core.text.count_lines
+
+    .export std.text.find_line
+std.text.find_line: // rdi=ptr, rsi=len, rdx=line -> rax=start, rdx=line_len
+    jmp std.core.text.find_line
+
+    .export std.text.trim
+std.text.trim: // rdi=ptr, rsi=len -> rax=ptr, rdx=len
+    jmp std.core.text.trim

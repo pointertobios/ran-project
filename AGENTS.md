@@ -9,7 +9,8 @@
 - 汇编源码统一使用 4 空格缩进：标签、注释和 `alias` 顶格，指令与 `.uXX` 数据行缩进 4 空格。
 - 函数/顶层标签之间及段注释前后使用空行分隔，局部标签保持紧凑。
 - 直接被汇编的源码使用 `.rasm` 后缀；被 `.include` 引入的共享源码使用 `.rasmh` 后缀；源码中不内嵌 ELF 头模板，可执行文件由 `rld elf` 生成（原始镜像用 `rld raw`）。
-- `std/src/core`（`std.core`）为平台无关库，`std` 下其余命名空间可依赖操作系统；`std` 源码位于 `std/src/`，对外 `.extern` 声明位于 `std/include/`；直接依赖操作系统的源码必须使用 `.linux.rasm` / `.linux.rasmh` 后缀，其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
+- `std/src/core`（`std.core`）为平台无关库，`std` 下其余命名空间可依赖操作系统；`std` 源码位于 `std/src/`，对外 `.extern` 声明位于 `std/include/std/`，include 路径以 `std/` 开头；直接依赖操作系统的源码必须使用 `.linux.rasm` / `.linux.rasmh` 后缀，其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
+- 不依赖平台的功能必须在 `std.core` 中实现；非 core 命名空间仅可提供包装，危险操作不提供非 core 包装；传递内存区域一律使用 `ptr` 与 `len`，禁止使用首尾指针（start/end）。
 - 所有源码文件必须以换行符结尾。
 - 符号的 `.export` 指令写在对应标签定义紧邻上方，保持可读性。
 - 各子项目文档位于自身目录的 `README.md`；项目 `README.md` 只描述整体结构、开发流程与约定。

@@ -1,0 +1,7 @@
+// std.io 标准输入输出对外声明
+alias STDIN_FD = 0
+alias STDOUT_FD = 1
+alias STDERR_FD = 2
+
+    .extern std.io.read_stdin, std.io.write_stdout, std.io.write_stderr
+    .extern std.io.write_line_stdout

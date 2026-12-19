@@ -1,0 +1,52 @@
+// std.mem 的 Linux 页分配实现；仅由 allocate.rasm 间接 include 与调用
+alias SYS_MMAP = 9
+alias SYS_MUNMAP = 11
+alias PAGE_SIZE = 0x1000
+alias PROT_READ_WRITE = 3
+alias MAP_PRIVATE_ANONYMOUS = 0x22
+
+std.mem.page.linux.allocate: // rdi=size -> rax=页对齐地址或 0
+    test rdi, rdi
+    je short mem_page_linux_allocate_fail
+    mov rax, rdi
+    add rax, PAGE_SIZE - 1
+    jc short mem_page_linux_allocate_fail
+    and rax, -PAGE_SIZE
+    test rax, rax
+    je short mem_page_linux_allocate_fail
+    mov rsi, rax
+    xor edi, edi
+    mov edx, PROT_READ_WRITE
+    mov r10, MAP_PRIVATE_ANONYMOUS
+    mov r8, -1
+    xor r9d, r9d
+    mov rax, SYS_MMAP
+    syscall
+    test rax, rax
+    js short mem_page_linux_allocate_fail
+    ret
+mem_page_linux_allocate_fail:
+    xor eax, eax
+    ret
+
+std.mem.page.linux.deallocate: // rdi=ptr, rsi=size -> rax=0 或 -1
+    test rdi, rdi
+    je short mem_page_linux_deallocate_fail
+    test rsi, rsi
+    je short mem_page_linux_deallocate_fail
+    mov rax, rsi
+    add rax, PAGE_SIZE - 1
+    jc short mem_page_linux_deallocate_fail
+    and rax, -PAGE_SIZE
+    test rax, rax
+    je short mem_page_linux_deallocate_fail
+    mov rsi, rax
+    mov rax, SYS_MUNMAP
+    syscall
+    test rax, rax
+    js short mem_page_linux_deallocate_fail
+    xor eax, eax
+    ret
+mem_page_linux_deallocate_fail:
+    mov rax, STD_ERR
+    ret

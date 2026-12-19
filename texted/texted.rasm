@@ -12,21 +12,34 @@
 
 // ==== 机器码（mov 族用 rasm 语句，其余用 .uXX 原始数据；注释为对应指令）====
 
-    .include "io/file.rasmh"
+    .include "std/core/defs.rasmh"
+    .include "std/io/file.rasmh"
+    .include "std/io/stdio.rasmh"
+    .include "std/buf.rasmh"
+    .include "std/parse.rasmh"
+    .include "std/text.rasmh"
+
+alias DOC_BUF = 0x520000
 
     .export _start
 _start:
-    mov qword [0x520000], 0x0
+    mov rdi, DOC_BUF
+    call std.buf.init
+    mov rdi, DOC_BUF
+    mov rsi, 0x1000
+    call std.buf.reserve
+    test rax, rax
+    js short startup_fail
 
 main_loop:
     lea rsi, [rel prompt]
     mov edx, 0x8
     call print_stdout
     call read_line
-    cmp rax, -1
+    cmp rax, STD_EOF
     je short exit0
-    cmp rax, -2
-    je short main_loop
+    test rax, rax
+    js short main_loop
     mov rdi, rax
     call handle_line
     jmp short main_loop
@@ -36,70 +49,26 @@ exit0:
     xor edi, edi
     syscall
 
-write_all:
-    jmp std.io.file.write_all_fd
-
-print_stdout:
+startup_fail:
+    mov eax, 0x3c
     mov edi, 0x1
-    jmp short write_all
+    syscall
+
+print_stdout: // rsi=buf, rdx=len
+    mov rdi, rsi
+    mov rsi, rdx
+    jmp std.io.write_stdout
 
 print_err:
-    lea rsi, [rel errmsg]
-    mov edx, 0x6
-    mov edi, 0x2
-    call write_all
-    ret
+    lea rdi, [rel errmsg]
+    mov esi, 0x6
+    jmp std.io.write_stderr
 
-read_line:
-    mov r8, 0x510000
-    xor r9d, r9d
-L_read_line_loop:
+read_line: // -> rax=字节数 / STD_EOF / STD_TOO_LONG / STD_ERR
     xor edi, edi
-    mov rsi, r8
-    mov edx, 0x1
-    call std.io.file.read_fd
-    test rax, rax
-    js short L_read_line_err
-    je short L_read_line_eof
-    cmp byte [r8], 0xa
-    je short L_read_line_nl
-    cmp r9, 0xffff
-    jae short L_read_line_drain
-    inc r8
-    inc r9
-    jmp short L_read_line_loop
-L_read_line_nl:
-    test r9, r9
-    je short L_read_line_ret
-    cmp byte [r8 - 0x1], 0xd
-    jne short L_read_line_ret
-    dec r8
-    dec r9
-L_read_line_ret:
-    mov byte [r9 + 0x510000], 0x0
-    mov rax, r9
-    ret
-L_read_line_eof:
-    test r9, r9
-    jne short L_read_line_ret
-    mov rax, -1
-    ret
-L_read_line_err:
-    mov rax, -2
-    ret
-L_read_line_drain:
-L_read_line_toolong:
-    xor edi, edi
-    mov rsi, 0x520020
-    mov edx, 0x1
-    call std.io.file.read_fd
-    test rax, rax
-    jle short L_read_line_drain_done
-    .u64 0x0a00520020253c80  // cmp BYTE PTR ds:0x520020,0xa
-    jne short L_read_line_drain
-L_read_line_drain_done:
-    mov rax, -2
-    ret
+    mov rsi, 0x510000
+    mov edx, 0xffff
+    jmp std.io.file.read_line_fd
 
 skip_ws:
     cmp r12, r13
@@ -116,28 +85,14 @@ L_skip_ws_inc:
 L_skip_ws_done:
     ret
 
-parse_uint:
-    xor r8d, r8d
-    xor r9d, r9d
-L_parse_uint_loop:
-    cmp r12, r13
-    jae short L_parse_uint_done
-    movzx eax, byte [r12]
-    sub eax, 0x30
-    cmp eax, 0x9
-    ja short L_parse_uint_done
-    imul r8, r8, 0xa
-    add r8, rax
-    mov eax, 0xffffffff
-    cmp r8, rax
-    ja short L_parse_uint_fail
-    inc r9d
-    inc r12
-    jmp short L_parse_uint_loop
-L_parse_uint_done:
-    test r9d, r9d
-    je short L_parse_uint_fail
-    mov rax, r8
+parse_uint: // r12=ptr, r13=end -> rax=value, rdx=1 成功/0 失败; 前进 r12
+    mov rdi, r12
+    mov rsi, r13
+    sub rsi, r12
+    call std.parse.u32
+    test rdx, rdx
+    je L_parse_uint_fail
+    add r12, rdx
     mov edx, 0x1
     ret
 L_parse_uint_fail:
@@ -151,157 +106,38 @@ check_ascii_file:
     .u8 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90
     .u8 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90
 
-find_line:
-    cmp rdi, 0x1
-    jb short L_find_line_fail
-    mov r8, 0x410000
-    mov r9, qword [0x520000]
-    add r9, r8
-    mov ecx, 0x1
-    cmp rdi, 0x1
-    je short L_find_line_found
-L_find_line_loop:
-    cmp r8, r9
-    jae short L_find_line_fail
-    cmp byte [r8], 0xa
-    je short L_find_line_newline
-    inc r8
-    jmp short L_find_line_loop
-L_find_line_newline:
-    inc r8
-    inc ecx
-    cmp rcx, rdi
-    je short L_find_line_found
-    jmp short L_find_line_loop
-L_find_line_found:
-    mov rax, r8
-    mov rdx, r8
-L_find_line_scan:
-    cmp rdx, r9
-    jae short L_find_line_ok
-    cmp byte [rdx], 0xa
-    je short L_find_line_ok
-    inc rdx
-    jmp short L_find_line_scan
-L_find_line_ok:
-    ret
-L_find_line_fail:
-    xor eax, eax
-    xor edx, edx
-    ret
-
-count_lines:
-    mov r8, 0x410000
-    mov r9, qword [0x520000]
-    add r9, r8
-    mov eax, 0x1
-L_count_lines_loop:
-    cmp r8, r9
-    jae short L_count_lines_done
-    cmp byte [r8], 0xa
-    jne short L_count_lines_next
-    inc eax
-L_count_lines_next:
-    inc r8
-    jmp short L_count_lines_loop
-L_count_lines_done:
-    ret
-
-insert_bytes:
-    mov r8, qword [0x520000]
-    mov r9, r8
-    add r9, rdx
-    cmp r9, 0x100000
-    ja short L_insert_bytes_fail
-    mov r10, 0x410000
-    add r10, r8
-    mov r11, r10
-    add r11, rdx
-L_insert_bytes_shift:
-    cmp r10, rdi
-    jbe short L_insert_bytes_shift_done
-    dec r10
-    dec r11
-    mov al, byte [r10]
-    mov byte [r11], al
-    jmp short L_insert_bytes_shift
-L_insert_bytes_shift_done:
-    mov rcx, rdx
+find_line: // rdi=line -> rax=start_ptr, rdx=line_len
     mov r8, rdi
-    mov r9, rsi
-L_insert_bytes_copy:
-    test rcx, rcx
-    je short L_insert_bytes_copy_done
-    mov al, byte [r9]
-    mov byte [r8], al
-    inc r8
-    inc r9
-    dec rcx
-    jmp short L_insert_bytes_copy
-L_insert_bytes_copy_done:
-    .u64 0x0052000025140148  // add QWORD PTR ds:0x520000,rdx
-    xor eax, eax
-    ret
-L_insert_bytes_fail:
-    mov eax, 0xffffffff
-    ret
+    mov rdi, qword [DOC_BUF + STD_BUF_OFF_PTR]
+    mov rsi, qword [DOC_BUF + STD_BUF_OFF_LEN]
+    mov rdx, r8
+    jmp std.text.find_line
 
-delete_bytes:
-    mov r8, qword [0x520000]
-    mov r9, 0x410000
-    add r9, r8
-    mov r10, rdi
-    mov r11, rdi
-    add r11, rsi
-L_delete_bytes_loop:
-    cmp r11, r9
-    jae short L_delete_bytes_done
-    mov al, byte [r11]
-    mov byte [r10], al
-    inc r10
-    inc r11
-    jmp short L_delete_bytes_loop
-L_delete_bytes_done:
-    sub r8, rsi
-    mov qword [0x520000], r8
-    ret
+count_lines: // -> rax=line_count
+    mov rdi, qword [DOC_BUF + STD_BUF_OFF_PTR]
+    mov rsi, qword [DOC_BUF + STD_BUF_OFF_LEN]
+    jmp std.text.count_lines
 
-memcpy_bytes:
+insert_bytes: // rdi=offset, rsi=src, rdx=len -> rax=0 或 STD_ERR
     mov rcx, rdx
-L_memcpy_bytes_loop:
-    test rcx, rcx
-    je short L_memcpy_bytes_done
-    mov al, byte [rsi]
-    mov byte [rdi], al
-    inc rsi
-    inc rdi
-    dec rcx
-    jmp short L_memcpy_bytes_loop
-L_memcpy_bytes_done:
-    ret
+    mov rdx, rsi
+    mov rsi, rdi
+    mov rdi, DOC_BUF
+    jmp std.buf.insert
 
-print_uint:
+delete_bytes: // rdi=offset, rsi=count -> rax=0 或 STD_ERR
+    mov rdx, rsi
+    mov rsi, rdi
+    mov rdi, DOC_BUF
+    jmp std.buf.delete
+
+print_uint: // rdi=value
     sub rsp, 0x20
-    mov rax, rdi
-    lea r9, [rsp + 0x1f]
-    mov r10d, 0xa
-    test rax, rax
-    jne short L_print_uint_loop
-    dec r9
-    mov byte [r9], 0x30
-    jmp short L_print_uint_out
-L_print_uint_loop:
-    xor edx, edx
-    div r10
-    add dl, 0x30
-    dec r9
-    mov byte [r9], dl
-    test rax, rax
-    jne short L_print_uint_loop
-L_print_uint_out:
-    lea rdx, [rsp + 0x1f]
-    sub rdx, r9
-    mov rsi, r9
+    lea rsi, [rsp]
+    mov edx, 0x20
+    call std.parse.u64_to_dec
+    lea rsi, [rsp]
+    mov rdx, rax
     call print_stdout
     add rsp, 0x20
     ret
@@ -319,7 +155,7 @@ do_insert_line:
     call check_ascii_file
     test eax, eax
     je L_do_insert_line_fail
-    mov rax, qword [0x520000]
+    mov rax, qword [DOC_BUF + STD_BUF_OFF_LEN]
     test rax, rax
     jne short L_do_insert_line_nonempty
     cmp r12, 0x1
@@ -328,20 +164,19 @@ do_insert_line:
     je short L_do_insert_line_empty_after1
     jmp L_do_insert_line_fail
 L_do_insert_line_empty_before1:
-    mov rdi, 0x410000
+    xor edi, edi
     mov rsi, r13
     mov rdx, r14
     call insert_bytes
     jmp L_do_insert_line_ret
 L_do_insert_line_empty_after1:
-    mov rdi, 0x410000
+    xor edi, edi
     lea rsi, [rel nl_char]
     mov edx, 0x1
     call insert_bytes
     test eax, eax
     jne L_do_insert_line_fail
-    mov rdi, 0x410000
-    inc rdi
+    mov edi, 0x1
     mov rsi, r13
     mov rdx, r14
     call insert_bytes
@@ -356,15 +191,13 @@ L_do_insert_line_nonempty:
     lea rcx, [rbx + 1]
     cmp r12, rcx
     jne short L_do_insert_line_fail
-    mov rdi, 0x410000
-    .u64 0x00520000253c0348  // add rdi,QWORD PTR ds:0x520000
+    mov rdi, qword [DOC_BUF + STD_BUF_OFF_LEN]
     lea rsi, [rel nl_char]
     mov edx, 0x1
     call insert_bytes
     test eax, eax
     jne short L_do_insert_line_fail
-    mov rdi, 0x410000
-    .u64 0x00520000253c0348  // add rdi,QWORD PTR ds:0x520000
+    mov rdi, qword [DOC_BUF + STD_BUF_OFF_LEN]
     mov rsi, r13
     mov rdx, r14
     call insert_bytes
@@ -375,6 +208,8 @@ L_do_insert_line_before_existing:
     test rax, rax
     je short L_do_insert_line_fail
     mov rbx, rax
+    mov rcx, qword [DOC_BUF + STD_BUF_OFF_PTR]
+    sub rbx, rcx
     mov rdi, rbx
     mov rsi, r13
     mov rdx, r14
@@ -419,15 +254,17 @@ do_insert_text:
     test rax, rax
     je short L_do_insert_text_fail
     mov rbx, rdx
-    sub rbx, rax
     cmp r13, 0x1
     jb short L_do_insert_text_fail
     mov rcx, r13
     dec rcx
     cmp rcx, rbx
     ja short L_do_insert_text_fail
-    mov rdi, rax
-    add rdi, rcx
+    mov rbx, rax
+    mov r8, qword [DOC_BUF + STD_BUF_OFF_PTR]
+    sub rbx, r8
+    add rbx, rcx
+    mov rdi, rbx
     mov rsi, r14
     mov rdx, r15
     call insert_bytes
@@ -460,7 +297,6 @@ do_delete_chars:
     test rax, rax
     je short L_do_delete_chars_fail
     mov rbx, rdx
-    sub rbx, rax
     cmp r13, 0x1
     jb short L_do_delete_chars_fail
     cmp r13, rbx
@@ -470,7 +306,10 @@ do_delete_chars:
     inc rcx
     cmp r14, rcx
     ja short L_do_delete_chars_fail
-    mov rdi, rax
+    mov rbx, rax
+    mov r8, qword [DOC_BUF + STD_BUF_OFF_PTR]
+    sub rbx, r8
+    mov rdi, rbx
     add rdi, r13
     dec rdi
     mov rsi, r14
@@ -508,22 +347,26 @@ do_delete_line:
     mov r14, rdx
     cmp rbx, 0x1
     jne short L_do_delete_line_more
-    mov qword [0x520000], 0x0
+    mov rdi, DOC_BUF
+    xor esi, esi
+    call std.buf.resize
     jmp short L_do_delete_line_ret
 L_do_delete_line_more:
     cmp r12, rbx
     jae short L_do_delete_line_last
     mov rdi, r13
+    mov rcx, qword [DOC_BUF + STD_BUF_OFF_PTR]
+    sub rdi, rcx
     mov rsi, r14
-    sub rsi, r13
     inc rsi
     call delete_bytes
     jmp short L_do_delete_line_ret
 L_do_delete_line_last:
     mov rdi, r13
+    mov rcx, qword [DOC_BUF + STD_BUF_OFF_PTR]
+    sub rdi, rcx
     dec rdi
     mov rsi, r14
-    sub rsi, r13
     inc rsi
     call delete_bytes
     jmp short L_do_delete_line_ret
@@ -540,21 +383,40 @@ L_do_delete_line_exit:
     ret
 
 load_file: // rdi=path -> rax=0 或 -1
-    mov rsi, 0x410000
-    mov rdx, 0x100000
-    call std.io.file.read_file
+    push rbx
+    sub rsp, 0x20
+    mov rbx, rdi
+    mov rdi, rsp
+    call std.buf.init
+    mov rdi, rbx
+    mov rsi, rsp
+    call std.io.file.read_all_buf
     test rax, rax
-    js short L_load_file_fail
-    mov [0x520000], rax
+    js L_load_file_fail
+    mov rdi, DOC_BUF
+    call std.buf.free
+    test rax, rax
+    js L_load_file_fail
+    mov rax, qword [rsp + STD_BUF_OFF_PTR]
+    mov qword [DOC_BUF + STD_BUF_OFF_PTR], rax
+    mov rax, qword [rsp + STD_BUF_OFF_LEN]
+    mov qword [DOC_BUF + STD_BUF_OFF_LEN], rax
+    mov rax, qword [rsp + STD_BUF_OFF_CAP]
+    mov qword [DOC_BUF + STD_BUF_OFF_CAP], rax
     xor eax, eax
-    ret
+    jmp L_load_file_exit
 L_load_file_fail:
+    mov rdi, rsp
+    call std.buf.free
     mov rax, -1
+L_load_file_exit:
+    add rsp, 0x20
+    pop rbx
     ret
 
 save_file: // rdi=path -> rax=0 或 -1
-    mov rsi, 0x410000
-    mov rdx, [0x520000]
+    mov rsi, qword [DOC_BUF + STD_BUF_OFF_PTR]
+    mov rdx, qword [DOC_BUF + STD_BUF_OFF_LEN]
     jmp std.io.file.write_file
 
 do_show:
@@ -580,7 +442,6 @@ L_do_show_loop:
     call print_stdout
     mov rsi, r14
     mov rdx, r15
-    sub rdx, r14
     call print_stdout
     lea rsi, [rel nl_char]
     mov edx, 0x1
@@ -657,22 +518,15 @@ L_handle_line_cmd_l:
     call skip_ws
     cmp r12, r13
     jae L_handle_line_err
-    mov r14, r13
-L_handle_line_trim_l:
-    cmp r14, r12
-    jbe L_handle_line_err
-    movzx eax, byte [r14 - 0x1]
-    cmp al, 0x20
-    je short L_handle_line_trim_l_dec
-    cmp al, 0x9
-    je short L_handle_line_trim_l_dec
-    jmp short L_handle_line_call_l
-L_handle_line_trim_l_dec:
-    dec r14
-    jmp short L_handle_line_trim_l
-L_handle_line_call_l:
-    mov byte [r14], 0x0
     mov rdi, r12
+    mov rsi, r13
+    sub rsi, r12
+    call std.text.trim
+    test rdx, rdx
+    je L_handle_line_err
+    lea r14, [rax + rdx]
+    mov byte [r14], 0x0
+    mov rdi, rax
     call load_file
     test eax, eax
     jne L_handle_line_err
@@ -681,22 +535,15 @@ L_handle_line_cmd_w:
     call skip_ws
     cmp r12, r13
     jae L_handle_line_err
-    mov r14, r13
-L_handle_line_trim_w:
-    cmp r14, r12
-    jbe L_handle_line_err
-    movzx eax, byte [r14 - 0x1]
-    cmp al, 0x20
-    je short L_handle_line_trim_w_dec
-    cmp al, 0x9
-    je short L_handle_line_trim_w_dec
-    jmp short L_handle_line_call_w
-L_handle_line_trim_w_dec:
-    dec r14
-    jmp short L_handle_line_trim_w
-L_handle_line_call_w:
-    mov byte [r14], 0x0
     mov rdi, r12
+    mov rsi, r13
+    sub rsi, r12
+    call std.text.trim
+    test rdx, rdx
+    je L_handle_line_err
+    lea r14, [rax + rdx]
+    mov byte [r14], 0x0
+    mov rdi, rax
     call save_file
     test eax, eax
     jne L_handle_line_err

@@ -6,7 +6,7 @@
 // 目标文件格式见 ../OBJECT_FORMAT.md。
 
     .include "defs.rasmh"
-    .include "io/file.rasmh"
+    .include "std/io/file.rasmh"
 
     .extern read_file, parse_object, check_dups, check_relocs
     .extern layout_images, copy_images, resolve_relocs, resolve_entry

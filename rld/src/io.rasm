@@ -1,7 +1,7 @@
 // rld 模块：基于 std.io.file 的对象文件读取与输出封装
     .include "defs.rasmh"
 
-    .include "io/file.rasmh"
+    .include "std/io/file.rasmh"
     .extern die
 
     .export write_all_fd

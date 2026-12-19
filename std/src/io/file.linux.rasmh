@@ -1,0 +1,70 @@
+// std.io.file 的 Linux 平台实现；仅由 file.rasm 间接 include 与调用
+alias SYS_READ = 0
+alias SYS_WRITE = 1
+alias SYS_OPEN = 2
+alias SYS_CLOSE = 3
+alias OPEN_WRITE_FLAGS = 0x241
+alias OPEN_FILE_MODE = 0x1a4
+
+std.io.file.linux.open_read: // rdi=path -> rax=fd 或 -1
+    xor esi, esi
+    xor edx, edx
+    mov rax, SYS_OPEN
+    syscall
+    test rax, rax
+    js short linux_open_read_fail
+    ret
+linux_open_read_fail:
+    mov rax, STD_ERR
+    ret
+
+std.io.file.linux.open_write: // rdi=path -> rax=fd 或 -1
+    mov esi, OPEN_WRITE_FLAGS
+    mov edx, OPEN_FILE_MODE
+    mov rax, SYS_OPEN
+    syscall
+    test rax, rax
+    js short linux_open_write_fail
+    ret
+linux_open_write_fail:
+    mov rax, STD_ERR
+    ret
+
+std.io.file.linux.close: // rdi=fd -> rax=0 或 -1
+    mov rax, SYS_CLOSE
+    syscall
+    test rax, rax
+    js short linux_close_fail
+    xor eax, eax
+    ret
+linux_close_fail:
+    mov rax, STD_ERR
+    ret
+
+std.io.file.linux.read_fd: // rdi=fd, rsi=buf, rdx=count -> rax=字节数或 -1
+    mov rax, SYS_READ
+    syscall
+    test rax, rax
+    js short linux_read_fail
+    ret
+linux_read_fail:
+    mov rax, STD_ERR
+    ret
+
+std.io.file.linux.write_all_fd: // rdi=fd, rsi=buf, rdx=len -> rax=0 或 -1
+    test rdx, rdx
+    je short linux_write_ok
+linux_write_loop:
+    mov eax, SYS_WRITE
+    syscall
+    test rax, rax
+    jle short linux_write_fail
+    add rsi, rax
+    sub rdx, rax
+    jne short linux_write_loop
+linux_write_ok:
+    xor eax, eax
+    ret
+linux_write_fail:
+    mov rax, STD_ERR
+    ret

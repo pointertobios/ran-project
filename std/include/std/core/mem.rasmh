@@ -1,0 +1,2 @@
+// std.core.mem 对外声明
+    .extern std.core.mem.copy

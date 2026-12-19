@@ -1,0 +1,39 @@
+// std.io：标准输入输出包装
+    .include "../../include/std/core/defs.rasmh"
+    .include "../../include/std/io/file.rasmh"
+
+    .export std.io.read_stdin
+std.io.read_stdin: // rdi=buf, rsi=len -> rax=字节数或 STD_ERR
+    mov rdx, rsi
+    mov rsi, rdi
+    xor edi, edi
+    jmp std.io.file.read_fd
+
+    .export std.io.write_stdout
+std.io.write_stdout: // rdi=buf, rsi=len -> rax=0 或 STD_ERR
+    mov rdx, rsi
+    mov rsi, rdi
+    mov edi, 0x1
+    jmp std.io.file.write_all_fd
+
+    .export std.io.write_stderr
+std.io.write_stderr: // rdi=buf, rsi=len -> rax=0 或 STD_ERR
+    mov rdx, rsi
+    mov rsi, rdi
+    mov edi, 0x2
+    jmp std.io.file.write_all_fd
+
+    .export std.io.write_line_stdout
+std.io.write_line_stdout: // rdi=buf, rsi=len -> rax=0 或 STD_ERR
+    call std.io.write_stdout
+    test rax, rax
+    js L_write_line_stdout_fail
+    lea rdi, [rel std_io_stdio_newline]
+    mov esi, 0x1
+    jmp std.io.write_stdout
+L_write_line_stdout_fail:
+    mov rax, STD_ERR
+    ret
+
+std_io_stdio_newline:
+    .u8 0x0a

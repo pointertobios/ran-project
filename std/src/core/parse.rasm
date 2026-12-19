@@ -1,0 +1,123 @@
+// std.core.parse：平台无关十进制解析与转换
+    .include "../../include/std/core/defs.rasmh"
+    .include "../../include/std/core/mem.rasmh"
+
+    .export std.core.parse.u32
+std.core.parse.u32: // rdi=ptr, rsi=len -> rax=value, rdx=consumed 或 rdx=0
+    xor r8d, r8d
+    xor r9d, r9d
+L_parse_u32_loop:
+    cmp r9, rsi
+    jae L_parse_u32_done
+    movzx eax, byte [rdi]
+    sub eax, 0x30
+    cmp eax, 0x9
+    ja L_parse_u32_done
+    mov r10, rax
+    mov rax, r8
+    mov r11d, 0xa
+    mul r11
+    test rdx, rdx
+    jne L_parse_u32_fail
+    add rax, r10
+    jc L_parse_u32_fail
+    mov r8, rax
+    mov r11, 0xffffffff
+    cmp r8, r11
+    ja L_parse_u32_fail
+    inc rdi
+    inc r9
+    jmp L_parse_u32_loop
+L_parse_u32_done:
+    test r9, r9
+    je L_parse_u32_fail
+    mov rax, r8
+    mov rdx, r9
+    ret
+L_parse_u32_fail:
+    xor eax, eax
+    xor edx, edx
+    ret
+
+    .export std.core.parse.u64
+std.core.parse.u64: // rdi=ptr, rsi=len -> rax=value, rdx=consumed 或 rdx=0
+    xor r8d, r8d
+    xor r9d, r9d
+L_parse_u64_loop:
+    cmp r9, rsi
+    jae L_parse_u64_done
+    movzx eax, byte [rdi]
+    sub eax, 0x30
+    cmp eax, 0x9
+    ja L_parse_u64_done
+    mov r10, rax
+    mov rax, r8
+    mov r11d, 0xa
+    mul r11
+    test rdx, rdx
+    jne L_parse_u64_fail
+    add rax, r10
+    jc L_parse_u64_fail
+    mov r8, rax
+    inc rdi
+    inc r9
+    jmp L_parse_u64_loop
+L_parse_u64_done:
+    test r9, r9
+    je L_parse_u64_fail
+    mov rax, r8
+    mov rdx, r9
+    ret
+L_parse_u64_fail:
+    xor eax, eax
+    xor edx, edx
+    ret
+
+    .export std.core.parse.u64_to_dec
+std.core.parse.u64_to_dec: // rdi=value, rsi=buf, rdx=len -> rax=digits 或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x20
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    lea r8, [rsp + 0x20]
+    mov r9, r8
+    mov rax, rbx
+    mov r10d, 0xa
+    test rax, rax
+    jne L_parse_u64_dec_loop
+    dec r9
+    mov byte [r9], 0x30
+    jmp L_parse_u64_dec_check
+L_parse_u64_dec_loop:
+    xor edx, edx
+    div r10
+    add dl, 0x30
+    dec r9
+    mov byte [r9], dl
+    test rax, rax
+    jne L_parse_u64_dec_loop
+L_parse_u64_dec_check:
+    mov rcx, r8
+    sub rcx, r9
+    cmp rcx, r13
+    ja L_parse_u64_dec_fail
+    test r12, r12
+    je L_parse_u64_dec_fail
+    mov rbx, rcx
+    mov rdi, r12
+    mov rsi, r9
+    mov rdx, rcx
+    call std.core.mem.copy
+    mov rax, rbx
+    jmp L_parse_u64_dec_exit
+L_parse_u64_dec_fail:
+    mov rax, STD_ERR
+L_parse_u64_dec_exit:
+    add rsp, 0x20
+    pop r13
+    pop r12
+    pop rbx
+    ret

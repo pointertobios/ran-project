@@ -1,0 +1,5 @@
+// std.core 平台无关共享定义
+alias STD_OK = 0
+alias STD_ERR = -1
+alias STD_EOF = -2
+alias STD_TOO_LONG = -3

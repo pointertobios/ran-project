@@ -1,0 +1,254 @@
+// std.core.buf：平台无关动态字节缓冲区
+    .include "../../include/std/core/defs.rasmh"
+    .include "../../include/std/core/allocate.rasmh"
+    .include "../../include/std/core/mem.rasmh"
+
+alias BUF_OFF_PTR = 0x0
+alias BUF_OFF_LEN = 0x8
+alias BUF_OFF_CAP = 0x10
+alias BUF_MIN_CAP = 0x1000
+
+    .export std.core.buf.init
+std.core.buf.init: // rdi=buf -> rax=0
+    mov qword [rdi + BUF_OFF_PTR], 0x0
+    mov qword [rdi + BUF_OFF_LEN], 0x0
+    mov qword [rdi + BUF_OFF_CAP], 0x0
+    xor eax, eax
+    ret
+
+    .export std.core.buf.free
+std.core.buf.free: // rdi=buf -> rax=0 或 STD_ERR
+    push rbx
+    mov rbx, rdi
+    mov rdi, qword [rbx + BUF_OFF_PTR]
+    test rdi, rdi
+    je L_buf_free_clear
+    call std.core.allocate.deallocate
+    test rax, rax
+    js L_buf_free_fail
+L_buf_free_clear:
+    mov qword [rbx + BUF_OFF_PTR], 0x0
+    mov qword [rbx + BUF_OFF_LEN], 0x0
+    mov qword [rbx + BUF_OFF_CAP], 0x0
+    xor eax, eax
+    jmp L_buf_free_exit
+L_buf_free_fail:
+    mov rax, STD_ERR
+L_buf_free_exit:
+    pop rbx
+    ret
+
+    .export std.core.buf.next_capacity
+std.core.buf.next_capacity: // rdi=buf, rsi=required -> rax=newcap 或 0
+    mov rax, qword [rdi + BUF_OFF_CAP]
+    cmp rax, rsi
+    jae L_buf_next_capacity_done
+    test rax, rax
+    jne L_buf_next_capacity_grow
+    mov eax, BUF_MIN_CAP
+L_buf_next_capacity_grow:
+    cmp rax, rsi
+    jae L_buf_next_capacity_done
+    add rax, rax
+    jc L_buf_next_capacity_fail
+    jmp L_buf_next_capacity_grow
+L_buf_next_capacity_fail:
+    xor eax, eax
+L_buf_next_capacity_done:
+    ret
+
+    .export std.core.buf.install
+std.core.buf.install: // rdi=buf, rsi=newptr, rdx=newcap -> rax=0 或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    test r12, r12
+    je L_buf_install_fail
+    mov rax, qword [rbx + BUF_OFF_LEN]
+    cmp rax, r13
+    ja L_buf_install_fail
+    mov rsi, qword [rbx + BUF_OFF_PTR]
+    test rsi, rsi
+    je L_buf_install_store
+    test rax, rax
+    je L_buf_install_free_old
+    mov rdx, rax
+    mov rdi, r12
+    call std.core.mem.copy
+L_buf_install_free_old:
+    mov rdi, qword [rbx + BUF_OFF_PTR]
+    call std.core.allocate.deallocate
+    test rax, rax
+    js L_buf_install_fail
+L_buf_install_store:
+    mov qword [rbx + BUF_OFF_PTR], r12
+    mov qword [rbx + BUF_OFF_CAP], r13
+    xor eax, eax
+    jmp L_buf_install_exit
+L_buf_install_fail:
+    mov rax, STD_ERR
+L_buf_install_exit:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.core.buf.reserve
+std.core.buf.reserve: // rdi=buf, rsi=capacity -> rax=0 或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov rax, qword [rbx + BUF_OFF_CAP]
+    cmp rax, r12
+    jae L_buf_reserve_ok
+    mov rdi, rbx
+    mov rsi, r12
+    call std.core.buf.next_capacity
+    test rax, rax
+    je L_buf_reserve_fail
+    mov r12, rax
+    mov rdi, r12
+    call std.core.allocate.allocate
+    test rax, rax
+    je L_buf_reserve_fail
+    mov r13, rax
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, r12
+    call std.core.buf.install
+    test rax, rax
+    js L_buf_reserve_install_fail
+L_buf_reserve_ok:
+    xor eax, eax
+    jmp L_buf_reserve_exit
+L_buf_reserve_install_fail:
+    mov rdi, r13
+    call std.core.allocate.deallocate
+L_buf_reserve_fail:
+    mov rax, STD_ERR
+L_buf_reserve_exit:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.core.buf.resize
+std.core.buf.resize: // rdi=buf, rsi=new_len -> rax=0 或 STD_ERR
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    call std.core.buf.reserve
+    test rax, rax
+    js L_buf_resize_fail
+    mov qword [rbx + BUF_OFF_LEN], r12
+    xor eax, eax
+    jmp L_buf_resize_exit
+L_buf_resize_fail:
+    mov rax, STD_ERR
+L_buf_resize_exit:
+    pop r12
+    pop rbx
+    ret
+
+    .export std.core.buf.insert
+std.core.buf.insert: // rdi=buf, rsi=offset, rdx=src, rcx=len -> rax=0 或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov rax, qword [rbx + BUF_OFF_LEN]
+    cmp r12, rax
+    ja L_buf_insert_fail
+    test r14, r14
+    je L_buf_insert_ok
+    mov r15, rax
+    add r15, r14
+    jc L_buf_insert_fail
+    mov rdi, rbx
+    mov rsi, r15
+    call std.core.buf.reserve
+    test rax, rax
+    js L_buf_insert_fail
+    mov rdi, qword [rbx + BUF_OFF_PTR]
+    mov rsi, rdi
+    add rdi, r12
+    add rdi, r14
+    add rsi, r12
+    mov rdx, qword [rbx + BUF_OFF_LEN]
+    sub rdx, r12
+    call std.core.mem.copy
+    mov rdi, qword [rbx + BUF_OFF_PTR]
+    add rdi, r12
+    mov rsi, r13
+    mov rdx, r14
+    call std.core.mem.copy
+    mov qword [rbx + BUF_OFF_LEN], r15
+L_buf_insert_ok:
+    xor eax, eax
+    jmp L_buf_insert_exit
+L_buf_insert_fail:
+    mov rax, STD_ERR
+L_buf_insert_exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.core.buf.append
+std.core.buf.append: // rdi=buf, rsi=src, rdx=len -> rax=0 或 STD_ERR
+    mov rcx, rdx
+    mov rdx, rsi
+    mov rsi, qword [rdi + BUF_OFF_LEN]
+    jmp std.core.buf.insert
+
+    .export std.core.buf.delete
+std.core.buf.delete: // rdi=buf, rsi=offset, rdx=count -> rax=0 或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r8, qword [rbx + BUF_OFF_LEN]
+    cmp r12, r8
+    ja L_buf_delete_fail
+    mov rax, r8
+    sub rax, r12
+    cmp r13, rax
+    ja L_buf_delete_fail
+    test r13, r13
+    je L_buf_delete_ok
+    mov rdi, qword [rbx + BUF_OFF_PTR]
+    mov rsi, rdi
+    add rdi, r12
+    add rsi, r12
+    add rsi, r13
+    mov rdx, rax
+    sub rdx, r13
+    call std.core.mem.copy
+    mov rax, qword [rbx + BUF_OFF_LEN]
+    sub rax, r13
+    mov qword [rbx + BUF_OFF_LEN], rax
+L_buf_delete_ok:
+    xor eax, eax
+    jmp L_buf_delete_exit
+L_buf_delete_fail:
+    mov rax, STD_ERR
+L_buf_delete_exit:
+    pop r13
+    pop r12
+    pop rbx
+    ret

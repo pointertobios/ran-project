@@ -27,10 +27,22 @@ for f in rasm preprocess front encode actions parser object directives instructi
     ./rasm/rasm --include-dir std/include "rasm/src/$f.rasm" "/tmp/$f.obj"
 done
 ./rasm/rasm std/src/io/file.rasm /tmp/std_io_file.obj
+./rasm/rasm std/src/core/allocate.rasm /tmp/std_core_allocate.obj
+./rasm/rasm std/src/mem/allocate.rasm /tmp/std_mem_allocate.obj
+./rasm/rasm std/src/io/file_buf.rasm /tmp/std_io_file_buf.obj
+./rasm/rasm std/src/io/stdio.rasm /tmp/std_io_stdio.obj
+./rasm/rasm std/src/core/mem.rasm /tmp/std_core_mem.obj
+./rasm/rasm std/src/core/buf.rasm /tmp/std_core_buf.obj
+./rasm/rasm std/src/buf.rasm /tmp/std_buf.obj
+./rasm/rasm std/src/core/parse.rasm /tmp/std_core_parse.obj
+./rasm/rasm std/src/parse.rasm /tmp/std_parse.obj
+./rasm/rasm std/src/core/text.rasm /tmp/std_core_text.obj
+./rasm/rasm std/src/text.rasm /tmp/std_text.obj
 ./rld/rld elf /tmp/rasm.new /tmp/rasm.obj /tmp/preprocess.obj /tmp/front.obj /tmp/encode.obj \
     /tmp/actions.obj /tmp/parser.obj /tmp/object.obj /tmp/directives.obj \
     /tmp/instructions.obj /tmp/tables.obj /tmp/std_io_file.obj && cmp /tmp/rasm.new rasm/rasm
-./rasm/rasm --include-dir std/include texted/texted.rasm /tmp/texted.obj && ./rld/rld elf /tmp/texted.new /tmp/texted.obj /tmp/std_io_file.obj && cmp /tmp/texted.new texted/texted
+./rasm/rasm --include-dir std/include texted/texted.rasm /tmp/texted.obj
+./rld/rld elf /tmp/texted.new /tmp/texted.obj /tmp/std_io_file.obj /tmp/std_io_file_buf.obj /tmp/std_io_stdio.obj /tmp/std_core_allocate.obj /tmp/std_mem_allocate.obj /tmp/std_core_mem.obj /tmp/std_core_buf.obj /tmp/std_buf.obj /tmp/std_core_parse.obj /tmp/std_parse.obj /tmp/std_core_text.obj /tmp/std_text.obj && cmp /tmp/texted.new texted/texted
 for f in rld io util object symbols reloc layout elf; do
     ./rasm/rasm --include-dir std/include "rld/src/$f.rasm" "/tmp/rld_$f.obj"
 done
@@ -49,7 +61,9 @@ done
   `texted/texted.rasm` 中对应的原始字节/旧写法，再重新汇编并验证逐字节一致与自举保持。
 - 直接被汇编的源码使用 `.rasm` 后缀；被 `.include` 引入的共享源码使用 `.rasmh` 后缀。
 - 源码中不内嵌 ELF 头模板；可执行文件由 `rld elf` 生成，原始镜像由 `rld raw` 生成。
-- 标准库位于 `std/`：源码放在 `std/src/`，对外符号的 `.extern` 声明放在 `std/include/`；`std.core` 为平台无关库；直接依赖操作系统的源码使用 `.linux.rasm` / `.linux.rasmh` 后缀，其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
+- 标准库位于 `std/`：源码放在 `std/src/`，对外符号的 `.extern` 声明放在 `std/include/std/`（include 路径以 `std/` 开头，如 `.include "std/io/file.rasmh"`）；`std.core` 为平台无关库；直接依赖操作系统的源码使用 `.linux.rasm` / `.linux.rasmh` 后缀，其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
+- 不依赖平台的功能必须在 `std.core` 中实现；非 core 命名空间仅可提供包装，危险操作不提供非 core 包装。
+- 传递内存区域一律使用 `ptr` 与 `len`，禁止使用首尾指针（start/end）。
 - 头文件搜索可通过 `--include-dir <dir>` 多次指定；`.include` 相对路径找不到时按指定顺序搜索这些目录。
 - 所有源码文件必须以换行符结尾。
 - 符号的 `.export` 指令写在对应标签定义紧邻上方。

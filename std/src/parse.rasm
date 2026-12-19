@@ -1,0 +1,14 @@
+// std.parse：std.core.parse 的跨平台包装
+    .include "../include/std/core/parse.rasmh"
+
+    .export std.parse.u32
+std.parse.u32: // rdi=ptr, rsi=len -> rax=value, rdx=consumed 或 rdx=0
+    jmp std.core.parse.u32
+
+    .export std.parse.u64
+std.parse.u64: // rdi=ptr, rsi=len -> rax=value, rdx=consumed 或 rdx=0
+    jmp std.core.parse.u64
+
+    .export std.parse.u64_to_dec
+std.parse.u64_to_dec: // rdi=value, rsi=buf, rdx=len -> rax=digits 或 STD_ERR
+    jmp std.core.parse.u64_to_dec

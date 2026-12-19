@@ -1,0 +1,4 @@
+// std.core.allocate 对外声明
+    .extern std.core.allocate.init, std.core.allocate.add_region
+    .extern std.core.allocate.allocate, std.core.allocate.deallocate
+    .extern std.core.allocate.aligned_allocate

@@ -1,0 +1,6 @@
+// std.mem.copy：std.core.mem.copy 的跨平台包装
+    .include "../../include/std/core/mem.rasmh"
+
+    .export std.mem.copy
+std.mem.copy: // rdi=dst, rsi=src, rdx=len -> rax=0
+    jmp std.core.mem.copy

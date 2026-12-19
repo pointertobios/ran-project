@@ -1,0 +1,3 @@
+// std.core.text 对外声明
+    .extern std.core.text.count_lines, std.core.text.find_line
+    .extern std.core.text.trim

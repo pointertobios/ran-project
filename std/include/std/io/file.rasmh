@@ -1,0 +1,6 @@
+// std.io.file 对外声明
+    .extern std.io.file.open_read, std.io.file.open_write, std.io.file.close
+    .extern std.io.file.read_fd, std.io.file.write_all_fd
+    .extern std.io.file.read_file, std.io.file.write_file
+    .extern std.io.file.read_all, std.io.file.read_all_fd, std.io.file.read_line_fd
+    .extern std.io.file.read_all_buf, std.io.file.read_all_fd_buf, std.io.file.read_line_buf

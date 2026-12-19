@@ -1,0 +1,31 @@
+// std.core.mem：平台无关内存操作
+    .export std.core.mem.copy
+std.core.mem.copy: // rdi=dst, rsi=src, rdx=len -> rax=0
+    test rdx, rdx
+    je L_mem_copy_done
+    cmp rdi, rsi
+    je L_mem_copy_done
+    jb L_mem_copy_forward
+    mov rcx, rdx
+    add rsi, rcx
+    add rdi, rcx
+L_mem_copy_backward:
+    dec rsi
+    dec rdi
+    mov al, byte [rsi]
+    mov byte [rdi], al
+    dec rcx
+    jne L_mem_copy_backward
+    jmp L_mem_copy_done
+L_mem_copy_forward:
+    mov rcx, rdx
+L_mem_copy_forward_loop:
+    mov al, byte [rsi]
+    mov byte [rdi], al
+    inc rsi
+    inc rdi
+    dec rcx
+    jne L_mem_copy_forward_loop
+L_mem_copy_done:
+    xor eax, eax
+    ret

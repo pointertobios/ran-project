@@ -1,0 +1,4 @@
+// std.mem.allocate 对外声明
+    .extern std.mem.page.allocate, std.mem.page.deallocate
+    .extern std.mem.allocate, std.mem.deallocate
+    .extern std.mem.aligned_allocate

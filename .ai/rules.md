@@ -27,7 +27,8 @@
 - 源码中不内嵌 ELF 头模板；可执行文件的 ELF 头由 `rld elf` 生成。
 - `std/src/core`（`std.core`）实现不依赖任何平台和操作系统的库；`std` 下的其余命名空间可以依赖操作系统。
 - 直接依赖指定操作系统的源码必须使用 `.linux.rasm` / `.linux.rasmh` 这类文件后缀；其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
-- `std` 的源码放在 `std/src/`，对外符号的 `.extern` 声明放在 `std/include/`；外部程序可通过 `--include-dir` 指定目录搜索头文件。
+- `std` 的源码放在 `std/src/`，对外符号的 `.extern` 声明放在 `std/include/std/`；外部程序可通过 `--include-dir` 指定目录并按 `std/...` 路径 include 头文件。
+- 不依赖平台的功能必须在 `std.core` 中实现；非 core 命名空间仅可提供包装，危险操作不提供非 core 包装；传递内存区域一律使用 `ptr` 与 `len`，禁止使用首尾指针（start/end）。
 - 所有源码文件必须以换行符结尾。
 - 符号的 `.export` 指令写在对应标签定义紧邻上方，保持可读性。
 

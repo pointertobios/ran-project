@@ -1,0 +1,3 @@
+// std.core.parse 对外声明
+    .extern std.core.parse.u32, std.core.parse.u64
+    .extern std.core.parse.u64_to_dec

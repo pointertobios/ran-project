@@ -30,7 +30,7 @@
 //   FIXTAB=0x920000 修复表；FIXEXPR=0xa20000 修复表达式文本区；运行状态位于 0x610000 段。
 
     .include "defs.rasmh"
-    .include "io/file.rasmh"
+    .include "std/io/file.rasmh"
 
     .extern preprocess, pass1, build_object, lex_init, sx_expr_parse
 

@@ -1,0 +1,6 @@
+// std.buf 对外声明
+    .include "core/buf.rasmh"
+
+    .extern std.buf.init, std.buf.free
+    .extern std.buf.reserve, std.buf.resize
+    .extern std.buf.append, std.buf.insert, std.buf.delete

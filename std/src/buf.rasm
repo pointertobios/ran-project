@@ -1,0 +1,141 @@
+// std.buf：std.core.buf 的跨平台动态缓冲区包装
+    .include "../include/std/core/defs.rasmh"
+    .include "../include/std/core/buf.rasmh"
+    .include "../include/std/mem/allocate.rasmh"
+
+    .export std.buf.init
+std.buf.init: // rdi=buf -> rax=0
+    jmp std.core.buf.init
+
+    .export std.buf.free
+std.buf.free: // rdi=buf -> rax=0 或 STD_ERR
+    jmp std.core.buf.free
+
+    .export std.buf.reserve
+std.buf.reserve: // rdi=buf, rsi=capacity -> rax=0 或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov rax, qword [rbx + STD_BUF_OFF_CAP]
+    cmp rax, r12
+    jae L_buf_wrap_reserve_ok
+    mov rdi, rbx
+    mov rsi, r12
+    call std.core.buf.next_capacity
+    test rax, rax
+    je L_buf_wrap_reserve_fail
+    mov r12, rax
+    mov rdi, r12
+    call std.mem.allocate
+    test rax, rax
+    je L_buf_wrap_reserve_fail
+    mov r13, rax
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, r12
+    call std.core.buf.install
+    test rax, rax
+    js L_buf_wrap_reserve_install_fail
+L_buf_wrap_reserve_ok:
+    xor eax, eax
+    jmp L_buf_wrap_reserve_exit
+L_buf_wrap_reserve_install_fail:
+    mov rdi, r13
+    call std.mem.deallocate
+L_buf_wrap_reserve_fail:
+    mov rax, STD_ERR
+L_buf_wrap_reserve_exit:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.buf.resize
+std.buf.resize: // rdi=buf, rsi=new_len -> rax=0 或 STD_ERR
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    call std.buf.reserve
+    test rax, rax
+    js L_buf_wrap_resize_fail
+    mov rdi, rbx
+    mov rsi, r12
+    call std.core.buf.resize
+    jmp L_buf_wrap_resize_exit
+L_buf_wrap_resize_fail:
+    mov rax, STD_ERR
+L_buf_wrap_resize_exit:
+    pop r12
+    pop rbx
+    ret
+
+    .export std.buf.append
+std.buf.append: // rdi=buf, rsi=src, rdx=len -> rax=0 或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov rax, qword [rbx + STD_BUF_OFF_LEN]
+    mov rsi, rax
+    add rsi, r13
+    jc L_buf_wrap_append_fail
+    mov rdi, rbx
+    call std.buf.reserve
+    test rax, rax
+    js L_buf_wrap_append_fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call std.core.buf.append
+    jmp L_buf_wrap_append_exit
+L_buf_wrap_append_fail:
+    mov rax, STD_ERR
+L_buf_wrap_append_exit:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.buf.insert
+std.buf.insert: // rdi=buf, rsi=offset, rdx=src, rcx=len -> rax=0 或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r8, qword [rbx + STD_BUF_OFF_LEN]
+    cmp r12, r8
+    ja L_buf_wrap_insert_fail
+    mov rsi, r8
+    add rsi, r14
+    jc L_buf_wrap_insert_fail
+    mov rdi, rbx
+    call std.buf.reserve
+    test rax, rax
+    js L_buf_wrap_insert_fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, r14
+    call std.core.buf.insert
+    jmp L_buf_wrap_insert_exit
+L_buf_wrap_insert_fail:
+    mov rax, STD_ERR
+L_buf_wrap_insert_exit:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.buf.delete
+std.buf.delete: // rdi=buf, rsi=offset, rdx=count -> rax=0 或 STD_ERR
+    jmp std.core.buf.delete

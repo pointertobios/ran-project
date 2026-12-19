@@ -1,0 +1,147 @@
+// std.io.file 的 std.buf 动态读取接口
+    .include "../../include/std/core/defs.rasmh"
+    .extern std.io.file.open_read, std.io.file.read_fd, std.io.file.close
+    .include "../../include/std/buf.rasmh"
+
+    .export std.io.file.read_all_buf
+std.io.file.read_all_buf: // rdi=path, rsi=buf -> rax=字节数或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    mov r12, rsi
+    call std.io.file.open_read
+    test rax, rax
+    js L_read_all_buf_open_fail
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call std.io.file.read_all_fd_buf
+    mov r13, rax
+    mov rdi, rbx
+    call std.io.file.close
+    test r13, r13
+    js L_read_all_buf_fail
+    test rax, rax
+    js L_read_all_buf_fail
+    mov rax, r13
+    jmp L_read_all_buf_exit
+L_read_all_buf_open_fail:
+    mov rax, STD_ERR
+    jmp L_read_all_buf_exit
+L_read_all_buf_fail:
+    mov rax, STD_ERR
+L_read_all_buf_exit:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.io.file.read_all_fd_buf
+std.io.file.read_all_fd_buf: // rdi=fd, rsi=buf -> rax=字节数或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov qword [r12 + STD_BUF_OFF_LEN], 0x0
+L_read_all_fd_buf_loop:
+    mov r13, qword [r12 + STD_BUF_OFF_LEN]
+    mov rax, qword [r12 + STD_BUF_OFF_CAP]
+    cmp r13, rax
+    jb L_read_all_fd_buf_room
+    mov rsi, r13
+    add rsi, 0x1
+    jc L_read_all_fd_buf_fail
+    mov rdi, r12
+    call std.buf.reserve
+    test rax, rax
+    js L_read_all_fd_buf_fail
+    jmp L_read_all_fd_buf_loop
+L_read_all_fd_buf_room:
+    mov rdi, rbx
+    mov rsi, qword [r12 + STD_BUF_OFF_PTR]
+    add rsi, r13
+    mov rdx, qword [r12 + STD_BUF_OFF_CAP]
+    sub rdx, r13
+    call std.io.file.read_fd
+    test rax, rax
+    js L_read_all_fd_buf_fail
+    je L_read_all_fd_buf_done
+    add r13, rax
+    mov qword [r12 + STD_BUF_OFF_LEN], r13
+    jmp L_read_all_fd_buf_loop
+L_read_all_fd_buf_done:
+    mov rax, r13
+    jmp L_read_all_fd_buf_exit
+L_read_all_fd_buf_fail:
+    mov rax, STD_ERR
+L_read_all_fd_buf_exit:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .export std.io.file.read_line_buf
+std.io.file.read_line_buf: // rdi=fd, rsi=buf -> rax=字节数/STD_EOF/STD_ERR
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x8
+    mov rbx, rdi
+    mov r12, rsi
+    mov qword [r12 + STD_BUF_OFF_LEN], 0x0
+    xor r13d, r13d
+L_read_line_buf_loop:
+    mov rdi, rbx
+    mov rsi, rsp
+    mov edx, 0x1
+    call std.io.file.read_fd
+    test rax, rax
+    js L_read_line_buf_err
+    je L_read_line_buf_eof
+    cmp byte [rsp], 0xa
+    je L_read_line_buf_newline
+    mov rcx, qword [r12 + STD_BUF_OFF_CAP]
+    cmp r13, rcx
+    jb L_read_line_buf_store
+    mov rdi, r12
+    mov rsi, r13
+    add rsi, 0x1
+    jc L_read_line_buf_err
+    call std.buf.reserve
+    test rax, rax
+    js L_read_line_buf_err
+L_read_line_buf_store:
+    mov rcx, qword [r12 + STD_BUF_OFF_PTR]
+    add rcx, r13
+    mov al, byte [rsp]
+    mov byte [rcx], al
+    inc r13
+    mov qword [r12 + STD_BUF_OFF_LEN], r13
+    jmp L_read_line_buf_loop
+L_read_line_buf_newline:
+    test r13, r13
+    je L_read_line_buf_ok
+    mov rcx, qword [r12 + STD_BUF_OFF_PTR]
+    add rcx, r13
+    dec rcx
+    cmp byte [rcx], 0xd
+    jne L_read_line_buf_ok
+    dec r13
+    mov qword [r12 + STD_BUF_OFF_LEN], r13
+L_read_line_buf_ok:
+    mov rax, r13
+    jmp L_read_line_buf_exit
+L_read_line_buf_eof:
+    test r13, r13
+    jne L_read_line_buf_ok
+    mov rax, STD_EOF
+    jmp L_read_line_buf_exit
+L_read_line_buf_err:
+    mov rax, STD_ERR
+L_read_line_buf_exit:
+    add rsp, 0x8
+    pop r13
+    pop r12
+    pop rbx
+    ret

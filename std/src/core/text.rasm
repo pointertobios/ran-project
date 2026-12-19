@@ -1,0 +1,101 @@
+// std.core.text：平台无关文本行操作
+    .include "../../include/std/core/defs.rasmh"
+
+    .export std.core.text.count_lines
+std.core.text.count_lines: // rdi=ptr, rsi=len -> rax=行数
+    mov eax, 0x1
+    test rsi, rsi
+    je L_text_count_lines_done
+L_text_count_lines_loop:
+    cmp byte [rdi], 0xa
+    jne L_text_count_lines_next
+    inc eax
+L_text_count_lines_next:
+    inc rdi
+    dec rsi
+    jne L_text_count_lines_loop
+L_text_count_lines_done:
+    ret
+
+    .export std.core.text.find_line
+std.core.text.find_line: // rdi=ptr, rsi=len, rdx=line -> rax=start, rdx=line_len
+    test rdx, rdx
+    je L_text_find_line_fail
+    mov r8, rdi
+    mov r9, rsi
+    mov r10, rdx
+    cmp r10, 0x1
+    je L_text_find_line_found
+L_text_find_line_start:
+    test r9, r9
+    je L_text_find_line_fail
+    cmp byte [r8], 0xa
+    je L_text_find_line_newline
+    inc r8
+    dec r9
+    jmp L_text_find_line_start
+L_text_find_line_newline:
+    inc r8
+    dec r9
+    dec r10
+    cmp r10, 0x1
+    je L_text_find_line_found
+    jmp L_text_find_line_start
+L_text_find_line_found:
+    mov rax, r8
+    mov rcx, r8
+    mov rdx, r9
+    xor r11d, r11d
+L_text_find_line_scan:
+    test rdx, rdx
+    je L_text_find_line_scan_done
+    cmp byte [rcx], 0xa
+    je L_text_find_line_scan_done
+    inc rcx
+    inc r11
+    dec rdx
+    jmp L_text_find_line_scan
+L_text_find_line_scan_done:
+    mov rdx, r11
+    ret
+L_text_find_line_fail:
+    xor eax, eax
+    xor edx, edx
+    ret
+
+    .export std.core.text.trim
+std.core.text.trim: // rdi=ptr, rsi=len -> rax=ptr, rdx=len
+    mov rax, rdi
+    mov rdx, rsi
+L_text_trim_left:
+    test rdx, rdx
+    je L_text_trim_done
+    movzx ecx, byte [rax]
+    cmp cl, 0x20
+    je L_text_trim_left_inc
+    cmp cl, 0x09
+    jb L_text_trim_right
+    cmp cl, 0x0d
+    ja L_text_trim_right
+L_text_trim_left_inc:
+    inc rax
+    dec rdx
+    jmp L_text_trim_left
+L_text_trim_right:
+    test rdx, rdx
+    je L_text_trim_done
+    mov rcx, rax
+    add rcx, rdx
+    dec rcx
+    movzx ecx, byte [rcx]
+    cmp cl, 0x20
+    je L_text_trim_right_dec
+    cmp cl, 0x09
+    jb L_text_trim_done
+    cmp cl, 0x0d
+    ja L_text_trim_done
+L_text_trim_right_dec:
+    dec rdx
+    jmp L_text_trim_right
+L_text_trim_done:
+    ret
