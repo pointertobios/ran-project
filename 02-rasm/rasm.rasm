@@ -1,6 +1,6 @@
 // rasm — 手写汇编器
 // 支持：.u8/.u16/.u32/.u64 原始数据；symbol: 符号；编译期常量表达式(+ - * / 括号 一元符号 符号名)；
-// mov/movabs/movzx/movsx/movsxd（Intel 风格）；数字 0x/0b/0o/十进制；
+// mov/movabs/movzx/movsx/movsxd 与 jmp/jcc 族（Intel 风格；jmp/jcc 支持 near/short 相对跳转与前向符号）；数字 0x/0b/0o/十进制；
 // alias <名称> = <值> 纯文本替换（编译期常量，先定义后使用，值不二次展开）；// 单行注释。
 // 内存布局、结构字段与编码常量见下方 alias 定义；完整说明见 README.md。
 // ==== 编译期别名（alias <名称> = <值>；纯文本替换，不产生字节） ====
@@ -33,6 +33,9 @@ alias SYMTAB = 0x620000
 alias SYMTAB_END = 0x820000
 alias EXPBUF = 0x820000
 alias EXPEND = 0x920000
+alias FIXPTR = 0x610378
+alias FIXTAB = 0x920000
+alias FIXEND = 0xa20000
 // 结构字段与表项偏移
 alias OP_TYPE = 0
 alias OP_SIZE = 8
@@ -150,20 +153,20 @@ alias MAX_HEX_DIGITS = 16
 .u64 0x0000000000000000  // p_offset = 0
 .u64 0x0000000000400000  // p_vaddr = 0x400000
 .u64 0x0000000000400000  // p_paddr = 0x400000
-.u64 0x000000000000303e  // p_filesz = 0x303e = 12350
-.u64 0x0000000000520000  // p_memsz = 0x520000（符号表/宏表/展开缓冲区）
+.u64 0x000000000000348d  // p_filesz = 0x348d = 13453
+.u64 0x0000000000620000  // p_memsz = 0x620000（符号表/宏表/展开缓冲区/跳转修复表）
 .u64 0x0000000000001000  // p_align = 0x1000
 _start: // 程序入口
 mov rbx, rsp
 mov rax, qword [rbx]
 .u32 0x03f88348  // cmp rax, 0x3 ; 至少需要 2 个参数：输入与输出路径
-.u16 0x820f, 0x0074, 0x0000  // jb 0x4000fc ; argc < 3 则打印用法并退出
+jb usage_exit  // jb 0x4000fc ; argc < 3 则打印用法并退出
 mov rdi, qword [rbx + 2 * PTR_SIZE]
 mov rax, qword [rbx + 3 * PTR_SIZE]
 mov qword [OUTPATH], rax  // 保存输出路径供后面使用
 .u8 0xe8, 0xe5, 0x00, 0x00, 0x00  // call 0x400182 ; 把输入文件读入 INBUF，rax=长度
 .u8 0x48, 0x85, 0xc0  // test rax, rax ; 测试 rax & rax
-.u16 0x880f, 0x0080, 0x0000  // js 0x400126 ; 读文件失败则报错退出
+js die  // js 0x400126 ; 读文件失败则报错退出
 mov rbx, INBUF
 mov qword [CUR], rbx  // CUR = INBUF
 .u8 0x48, 0x01, 0xc3  // add rbx, rax ; rbx = INBUF + 长度 = 输入结尾
@@ -200,14 +203,14 @@ mov rax, SYS_EXIT
 write_all: // rdi=fd, rsi=buf, rdx=len
 wa_loop:
 .u8 0x48, 0x85, 0xd2  // test rdx, rdx ; 测试 rdx & rdx
-.u16 0x840f, 0x001d, 0x0000  // je 0x400176 ; 若相等/为零则跳转到 wa_done
+je wa_done  // je 0x400176 ; 若相等/为零则跳转到 wa_done
 mov rax, SYS_WRITE
 .u16 0x050f  // syscall ; write(rdi, rsi, rdx)
 .u8 0x48, 0x85, 0xc0  // test rax, rax ; 测试 rax & rax
-.u16 0x8e0f, 0x000f, 0x0000  // jle 0x40017a ; 写失败（<=0）则返回 -1
+jle wa_err  // jle 0x40017a ; 写失败（<=0）则返回 -1
 .u8 0x48, 0x01, 0xc6  // add rsi, rax ; rsi += 已写字节数
 .u8 0x48, 0x29, 0xc2  // sub rdx, rax ; rdx -= 已写字节数
-.u8 0xe9, 0xda, 0xff, 0xff, 0xff  // jmp 0x400150 ; 跳转到 wa_loop
+jmp write_all  // jmp 0x400150 ; 跳转到 wa_loop
 
 wa_done:
 .u8 0x48, 0x31, 0xc0  // xor rax, rax ; rax = 0（成功）
@@ -223,7 +226,7 @@ mov rax, SYS_OPEN
 .u8 0x48, 0x31, 0xd2  // xor rdx, rdx ; mode = 0
 .u16 0x050f  // syscall ; open(path, O_RDONLY, 0)
 .u8 0x48, 0x85, 0xc0  // test rax, rax ; 测试 rax & rax
-.u16 0x880f, 0x007c, 0x0000  // js 0x400216 ; 打开失败返回 -1
+js read_fail  // js 0x400216 ; 打开失败返回 -1
 mov rbx, rax
 mov rax, INBUF
 mov qword [RDPOS], rax  // RDPOS = 当前读入位置（初值 INBUF）
@@ -232,17 +235,17 @@ read_loop:
 mov rsi, qword [RDPOS]
 mov rdi, INBUF + BUF_SIZE
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 缓冲区满了吗
-.u16 0x830f, 0x002a, 0x0000  // jae 0x4001ee ; 满了就结束读取
+jae read_done  // jae 0x4001ee ; 满了就结束读取
 mov rdx, rdi
 .u8 0x48, 0x29, 0xf2  // sub rdx, rsi ; rdx = 剩余容量
 mov rdi, rbx
 .u8 0x48, 0x31, 0xc0  // xor rax, rax ; rax = 0 (sys_read)
 .u16 0x050f  // syscall ; read(fd, 当前位置, 剩余容量)
 .u8 0x48, 0x85, 0xc0  // test rax, rax ; 测试 rax & rax
-.u16 0x880f, 0x002f, 0x0000  // js 0x40020a ; 读出错则关闭并返回 -1
-.u16 0x840f, 0x000d, 0x0000  // je 0x4001ee ; 读到 EOF 就结束
+js read_fail_close  // js 0x40020a ; 读出错则关闭并返回 -1
+je read_done  // je 0x4001ee ; 读到 EOF 就结束
 .u64 0x0061004825040148  // add qword [0x610048], rax ; 读入位置 += 读到的字节数
-.u8 0xe9, 0xbe, 0xff, 0xff, 0xff  // jmp 0x4001ac ; 跳转到 read_loop
+jmp read_loop  // jmp 0x4001ac ; 跳转到 read_loop
 
 read_done:
 mov rdi, rbx
@@ -267,7 +270,7 @@ mov rsi, O_WRONLY + O_CREAT + O_TRUNC
 mov rdx, FILE_MODE
 .u16 0x050f  // syscall ; open(path, O_WRONLY|O_CREAT|O_TRUNC, 0644)
 .u8 0x48, 0x85, 0xc0  // test rax, rax ; 测试 rax & rax
-.u16 0x880f, 0xfee8, 0xffff  // js 0x400126 ; 打开输出文件失败则报错退出
+js die  // js 0x400126 ; 打开输出文件失败则报错退出
 mov rbx, rax
 mov rdi, rbx
 mov rsi, OUTBUF
@@ -275,7 +278,7 @@ mov rdx, qword [OUTPTR]
 .u8 0x48, 0x81, 0xea, 0x00, 0x00, 0x51, 0x00  // sub rdx, 0x510000 ; rdx = OUTPTR - OUTBUF（输出长度）
 .u8 0xe8, 0xf1, 0xfe, 0xff, 0xff  // call 0x400150 ; 调用 write_all(rdi=fd, rsi=buf, rdx=len)
 .u8 0x48, 0x85, 0xc0  // test rax, rax ; 测试 rax & rax
-.u16 0x880f, 0xfebe, 0xffff  // js 0x400126 ; 写文件失败则报错退出
+js die  // js 0x400126 ; 写文件失败则报错退出
 mov rdi, rbx
 mov rax, SYS_CLOSE
 .u16 0x050f  // syscall ; close(fd)
@@ -286,46 +289,46 @@ p_top:
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 比较 rsi 与 rdi（rsi-rdi）
-.u16 0x830f, 0x0178, 0x0000  // jae 0x400406 ; CUR >= END 则解析结束
+jae p_done  // jae 0x400406 ; CUR >= END 则解析结束
 .u8 0xe8, 0x74, 0x01, 0x00, 0x00  // call 0x400407 ; 跳过行首空白（空格/Tab/CR）
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 比较 rsi 与 rdi（rsi-rdi）
-.u16 0x830f, 0x015a, 0x0000  // jae 0x400406 ; 若大于等于(无符号)则跳转到 p_done
+jae p_done  // jae 0x400406 ; 若大于等于(无符号)则跳转到 p_done
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u32 0x0af88348  // cmp rax, 0xa ; 是换行吗
-.u16 0x840f, 0x0113, 0x0000  // je 0x4003cd ; 空行：消费换行后继续
+je p_empty  // je 0x4003cd ; 空行：消费换行后继续
 .u32 0x2ff88348  // cmp rax, 0x2f ('/') ; 是 '/' 吗
-.u16 0x840f, 0x0119, 0x0000  // je 0x4003dd ; 可能是注释
+je p_comment  // je 0x4003dd ; 可能是注释
 .u8 0xe8, 0x04, 0x02, 0x00, 0x00  // call 0x4004cd ; 判断首字符是否为合法符号字符
 .u8 0x48, 0x85, 0xc0  // test rax, rax ; 测试 rax & rax
-.u16 0x840f, 0xfe54, 0xffff  // je 0x400126 ; 首字符不合法
+je die  // je 0x400126 ; 首字符不合法
 mov rsi, qword [CUR]
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u32 0x30f88348  // cmp rax, 0x30 ('0') ; 首字符不能是数字
-.u16 0x820f, 0x000a, 0x0000  // jb 0x4002f2 ; 若小于(无符号)则跳转到 p_first_ok
+jb p_first_ok  // jb 0x4002f2 ; 若小于(无符号)则跳转到 p_first_ok
 .u32 0x39f88348  // cmp rax, 0x39 ('9') ; 比较 rax 与 0x39 ('9')
-.u16 0x860f, 0xfe34, 0xffff  // jbe 0x400126 ; 符号首字符不能是数字
+jbe die  // jbe 0x400126 ; 符号首字符不能是数字
 
 p_first_ok:
 p_sym_scan:
 .u8 0x48, 0xff, 0xc6  // inc rsi ; 扫描符号字符
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 比较 rsi 与 rdi（rsi-rdi）
-.u16 0x830f, 0x001c, 0x0000  // jae 0x40031a ; 到文件末尾仍未遇到 ':'
+jae p_not_symbol  // jae 0x40031a ; 到文件末尾仍未遇到 ':'
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u32 0x3af88348  // cmp rax, 0x3a (':') ; 遇到 ':' 则是符号定义
-.u16 0x840f, 0x1cba, 0x0000  // je 0x401fc6 ; 符号定义先记录名字与当前输出偏移
+je p_is_symbol_hook  // je 0x401fc6 ; 符号定义先记录名字与当前输出偏移
 .u8 0xe8, 0xbc, 0x01, 0x00, 0x00  // call 0x4004cd ; 继续判断是否符号字符
 .u8 0x48, 0x85, 0xc0  // test rax, rax ; 测试 rax & rax
-.u16 0x850f, 0xffd8, 0xffff  // jne 0x4002f2 ; 仍是符号字符则继续扫描
+jne p_first_ok  // jne 0x4002f2 ; 仍是符号字符则继续扫描
 
 p_not_symbol:
 mov rsi, qword [CUR]
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u32 0x2ef88348  // cmp rax, 0x2e ('.') ; 不是符号定义则必须是数据指令
-.u16 0x850f, 0x19cd, 0x0000  // jne 0x401cfd ; 若不是 '.' 则按指令解析
+jne parse_instr  // jne 0x401cfd ; 若不是 '.' 则按指令解析
 .u8 0xe8, 0xf4, 0x01, 0x00, 0x00  // call 0x400529 ; 解析 .u8/.u16/.u32/.u64 指令
-.u8 0xe9, 0x3b, 0xff, 0xff, 0xff  // jmp 0x400275 ; 跳转到 p_top
+jmp parse  // jmp 0x400275 ; 跳转到 p_top
 
 p_is_symbol:
 .u8 0x48, 0xff, 0xc6  // inc rsi ; 跳过 ':'
@@ -334,51 +337,51 @@ mov qword [CUR], rsi  // CUR = 冒号之后
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 比较 rsi 与 rdi（rsi-rdi）
-.u16 0x830f, 0x00a3, 0x0000  // jae 0x400406 ; 符号后直接到文件末尾
+jae p_done  // jae 0x400406 ; 符号后直接到文件末尾
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u32 0x0af88348  // cmp rax, 0xa ; 符号后是换行
-.u16 0x840f, 0x0019, 0x0000  // je 0x40038a ; 符号单独占一行
+je p_sym_eol  // je 0x40038a ; 符号单独占一行
 .u32 0x2ff88348  // cmp rax, 0x2f ('/') ; 符号后是注释
-.u16 0x840f, 0x001f, 0x0000  // je 0x40039a ; 若相等/为零则跳转到 p_sym_comment
+je p_sym_comment  // je 0x40039a ; 若相等/为零则跳转到 p_sym_comment
 .u32 0x2ef88348  // cmp rax, 0x2e ('.') ; 符号后是数据指令
-.u16 0x840f, 0x003e, 0x0000  // je 0x4003c3 ; 若相等/为零则跳转到 p_sym_dir
-.u8 0xe9, 0x73, 0x19, 0x00, 0x00  // jmp 0x401cfd ; 尝试按指令解析
+je p_sym_dir  // je 0x4003c3 ; 若相等/为零则跳转到 p_sym_dir
+jmp parse_instr  // jmp 0x401cfd ; 尝试按指令解析
 
 p_sym_eol:
 .u8 0x48, 0xff, 0xc6  // inc rsi ; rsi++
 mov qword [CUR], rsi  // CUR++（跳过换行）
-.u8 0xe9, 0xdb, 0xfe, 0xff, 0xff  // jmp 0x400275 ; 跳转到 p_top
+jmp parse  // jmp 0x400275 ; 跳转到 p_top
 
 p_sym_comment:
 mov rax, rsi
 .u32 0x02c08348  // add rax, 0x2 ; 需要至少 2 个字符 '//'
 .u8 0x48, 0x39, 0xf8  // cmp rax, rdi ; 比较 rax 与 rdi（rax-rdi）
-.u16 0x870f, 0xfd7c, 0xffff  // ja 0x400126 ; 行尾孤立 '/' 非法
+ja die  // ja 0x400126 ; 行尾孤立 '/' 非法
 movzx rax, byte [rsi + 1]  // 取第二个字符
 .u32 0x2ff88348  // cmp rax, 0x2f ('/') ; 必须是 '/'
-.u16 0x850f, 0xfd6d, 0xffff  // jne 0x400126 ; 不是 '//' 则报错
+jne die  // jne 0x400126 ; 不是 '//' 则报错
 .u8 0xe8, 0x9a, 0x00, 0x00, 0x00  // call 0x400458 ; 跳过整行注释
-.u8 0xe9, 0xb2, 0xfe, 0xff, 0xff  // jmp 0x400275 ; 跳转到 p_top
+jmp parse  // jmp 0x400275 ; 跳转到 p_top
 
 p_sym_dir:
 .u8 0xe8, 0x61, 0x01, 0x00, 0x00  // call 0x400529 ; 解析符号后的数据指令
-.u8 0xe9, 0xa8, 0xfe, 0xff, 0xff  // jmp 0x400275 ; 跳转到 p_top
+jmp parse  // jmp 0x400275 ; 跳转到 p_top
 
 p_empty:
 .u8 0x48, 0xff, 0xc6  // inc rsi ; rsi++
 mov qword [CUR], rsi  // CUR++（跳过换行）
-.u8 0xe9, 0x98, 0xfe, 0xff, 0xff  // jmp 0x400275 ; 跳转到 p_top
+jmp parse  // jmp 0x400275 ; 跳转到 p_top
 
 p_comment:
 mov rax, rsi
 .u32 0x02c08348  // add rax, 0x2 ; 需要至少 2 个字符 '//'
 .u8 0x48, 0x39, 0xf8  // cmp rax, rdi ; 比较 rax 与 rdi（rax-rdi）
-.u16 0x870f, 0xfd39, 0xffff  // ja 0x400126 ; 行尾孤立 '/' 非法
+ja die  // ja 0x400126 ; 行尾孤立 '/' 非法
 movzx rax, byte [rsi + 1]  // 取第二个字符
 .u32 0x2ff88348  // cmp rax, 0x2f ('/') ; 必须是 '/'
-.u16 0x850f, 0xfd2a, 0xffff  // jne 0x400126 ; 不是 '//' 则报错
+jne die  // jne 0x400126 ; 不是 '//' 则报错
 .u8 0xe8, 0x57, 0x00, 0x00, 0x00  // call 0x400458 ; 跳过整行注释
-.u8 0xe9, 0x6f, 0xfe, 0xff, 0xff  // jmp 0x400275 ; 跳转到 p_top
+jmp parse  // jmp 0x400275 ; 跳转到 p_top
 
 p_done:
 .u8 0xc3  // ret ; 返回调用者
@@ -388,20 +391,20 @@ sw_loop:
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 比较 rsi 与 rdi（rsi-rdi）
-.u16 0x830f, 0x0037, 0x0000  // jae 0x400457 ; 若大于等于(无符号)则跳转到 sw_done
+jae sw_done  // jae 0x400457 ; 若大于等于(无符号)则跳转到 sw_done
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u32 0x20f88348  // cmp rax, 0x20 (' ') ; 空格
-.u16 0x840f, 0x0019, 0x0000  // je 0x400447 ; 若相等/为零则跳转到 sw_adv
+je sw_adv  // je 0x400447 ; 若相等/为零则跳转到 sw_adv
 .u32 0x09f88348  // cmp rax, 0x9 ; Tab
-.u16 0x840f, 0x000f, 0x0000  // je 0x400447 ; 若相等/为零则跳转到 sw_adv
+je sw_adv  // je 0x400447 ; 若相等/为零则跳转到 sw_adv
 .u32 0x0df88348  // cmp rax, 0xd ; CR
-.u16 0x840f, 0x0005, 0x0000  // je 0x400447 ; 若相等/为零则跳转到 sw_adv
-.u8 0xe9, 0x10, 0x00, 0x00, 0x00  // jmp 0x400457 ; 跳转到 sw_done
+je sw_adv  // je 0x400447 ; 若相等/为零则跳转到 sw_adv
+jmp sw_done  // jmp 0x400457 ; 跳转到 sw_done
 
 sw_adv:
 .u8 0x48, 0xff, 0xc6  // inc rsi ; rsi++
 mov qword [CUR], rsi  // CUR++
-.u8 0xe9, 0xb0, 0xff, 0xff, 0xff  // jmp 0x400407 ; 跳转到 sw_loop
+jmp skip_ws  // jmp 0x400407 ; 跳转到 sw_loop
 
 sw_done:
 .u8 0xc3  // ret ; 返回调用者
@@ -411,13 +414,13 @@ sl_loop:
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 比较 rsi 与 rdi（rsi-rdi）
-.u16 0x830f, 0x0029, 0x0000  // jae 0x40049a ; 若大于等于(无符号)则跳转到 sl_done
+jae sl_done  // jae 0x40049a ; 若大于等于(无符号)则跳转到 sl_done
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u32 0x0af88348  // cmp rax, 0xa ; 换行结束
-.u16 0x840f, 0x0010, 0x0000  // je 0x40048f ; 若相等/为零则跳转到 sl_nl
+je sl_nl  // je 0x40048f ; 若相等/为零则跳转到 sl_nl
 .u8 0x48, 0xff, 0xc6  // inc rsi ; rsi++
 mov qword [CUR], rsi  // CUR++
-.u8 0xe9, 0xc9, 0xff, 0xff, 0xff  // jmp 0x400458 ; 跳转到 sl_loop
+jmp skip_line  // jmp 0x400458 ; 跳转到 sl_loop
 
 sl_nl:
 .u8 0x48, 0xff, 0xc6  // inc rsi ; rsi++
@@ -428,13 +431,13 @@ sl_done:
 
 hex_digit: // rax=char
 .u32 0x30f88348  // cmp rax, 0x30 ('0') ; 比较 rax 与 0x30 ('0')
-.u16 0x820f, 0xfc81, 0xffff  // jb 0x400126 ; 若小于(无符号)则跳转到 die
+jb die  // jb 0x400126 ; 若小于(无符号)则跳转到 die
 .u32 0x39f88348  // cmp rax, 0x39 ('9') ; 比较 rax 与 0x39 ('9')
-.u16 0x860f, 0x0019, 0x0000  // jbe 0x4004c8 ; 若小于等于(无符号)则跳转到 hd_digit
+jbe hd_digit  // jbe 0x4004c8 ; 若小于等于(无符号)则跳转到 hd_digit
 .u32 0x61f88348  // cmp rax, 0x61 ('a') ; 比较 rax 与 0x61 ('a')
-.u16 0x820f, 0xfc6d, 0xffff  // jb 0x400126 ; 若小于(无符号)则跳转到 die
+jb die  // jb 0x400126 ; 若小于(无符号)则跳转到 die
 .u32 0x66f88348  // cmp rax, 0x66 ('f') ; 比较 rax 与 0x66 ('f')
-.u16 0x870f, 0xfc63, 0xffff  // ja 0x400126 ; 若大于(无符号)则跳转到 die
+ja die  // ja 0x400126 ; 若大于(无符号)则跳转到 die
 .u32 0x57e88348  // sub rax, 0x57 ('W') ; 'a'-'f' -> 10..15
 .u8 0xc3  // ret ; 返回调用者
 
@@ -444,27 +447,27 @@ hd_digit:
 
 sym_char: // rax=char
 .u32 0x30f88348  // cmp rax, 0x30 ('0') ; 比较 rax 与 0x30 ('0')
-.u16 0x820f, 0x000a, 0x0000  // jb 0x4004e1 ; 若小于(无符号)则跳转到 sc_chk1
+jb sc_chk1  // jb 0x4004e1 ; 若小于(无符号)则跳转到 sc_chk1
 .u32 0x39f88348  // cmp rax, 0x39 ('9') ; 比较 rax 与 0x39 ('9')
-.u16 0x860f, 0x0040, 0x0000  // jbe 0x400521 ; 数字
+jbe sc_yes  // jbe 0x400521 ; 数字
 
 sc_chk1:
 .u32 0x41f88348  // cmp rax, 0x41 ('A') ; 比较 rax 与 0x41 ('A')
-.u16 0x820f, 0x000a, 0x0000  // jb 0x4004f5 ; 若小于(无符号)则跳转到 sc_chk2
+jb sc_chk2  // jb 0x4004f5 ; 若小于(无符号)则跳转到 sc_chk2
 .u32 0x5af88348  // cmp rax, 0x5a ('Z') ; 比较 rax 与 0x5a ('Z')
-.u16 0x860f, 0x002c, 0x0000  // jbe 0x400521 ; 大写字母
+jbe sc_yes  // jbe 0x400521 ; 大写字母
 
 sc_chk2:
 .u32 0x61f88348  // cmp rax, 0x61 ('a') ; 比较 rax 与 0x61 ('a')
-.u16 0x820f, 0x000a, 0x0000  // jb 0x400509 ; 若小于(无符号)则跳转到 sc_chk3
+jb sc_chk3  // jb 0x400509 ; 若小于(无符号)则跳转到 sc_chk3
 .u32 0x7af88348  // cmp rax, 0x7a ('z') ; 比较 rax 与 0x7a ('z')
-.u16 0x860f, 0x0018, 0x0000  // jbe 0x400521 ; 小写字母
+jbe sc_yes  // jbe 0x400521 ; 小写字母
 
 sc_chk3:
 .u32 0x5ff88348  // cmp rax, 0x5f ('_') ; 比较 rax 与 0x5f ('_')
-.u16 0x840f, 0x000e, 0x0000  // je 0x400521 ; 下划线
+je sc_yes  // je 0x400521 ; 下划线
 .u32 0x2ef88348  // cmp rax, 0x2e ('.') ; 比较 rax 与 0x2e ('.')
-.u16 0x840f, 0x0004, 0x0000  // je 0x400521 ; 点
+je sc_yes  // je 0x400521 ; 点
 .u8 0x48, 0x31, 0xc0  // xor rax, rax ; 不是合法符号字符
 .u8 0xc3  // ret ; 返回调用者
 
@@ -478,53 +481,53 @@ mov rdi, qword [END]
 mov rax, rsi
 .u32 0x03c08348  // add rax, 0x3 ; 需要访问 +0,+1,+2 三个字节
 .u8 0x48, 0x39, 0xf8  // cmp rax, rdi ; 比较 rax 与 rdi（rax-rdi）
-.u16 0x870f, 0xfbdd, 0xffff  // ja 0x400126 ; 长度不足则报错
+ja die  // ja 0x400126 ; 长度不足则报错
 movzx rax, byte [rsi + 1]  // 取第 2 个字符
 .u32 0x75f88348  // cmp rax, 0x75 ('u') ; 必须是 'u'
-.u16 0x850f, 0xfbce, 0xffff  // jne 0x400126 ; 若不相等/非零则跳转到 die
+jne die  // jne 0x400126 ; 若不相等/非零则跳转到 die
 movzx rax, byte [rsi + 2]  // 取第 3 个字符
 .u32 0x38f88348  // cmp rax, 0x38 ('8') ; 比较 rax 与 0x38 ('8')
-.u16 0x840f, 0x00a9, 0x0000  // je 0x400610 ; .u8
+je pd_is8  // je 0x400610 ; .u8
 mov rax, rsi
 .u32 0x04c08348  // add rax, 0x4 ; 其余为 4 字符指令，需要 +3 字节存在
 .u8 0x48, 0x39, 0xf8  // cmp rax, rdi ; 比较 rax 与 rdi（rax-rdi）
-.u16 0x870f, 0xfbaf, 0xffff  // ja 0x400126 ; 长度不足则报错
+ja die  // ja 0x400126 ; 长度不足则报错
 movzx rax, byte [rsi + 2]  // 取字节 [rsi+2] 零扩展到 rax
 movzx rdx, byte [rsi + 3]  // 取第 4 个字符
 .u32 0x31f88348  // cmp rax, 0x31 ('1') ; 比较 rax 与 0x31 ('1')
-.u16 0x840f, 0x0019, 0x0000  // je 0x4005a4 ; 若相等/为零则跳转到 pd_chk16
+je pd_chk16  // je 0x4005a4 ; 若相等/为零则跳转到 pd_chk16
 .u32 0x33f88348  // cmp rax, 0x33 ('3') ; 比较 rax 与 0x33 ('3')
-.u16 0x840f, 0x0033, 0x0000  // je 0x4005c8 ; 若相等/为零则跳转到 pd_chk32
+je pd_chk32  // je 0x4005c8 ; 若相等/为零则跳转到 pd_chk32
 .u32 0x36f88348  // cmp rax, 0x36 ('6') ; 比较 rax 与 0x36 ('6')
-.u16 0x840f, 0x004d, 0x0000  // je 0x4005ec ; 若相等/为零则跳转到 pd_chk64
-.u8 0xe9, 0x82, 0xfb, 0xff, 0xff  // jmp 0x400126 ; 跳转到 die
+je pd_chk64  // je 0x4005ec ; 若相等/为零则跳转到 pd_chk64
+jmp die  // jmp 0x400126 ; 跳转到 die
 
 pd_chk16:
 .u32 0x36fa8348  // cmp rdx, 0x36 ('6') ; 比较 rdx 与 0x36 ('6')
-.u16 0x850f, 0xfb78, 0xffff  // jne 0x400126 ; 必须是 .u16
+jne die  // jne 0x400126 ; 必须是 .u16
 mov rcx, HEX_DIGITS_U16  // 4 位十六进制数字
 mov rbp, SIZE_WORD  // 2 字节宽
 mov rax, rsi
 .u32 0x04c08348  // add rax, 0x4 ; rax += 0x4
-.u8 0xe9, 0x5d, 0x00, 0x00, 0x00  // jmp 0x400625 ; 跳转到 pd_have
+jmp pd_have  // jmp 0x400625 ; 跳转到 pd_have
 
 pd_chk32:
 .u32 0x32fa8348  // cmp rdx, 0x32 ('2') ; 比较 rdx 与 0x32 ('2')
-.u16 0x850f, 0xfb54, 0xffff  // jne 0x400126 ; 必须是 .u32
+jne die  // jne 0x400126 ; 必须是 .u32
 mov rcx, HEX_DIGITS_U32  // 8 位十六进制数字
 mov rbp, SIZE_DWORD  // 4 字节宽
 mov rax, rsi
 .u32 0x04c08348  // add rax, 0x4 ; rax += 0x4
-.u8 0xe9, 0x39, 0x00, 0x00, 0x00  // jmp 0x400625 ; 跳转到 pd_have
+jmp pd_have  // jmp 0x400625 ; 跳转到 pd_have
 
 pd_chk64:
 .u32 0x34fa8348  // cmp rdx, 0x34 ('4') ; 比较 rdx 与 0x34 ('4')
-.u16 0x850f, 0xfb30, 0xffff  // jne 0x400126 ; 必须是 .u64
+jne die  // jne 0x400126 ; 必须是 .u64
 mov rcx, HEX_DIGITS_U64  // 16 位十六进制数字
 mov rbp, SIZE_QWORD  // 8 字节宽
 mov rax, rsi
 .u32 0x04c08348  // add rax, 0x4 ; rax += 0x4
-.u8 0xe9, 0x15, 0x00, 0x00, 0x00  // jmp 0x400625 ; 跳转到 pd_have
+jmp pd_have  // jmp 0x400625 ; 跳转到 pd_have
 
 pd_is8:
 mov rcx, HEX_DIGITS_U8  // 2 位十六进制数字
@@ -537,18 +540,18 @@ mov qword [DIGITS], rcx  // DIGITS = 每组十六进制位数
 mov qword [WIDTH], rbp  // WIDTH = 每组输出字节数
 mov rsi, rax
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 比较 rsi 与 rdi（rsi-rdi）
-.u16 0x830f, 0x010e, 0x0000  // jae 0x40074f ; 直接到文件末尾：0 个值
+jae pd_enddir  // jae 0x40074f ; 直接到文件末尾：0 个值
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u32 0x0af88348  // cmp rax, 0xa ; 换行
-.u16 0x840f, 0x00f4, 0x0000  // je 0x400743 ; 0 个值
+je pd_eol  // je 0x400743 ; 0 个值
 .u32 0x2ff88348  // cmp rax, 0x2f ('/') ; 注释
-.u16 0x840f, 0x00c5, 0x0000  // je 0x40071e ; 若相等/为零则跳转到 pd_comment
+je pd_comment  // je 0x40071e ; 若相等/为零则跳转到 pd_comment
 .u32 0x20f88348  // cmp rax, 0x20 (' ') ; 空格
-.u16 0x840f, 0x0014, 0x0000  // je 0x400677 ; 若相等/为零则跳转到 pd_wsok
+je pd_wsok  // je 0x400677 ; 若相等/为零则跳转到 pd_wsok
 .u32 0x09f88348  // cmp rax, 0x9 ; Tab
-.u16 0x840f, 0x000a, 0x0000  // je 0x400677 ; 若相等/为零则跳转到 pd_wsok
+je pd_wsok  // je 0x400677 ; 若相等/为零则跳转到 pd_wsok
 .u32 0x0df88348  // cmp rax, 0xd ; CR
-.u16 0x850f, 0xfaaf, 0xffff  // jne 0x400126 ; 指令名后必须是空白或行尾
+jne die  // jne 0x400126 ; 指令名后必须是空白或行尾
 
 pd_wsok:
 mov qword [CUR], rsi  // CUR = 指令名后位置
@@ -556,45 +559,45 @@ mov qword [CUR], rsi  // CUR = 指令名后位置
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 比较 rsi 与 rdi（rsi-rdi）
-.u16 0x830f, 0x00b2, 0x0000  // jae 0x40074f ; 到达文件末尾：空指令结束
+jae pd_enddir  // jae 0x40074f ; 到达文件末尾：空指令结束
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u32 0x0af88348  // cmp rax, 0xa ; 换行
-.u16 0x840f, 0x0098, 0x0000  // je 0x400743 ; 允许 0 个值
+je pd_eol  // je 0x400743 ; 允许 0 个值
 .u32 0x2ff88348  // cmp rax, 0x2f ('/') ; 注释
-.u16 0x840f, 0x0069, 0x0000  // je 0x40071e ; 若相等/为零则跳转到 pd_comment
+je pd_comment  // je 0x40071e ; 若相等/为零则跳转到 pd_comment
 .u8 0xe8, 0xa6, 0x00, 0x00, 0x00  // call 0x400760 ; 解析一个值并输出
-.u8 0xe9, 0x00, 0x00, 0x00, 0x00  // jmp 0x4006bf ; 跳转到 pd_after_value
+jmp pd_after_value  // jmp 0x4006bf ; 跳转到 pd_after_value
 
 pd_after_value:
 .u8 0xe8, 0x43, 0xfd, 0xff, 0xff  // call 0x400407 ; 调用 skip_ws()
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 比较 rsi 与 rdi（rsi-rdi）
-.u16 0x830f, 0x0072, 0x0000  // jae 0x40074f ; 若大于等于(无符号)则跳转到 pd_enddir
+jae pd_enddir  // jae 0x40074f ; 若大于等于(无符号)则跳转到 pd_enddir
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u32 0x0af88348  // cmp rax, 0xa ; 比较 rax 与 0xa
-.u16 0x840f, 0x0058, 0x0000  // je 0x400743 ; 若相等/为零则跳转到 pd_eol
+je pd_eol  // je 0x400743 ; 若相等/为零则跳转到 pd_eol
 .u32 0x2cf88348  // cmp rax, 0x2c (',') ; 逗号后应跟下一个值
-.u16 0x840f, 0x000f, 0x0000  // je 0x400704 ; 若相等/为零则跳转到 pd_comma
+je pd_comma  // je 0x400704 ; 若相等/为零则跳转到 pd_comma
 .u32 0x2ff88348  // cmp rax, 0x2f ('/') ; 行内注释
-.u16 0x840f, 0x001f, 0x0000  // je 0x40071e ; 若相等/为零则跳转到 pd_comment
-.u8 0xe9, 0x22, 0xfa, 0xff, 0xff  // jmp 0x400126 ; 跳转到 die
+je pd_comment  // je 0x40071e ; 若相等/为零则跳转到 pd_comment
+jmp die  // jmp 0x400126 ; 跳转到 die
 
 pd_comma:
 .u8 0x48, 0xff, 0xc6  // inc rsi ; rsi++
 mov qword [CUR], rsi  // CUR++（跳过逗号）
 .u8 0xe8, 0xf3, 0xfc, 0xff, 0xff  // call 0x400407 ; 调用 skip_ws()
 .u8 0xe8, 0x47, 0x00, 0x00, 0x00  // call 0x400760 ; 逗号后必须还有值
-.u8 0xe9, 0xa1, 0xff, 0xff, 0xff  // jmp 0x4006bf ; 跳转到 pd_after_value
+jmp pd_after_value  // jmp 0x4006bf ; 跳转到 pd_after_value
 
 pd_comment:
 mov rax, rsi
 .u32 0x02c08348  // add rax, 0x2 ; rax += 0x2
 .u8 0x48, 0x39, 0xf8  // cmp rax, rdi ; 比较 rax 与 rdi（rax-rdi）
-.u16 0x870f, 0xf9f8, 0xffff  // ja 0x400126 ; 若大于(无符号)则跳转到 die
+ja die  // ja 0x400126 ; 若大于(无符号)则跳转到 die
 movzx rax, byte [rsi + 1]  // 取字节 [rsi+1] 零扩展到 rax
 .u32 0x2ff88348  // cmp rax, 0x2f ('/') ; 比较 rax 与 0x2f ('/')
-.u16 0x850f, 0xf9e9, 0xffff  // jne 0x400126 ; 若不相等/非零则跳转到 die
+jne die  // jne 0x400126 ; 若不相等/非零则跳转到 die
 .u8 0xe8, 0x16, 0xfd, 0xff, 0xff  // call 0x400458 ; 跳过本行注释
 .u8 0xc3  // ret ; 返回调用者
 
@@ -609,26 +612,27 @@ mov qword [CUR], rax  // CUR = END（消费到文件末尾）
 .u8 0xc3  // ret ; 返回调用者
 
 parse_value:
-.u64 0x90909000002044e9  // jmp new_parse_value ; 原指令位置改跳转 + 3 字节 nop，保持后续地址不变
+jmp new_parse_value  // jmp new_parse_value ; 原指令位置改跳转 + 3 字节 nop，保持后续地址不变
+.u8 0x90, 0x90, 0x90  // nop ; nop ; nop
 mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 比较 rsi 与 rdi（rsi-rdi）
-.u16 0x830f, 0xf9ad, 0xffff  // jae 0x400126 ; 若大于等于(无符号)则跳转到 die
+jae die  // jae 0x400126 ; 若大于等于(无符号)则跳转到 die
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u32 0x30f88348  // cmp rax, 0x30 ('0') ; 值必须以 '0' 开头
-.u16 0x850f, 0xf99f, 0xffff  // jne 0x400126 ; 若不相等/非零则跳转到 die
+jne die  // jne 0x400126 ; 若不相等/非零则跳转到 die
 mov rax, rsi
 .u32 0x02c08348  // add rax, 0x2 ; 需要 '0x' 两个字符
 .u8 0x48, 0x39, 0xf8  // cmp rax, rdi ; 比较 rax 与 rdi（rax-rdi）
-.u16 0x870f, 0xf98f, 0xffff  // ja 0x400126 ; 若大于(无符号)则跳转到 die
+ja die  // ja 0x400126 ; 若大于(无符号)则跳转到 die
 movzx rax, byte [rsi + 1]  // 取字节 [rsi+1] 零扩展到 rax
 .u32 0x78f88348  // cmp rax, 0x78 ('x') ; 第二个字符必须是 'x'
-.u16 0x850f, 0xf980, 0xffff  // jne 0x400126 ; 若不相等/非零则跳转到 die
+jne die  // jne 0x400126 ; 若不相等/非零则跳转到 die
 mov rcx, qword [DIGITS]
 mov rax, rsi
 .u32 0x02c08348  // add rax, 0x2 ; rax += 0x2
 .u8 0x48, 0x01, 0xc8  // add rax, rcx ; 数字区末尾位置
 .u8 0x48, 0x39, 0xf8  // cmp rax, rdi ; 比较 rax 与 rdi（rax-rdi）
-.u16 0x870f, 0xf965, 0xffff  // ja 0x400126 ; 剩余字符不足以容纳数字
+ja die  // ja 0x400126 ; 剩余字符不足以容纳数字
 .u32 0x02c68348  // add rsi, 0x2 ; rsi 指向第一个十六进制数字
 .u8 0x48, 0x31, 0xd2  // xor rdx, rdx ; rdx = 累加值 0
 
@@ -639,7 +643,7 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x48, 0x09, 0xc2  // or rdx, rax ; rdx |= 数字
 .u8 0x48, 0xff, 0xc6  // inc rsi ; rsi++
 .u8 0x48, 0xff, 0xc9  // dec rcx ; rcx--
-.u16 0x850f, 0xffe4, 0xffff  // jne 0x4007c8 ; 若不相等/非零则跳转到 pv_scan
+jne pv_scan  // jne 0x4007c8 ; 若不相等/非零则跳转到 pv_scan
 mov qword [CUR], rsi  // CUR = 值之后位置
 mov rcx, qword [WIDTH]
 .u8 0xe8, 0x01, 0x00, 0x00, 0x00  // call 0x4007fa ; 把 rdx 按小端输出 rcx 个字节
@@ -651,14 +655,14 @@ mov rdi, qword [OUTPTR]
 eb_loop:
 mov rax, qword [OUTEND]
 .u8 0x48, 0x39, 0xc7  // cmp rdi, rax ; 比较 rdi 与 rax（rdi-rax）
-.u16 0x830f, 0xf913, 0xffff  // jae 0x400126 ; 输出超过 1 MiB 则报错
+jae die  // jae 0x400126 ; 输出超过 1 MiB 则报错
 mov rax, rdx
 .u8 0x48, 0x81, 0xe0, 0xff, 0x00, 0x00, 0x00  // and rax, 0xff ; 取最低字节
 mov byte [rdi], al  // 写入该字节
 .u8 0x48, 0xff, 0xc7  // inc rdi ; rdi++
 .u32 0x08eac148  // shr rdx, 8 ; 右移 8 位，处理下一个字节
 .u8 0x48, 0xff, 0xc9  // dec rcx ; rcx--
-.u16 0x850f, 0xffd3, 0xffff  // jne 0x400802 ; 若不相等/非零则跳转到 eb_loop
+jne eb_loop  // jne 0x400802 ; 若不相等/非零则跳转到 eb_loop
 mov qword [OUTPTR], rdi  // OUTPTR 更新到新位置
 .u8 0xc3  // ret ; 返回调用者
 
@@ -675,7 +679,8 @@ out_byte: // al = 要输出的字节
 mov rdi, qword [OUTPTR]
 mov rcx, qword [OUTEND]
 .u8 0x48  // cmp rdi,rcx
-.u64 0xfffff8a9830fcf39  // 续 cmp rdi,rcx ; jae 0x400126
+.u16 0xcf39  // 续 cmp rdi,rcx ; jae 0x400126
+jae die  // jae 0x400126
 mov byte [rdi], al
 .u8 0x48  // inc rdi
 .u16 0xc7ff  // 续 inc rdi
@@ -689,39 +694,53 @@ mov rdi, qword [END]
 mov r8, TOKBUF
 rt_loop:
 .u8 0x48  // cmp rsi,rdi
-.u64 0x00000072830ffe39  // 续 cmp rsi,rdi ; jae 0x400920
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400920
+jae rt_done  // jae 0x400920
 movzx rax, byte [rsi]
 .u32 0x30f88348  // cmp rax,0x30
-.u64 0x83480000000a820f, 0x0000003c860f39f8  // jb 0x4008c6 ; cmp rax,0x39 ; jbe 0x400902
+jb rt_chkA  // jb 0x4008c6 ; cmp rax,0x39 ; jbe 0x400902
+.u32 0x39f88348  // cmp rax,0x39
+jbe rt_word  // jbe 0x400902
 rt_chkA:
 .u32 0x41f88348  // cmp rax,0x41
-.u64 0x83480000000a820f, 0x00000028860f5af8  // jb 0x4008da ; cmp rax,0x5a ; jbe 0x400902
+jb rt_chka  // jb 0x4008da ; cmp rax,0x5a ; jbe 0x400902
+.u32 0x5af88348  // cmp rax,0x5a
+jbe rt_word  // jbe 0x400902
 rt_chka:
 .u32 0x61f88348  // cmp rax,0x61
-.u64 0x83480000000a820f, 0x00000014860f7af8  // jb 0x4008ee ; cmp rax,0x7a ; jbe 0x400902
+jb rt_chku  // jb 0x4008ee ; cmp rax,0x7a ; jbe 0x400902
+.u32 0x7af88348  // cmp rax,0x7a
+jbe rt_word  // jbe 0x400902
 rt_chku:
 .u32 0x5ff88348  // cmp rax,0x5f
-.u64 0x83480000000a840f, 0x0000001e850f2ef8  // je 0x400902 ; cmp rax,0x2e ; jne 0x400920
+je rt_word  // je 0x400902 ; cmp rax,0x2e ; jne 0x400920
+.u32 0x2ef88348  // cmp rax,0x2e
+jne rt_done  // jne 0x400920
 rt_word:
 .u8 0x48  // cmp rcx,0xff
 .u32 0x00fff981  // 续 cmp rcx,0xff
-.u64 0xfffff817830f0000  // 续 cmp rcx,0xff ; jae 0x400126
+.u16 0x0  // 续 cmp rcx,0xff ; jae 0x400126
+jae die  // jae 0x400126
 mov byte [r8], al
 .u16 0xff49  // inc r8
 .u32 0xc6ff48c0  // 续 inc r8 ; inc rsi
-.u64 0xffffff85e9c1ff48  // inc rcx ; jmp 0x4008a5
+.u8 0x48, 0xff, 0xc1  // inc rcx ; jmp 0x4008a5
+jmp rt_loop  // jmp 0x4008a5
 rt_done:
 mov qword [TOKLEN], rcx
 mov qword [CUR], rsi
 .u8 0xc3  // ret
 parse_number: // 解析 可选负号 + 0x十六进制 -> rax
-.u64 0x90909000001d99e9  // jmp 0x4026cf ; nop ; nop ; nop
+jmp new_parse_number  // jmp 0x4026cf ; nop ; nop ; nop
+.u8 0x90, 0x90, 0x90  // nop ; nop ; nop
 mov rdi, qword [END]
 .u32 0x48c0314d  // xor r8,r8 ; cmp rsi,rdi
-.u64 0xfffff7d9830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [rsi]
 .u16 0x8348  // cmp rax,0x2d
-.u64 0x0000000a850f2df8  // 续 cmp rax,0x2d ; jne 0x400965
+.u16 0x2df8  // 续 cmp rax,0x2d ; jne 0x400965
+jne pn_noneg  // jne 0x400965
 mov r8, TRUE
 .u8 0x48  // inc rsi
 .u16 0xc6ff  // 续 inc rsi
@@ -729,31 +748,72 @@ pn_noneg:
 mov rax, rsi
 .u8 0x48  // add rax,0x2
 .u32 0x4802c083  // 续 add rax,0x2 ; cmp rax,rdi
-.u64 0xfffff7b1870ff839  // 续 cmp rax,rdi ; ja 0x400126
+.u16 0xf839  // 续 cmp rax,rdi ; ja 0x400126
+ja die  // ja 0x400126
 movzx rax, byte [rsi]
 .u16 0x8348  // cmp rax,0x30
-.u64 0xfffff7a3850f30f8  // 续 cmp rax,0x30 ; jne 0x400126
+.u16 0x30f8  // 续 cmp rax,0x30 ; jne 0x400126
+jne die  // jne 0x400126
 movzx rax, byte [rsi + 1]
 .u32 0x78f88348  // cmp rax,0x78
-.u64 0x8348fffff794850f, 0xc93148d2314802c6  // jne 0x400126 ; add rsi,0x2 ; xor rdx,rdx ; xor rcx,rcx
+jne die  // jne 0x400126 ; add rsi,0x2 ; xor rdx,rdx ; xor rcx,rcx
+.u8 0x48, 0x83, 0xc6, 0x2, 0x48, 0x31, 0xd2, 0x48, 0x31, 0xc9  // add rsi,0x2 ; xor rdx,rdx ; xor rcx,rcx
 pn_digit_loop:
 .u8 0x48  // cmp rsi,rdi
-.u64 0x0000004d830ffe39  // 续 cmp rsi,rdi ; jae 0x4009f2
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x4009f2
+jae pn_end  // jae 0x4009f2
 movzx rax, byte [rsi]
-.u64 0x003f820f30f88348, 0x860f39f883480000, 0x61f8834800000014, 0x83480000002b820f, 0x00000021870f66f8  // cmp rax,0x30 ; jb 0x4009f2 ; cmp rax,0x39 ; jbe 0x4009d1 ; cmp rax,0x61 ; jb 0x4009f2 ; cmp rax,0x66 ; ja 0x4009f2
+.u32 0x30f88348  // cmp rax,0x30 ; jb 0x4009f2 ; cmp rax,0x39 ; jbe 0x4009d1 ; cmp rax,0x61 ; jb 0x4009f2 ; cmp rax,0x66 ; ja 0x4009f2
+jb pn_end  // jb 0x4009f2
+.u32 0x39f88348  // cmp rax,0x39
+jbe pn_is_digit  // jbe 0x4009d1
+.u32 0x61f88348  // cmp rax,0x61
+jb pn_end  // jb 0x4009f2
+.u32 0x66f88348  // cmp rax,0x66
+ja pn_end  // ja 0x4009f2
 pn_is_digit:
 .u8 0x48  // cmp rcx,0x10
-.u64 0xfff74b830f10f983, 0xc148fffffabbe8ff, 0xc6ff48c2094804e2, 0xffffffaae9c1ff48  // 续 cmp rcx,0x10 ; jae 0x400126 ; call 0x40049b ; shl rdx,0x4 ; or rdx,rax ; inc rsi ; inc rcx ; jmp 0x40099c
+.u8 0x83, 0xf9, 0x10  // 续 cmp rcx,0x10 ; jae 0x400126 ; call 0x40049b ; shl rdx,0x4 ; or rdx,rax ; inc rsi ; inc rcx ; jmp 0x40099c
+jae die  // jae 0x400126
+.u64 0xe2c148fffffabbe8, 0x48c6ff48c2094804  // call 0x40049b ; shl rdx,0x4 ; or rdx,rax ; inc rsi ; inc rcx
+.u16 0xc1ff
+jmp pn_digit_loop  // jmp 0x40099c
 pn_end:
 .u16 0x8548  // test rcx,rcx
-.u64 0x48fffff72b840fc9, 0x00000077830ffe39  // 续 test rcx,rcx ; je 0x400126 ; cmp rsi,rdi ; jae 0x400a7b
+.u8 0xc9  // 续 test rcx,rcx ; je 0x400126 ; cmp rsi,rdi ; jae 0x400a7b
+je die  // je 0x400126
+.u8 0x48, 0x39, 0xfe  // cmp rsi,rdi
+jae pn_delim_ok  // jae 0x400a7b
 movzx rax, byte [rsi]
 .u8 0x48  // cmp rax,0x20
 .u16 0xf883  // 续 cmp rax,0x20
-.u64 0x4800000069840f20, 0x00005f840f09f883, 0x55840f0df8834800, 0x0f2cf88348000000, 0xf883480000004b84, 0x4800000041840f5d, 0x000037840f2bf883, 0x2d840f2df8834800, 0x0f0af88348000000, 0xf883480000002384, 0x4800000019840f2f, 0x00000f840f2af883, 0x05840f29f8834800, 0xfffff6abe9000000  // 续 cmp rax,0x20 ; je 0x400a7b ; cmp rax,0x9 ; je 0x400a7b ; cmp rax,0xd ; je 0x400a7b ; cmp rax,0x2c ; je 0x400a7b ; cmp rax,0x5d ; je 0x400a7b ; cmp rax,0x2b ; je 0x400a7b ; cmp rax,0x2d ; je 0x400a7b ; cmp rax,0xa ; je 0x400a7b ; cmp rax,0x2f ; je 0x400a7b ; cmp rax,0x2a ; je 0x400a7b ; cmp rax,0x29 ; je 0x400a7b ; jmp 0x400126
+.u8 0x20  // 续 cmp rax,0x20 ; je 0x400a7b ; cmp rax,0x9 ; je 0x400a7b ; cmp rax,0xd ; je 0x400a7b ; cmp rax,0x2c ; je 0x400a7b ; cmp rax,0x5d ; je 0x400a7b ; cmp rax,0x2b ; je 0x400a7b ; cmp rax,0x2d ; je 0x400a7b ; cmp rax,0xa ; je 0x400a7b ; cmp rax,0x2f ; je 0x400a7b ; cmp rax,0x2a ; je 0x400a7b ; cmp rax,0x29 ; je 0x400a7b ; jmp 0x400126
+je pn_delim_ok  // je 0x400a7b
+.u32 0x9f88348  // cmp rax,0x9
+je pn_delim_ok  // je 0x400a7b
+.u32 0xdf88348  // cmp rax,0xd
+je pn_delim_ok  // je 0x400a7b
+.u32 0x2cf88348  // cmp rax,0x2c
+je pn_delim_ok  // je 0x400a7b
+.u32 0x5df88348  // cmp rax,0x5d
+je pn_delim_ok  // je 0x400a7b
+.u32 0x2bf88348  // cmp rax,0x2b
+je pn_delim_ok  // je 0x400a7b
+.u32 0x2df88348  // cmp rax,0x2d
+je pn_delim_ok  // je 0x400a7b
+.u32 0xaf88348  // cmp rax,0xa
+je pn_delim_ok  // je 0x400a7b
+.u32 0x2ff88348  // cmp rax,0x2f
+je pn_delim_ok  // je 0x400a7b
+.u32 0x2af88348  // cmp rax,0x2a
+je pn_delim_ok  // je 0x400a7b
+.u32 0x29f88348  // cmp rax,0x29
+je pn_delim_ok  // je 0x400a7b
+jmp die  // jmp 0x400126
 pn_delim_ok:
-.u32 0x0fc0854d  // test r8,r8 ; je 0x400a87
-.u64 0xdaf7480000000384  // 续 je 0x400a87 ; neg rdx
+.u8 0x4d, 0x85, 0xc0  // test r8,r8 ; je 0x400a87
+je pn_done  // je 0x400a87
+.u8 0x48, 0xf7, 0xda  // 续 je 0x400a87 ; neg rdx
 pn_done:
 mov rax, rdx
 mov qword [CUR], rsi
@@ -763,101 +823,126 @@ mov rsi, REGTABLE_ADDR
 lr_loop:
 movzx rax, byte [rsi]
 .u8 0x48  // test rax,rax
-.u64 0x0000005e840fc085  // 续 test rax,rax ; je 0x400b05
+.u16 0xc085  // 续 test rax,rax ; je 0x400b05
+je lr_fail  // je 0x400b05
 mov r8, qword [TOKLEN]
 .u8 0x4c  // cmp rax,r8
-.u64 0x00000044850fc039  // 续 cmp rax,r8 ; jne 0x400afc
+.u16 0xc039  // 续 cmp rax,r8 ; jne 0x400afc
+jne lr_next  // jne 0x400afc
 mov r9, rsi
 .u32 0x01c18349  // add r9,0x1
 mov rdi, TOKBUF
 mov rcx, r8
 lr_cmp:
 .u8 0x48  // test rcx,rcx
-.u64 0x0000001f840fc985  // 续 test rcx,rcx ; je 0x400af1
+.u16 0xc985  // 续 test rcx,rcx ; je 0x400af1
+je lr_match  // je 0x400af1
 movzx rax, byte [rdi]
 movzx rdx, byte [r9]
 .u8 0x48  // cmp rax,rdx
 .u16 0xd039  // 续 cmp rax,rdx
-.u32 0x0019850f  // jne 0x400afc
-.u64 0xc1ff49c7ff480000, 0xffffffd8e9c9ff48  // 续 jne 0x400afc ; inc rdi ; inc r9 ; dec rcx ; jmp 0x400ac9
+jne lr_next  // jne 0x400afc
+.u8 0x48, 0xff, 0xc7, 0x49, 0xff, 0xc1, 0x48, 0xff, 0xc9  // 续 jne 0x400afc ; inc rdi ; inc r9 ; dec rcx ; jmp 0x400ac9
+jmp lr_cmp  // jmp 0x400ac9
 lr_match:
 movzx rax, byte [rsi + REG_SIZE_OFF]
 movzx rdx, byte [rsi + REG_NUM_OFF]
 .u8 0xc3  // ret
 lr_next:
 .u8 0x48  // add rsi,0x8
-.u64 0xffffff95e908c683  // 续 add rsi,0x8 ; jmp 0x400a9a
+.u8 0x83, 0xc6, 0x8  // 续 add rsi,0x8 ; jmp 0x400a9a
+jmp lr_loop  // jmp 0x400a9a
 lr_fail:
 .u32 0xc3c03148  // xor rax,rax ; ret
 try_size_prefix: // 识别 byte/word/dword/qword 大小前缀 -> rax=大小
 mov rax, qword [TOKLEN]
 .u16 0x8348  // cmp rax,0x4
-.u64 0x000000a8850f04f8  // 续 cmp rax,0x4 ; jne 0x400bc3
+.u16 0x4f8  // 续 cmp rax,0x4 ; jne 0x400bc3
+jne ts_chk5  // jne 0x400bc3
 movzx rax, byte [TOKBUF]
 .u16 0x8348  // cmp rax,0x62
-.u64 0x00000041850f62f8  // 续 cmp rax,0x62 ; jne 0x400b6f
+.u16 0x62f8  // 续 cmp rax,0x62 ; jne 0x400b6f
+jne ts_chk4w  // jne 0x400b6f
 movzx rax, byte [TOKBUF + 1]
 .u16 0x8348  // cmp rax,0x79
-.u64 0x0000015a850f79f8  // 续 cmp rax,0x79 ; jne 0x400c9b
+.u16 0x79f8  // 续 cmp rax,0x79 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 2]
 .u16 0x8348  // cmp rax,0x74
-.u64 0x00000147850f74f8  // 续 cmp rax,0x74 ; jne 0x400c9b
+.u16 0x74f8  // 续 cmp rax,0x74 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 3]
 .u16 0x8348  // cmp rax,0x65
-.u64 0x00000134850f65f8  // 续 cmp rax,0x65 ; jne 0x400c9b
+.u16 0x65f8  // 续 cmp rax,0x65 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 mov rax, SIZE_BYTE
 .u8 0xc3  // ret
 ts_chk4w:
 movzx rax, byte [TOKBUF]
 .u16 0x8348  // cmp rax,0x77
-.u64 0x00000119850f77f8  // 续 cmp rax,0x77 ; jne 0x400c9b
+.u16 0x77f8  // 续 cmp rax,0x77 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 1]
 .u16 0x8348  // cmp rax,0x6f
-.u64 0x00000106850f6ff8  // 续 cmp rax,0x6f ; jne 0x400c9b
+.u16 0x6ff8  // 续 cmp rax,0x6f ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 2]
 .u16 0x8348  // cmp rax,0x72
-.u64 0x000000f3850f72f8  // 续 cmp rax,0x72 ; jne 0x400c9b
+.u16 0x72f8  // 续 cmp rax,0x72 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 3]
 .u16 0x8348  // cmp rax,0x64
-.u64 0x000000e0850f64f8  // 续 cmp rax,0x64 ; jne 0x400c9b
+.u16 0x64f8  // 续 cmp rax,0x64 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 mov rax, SIZE_WORD
 .u8 0xc3  // ret
 ts_chk5:
 .u16 0x8348  // cmp rax,0x5
-.u64 0x000000ce850f05f8  // 续 cmp rax,0x5 ; jne 0x400c9b
+.u16 0x5f8  // 续 cmp rax,0x5 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF]
 .u16 0x8348  // cmp rax,0x64
-.u64 0x00000054850f64f8  // 续 cmp rax,0x64 ; jne 0x400c34
+.u16 0x64f8  // 续 cmp rax,0x64 ; jne 0x400c34
+jne ts_chk5q  // jne 0x400c34
 movzx rax, byte [TOKBUF + 1]
 .u16 0x8348  // cmp rax,0x77
-.u64 0x000000a8850f77f8  // 续 cmp rax,0x77 ; jne 0x400c9b
+.u16 0x77f8  // 续 cmp rax,0x77 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 2]
 .u16 0x8348  // cmp rax,0x6f
-.u64 0x00000095850f6ff8  // 续 cmp rax,0x6f ; jne 0x400c9b
+.u16 0x6ff8  // 续 cmp rax,0x6f ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 3]
 .u16 0x8348  // cmp rax,0x72
-.u64 0x00000082850f72f8  // 续 cmp rax,0x72 ; jne 0x400c9b
+.u16 0x72f8  // 续 cmp rax,0x72 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 4]
 .u16 0x8348  // cmp rax,0x64
-.u64 0x0000006f850f64f8  // 续 cmp rax,0x64 ; jne 0x400c9b
+.u16 0x64f8  // 续 cmp rax,0x64 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 mov rax, SIZE_DWORD
 .u8 0xc3  // ret
 ts_chk5q:
 movzx rax, byte [TOKBUF]
 .u16 0x8348  // cmp rax,0x71
-.u64 0x00000054850f71f8  // 续 cmp rax,0x71 ; jne 0x400c9b
+.u16 0x71f8  // 续 cmp rax,0x71 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 1]
 .u16 0x8348  // cmp rax,0x77
-.u64 0x00000041850f77f8  // 续 cmp rax,0x77 ; jne 0x400c9b
+.u16 0x77f8  // 续 cmp rax,0x77 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 2]
 .u16 0x8348  // cmp rax,0x6f
-.u64 0x0000002e850f6ff8  // 续 cmp rax,0x6f ; jne 0x400c9b
+.u16 0x6ff8  // 续 cmp rax,0x6f ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 3]
 .u16 0x8348  // cmp rax,0x72
-.u64 0x0000001b850f72f8  // 续 cmp rax,0x72 ; jne 0x400c9b
+.u16 0x72f8  // 续 cmp rax,0x72 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 movzx rax, byte [TOKBUF + 4]
 .u16 0x8348  // cmp rax,0x64
-.u64 0x00000008850f64f8  // 续 cmp rax,0x64 ; jne 0x400c9b
+.u16 0x64f8  // 续 cmp rax,0x64 ; jne 0x400c9b
+jne ts_no  // jne 0x400c9b
 mov rax, SIZE_QWORD
 .u8 0xc3  // ret
 ts_no:
@@ -875,34 +960,40 @@ mov r15, REG_NONE
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0xfffff442830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [rsi]
 .u16 0x8348  // cmp rax,0x5d
-.u64 0xfffff434840f5df8  // 续 cmp rax,0x5d ; je 0x400126
+.u16 0x5df8  // 续 cmp rax,0x5d ; je 0x400126
+je die  // je 0x400126
 mem_loop:
 .u8 0xe8  // call 0x400407
 .u32 0xfffff710  // 续 call 0x400407
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0xfffff416830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [rsi]
 .u16 0x8348  // cmp rax,0x5d
-.u64 0x000001e1840f5df8  // 续 cmp rax,0x5d ; je 0x400eff
+.u16 0x5df8  // 续 cmp rax,0x5d ; je 0x400eff
+je mem_done  // je 0x400eff
 mov qword [EXPR_TERM], rsi
 .u8 0x48  // xor rax,rax
 .u16 0xc031  // 续 xor rax,rax
 mov qword [TMP0], rax
 movzx rax, byte [rsi]
 .u8 0x48  // cmp rax,0x2b
-.u32 0x0f2bf883  // 续 cmp rax,0x2b ; jne 0x400d4f
-.u64 0xc6ff480000001085  // 续 jne 0x400d4f ; inc rsi
+.u8 0x83, 0xf8, 0x2b  // 续 cmp rax,0x2b ; jne 0x400d4f
+jne mem_chk_minus  // jne 0x400d4f
+.u8 0x48, 0xff, 0xc6  // 续 jne 0x400d4f ; inc rsi
 mov qword [CUR], rsi
-.u8 0xe9  // jmp 0x400d73
-.u32 0x00000024  // 续 jmp 0x400d73
+jmp mem_after_sign  // jmp 0x400d73
+// 续 jmp 0x400d73
 mem_chk_minus:
 .u16 0x8348  // cmp rax,0x2d
-.u64 0x0000001a850f2df8  // 续 cmp rax,0x2d ; jne 0x400d73
+.u16 0x2df8  // 续 cmp rax,0x2d ; jne 0x400d73
+jne mem_after_sign  // jne 0x400d73
 mov rax, TRUE
 mov qword [TMP0], rax
 .u8 0x48  // inc rsi
@@ -911,70 +1002,85 @@ mov qword [CUR], rsi
 mem_after_sign:
 .u8 0xe8  // call 0x400407
 .u16 0xf68f  // 续 call 0x400407
-.u64 0x4800001378e8ffff, 0x0000011c840fc085  // 续 call 0x400407 ; call 0x4020f5 ; test rax,rax ; je 0x400ea2
+.u8 0xff, 0xff, 0xe8, 0x78, 0x13, 0x0, 0x0, 0x48, 0x85, 0xc0  // 续 call 0x400407 ; call 0x4020f5 ; test rax,rax ; je 0x400ea2
+je mem_const_expr  // je 0x400ea2
 mov rax, qword [TMP0]
-.u32 0x0fc08548  // test rax,rax ; jne 0x400126
-.u64 0xfaefe8fffff38f85, 0x48fffffcf2e8ffff, 0xfffff37c840fc085  // 续 jne 0x400126 ; call 0x40088b ; call 0x400a93 ; test rax,rax ; je 0x400126
+.u8 0x48, 0x85, 0xc0  // test rax,rax ; jne 0x400126
+jne die  // jne 0x400126
+.u8 0xe8, 0xef, 0xfa, 0xff, 0xff, 0xe8, 0xf2, 0xfc, 0xff, 0xff, 0x48, 0x85, 0xc0  // 续 jne 0x400126 ; call 0x40088b ; call 0x400a93 ; test rax,rax ; je 0x400126
+je die  // je 0x400126
 mov r11, rdx
 .u8 0xe8  // call 0x400407
 .u32 0xfffff655  // 续 call 0x400407
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0x0000007b830ffe39  // 续 cmp rsi,rdi ; jae 0x400e46
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400e46
+jae mem_reg_noscale  // jae 0x400e46
 movzx rax, byte [rsi]
 .u8 0x48  // cmp rax,0x2a
-.u32 0x0f2af883  // 续 cmp rax,0x2a ; jne 0x400e46
-.u64 0xc6ff480000006d85  // 续 jne 0x400e46 ; inc rsi
+.u8 0x83, 0xf8, 0x2a  // 续 cmp rax,0x2a ; jne 0x400e46
+jne mem_reg_noscale  // jne 0x400e46
+.u8 0x48, 0xff, 0xc6  // 续 jne 0x400e46 ; inc rsi
 mov qword [CUR], rsi
 .u32 0xfff61ee8  // call 0x400407
-.u64 0x8348000013d3e8ff, 0x0000000c850f01f8  // 续 call 0x400407 ; call 0x4021c1 ; cmp rax,0x1 ; jne 0x400e04
+.u8 0xff, 0xe8, 0xd3, 0x13, 0x0, 0x0, 0x48, 0x83, 0xf8, 0x1  // 续 call 0x400407 ; call 0x4021c1 ; cmp rax,0x1 ; jne 0x400e04
+jne mrs_chk2  // jne 0x400e04
 mov r10, SCALE_IDX_1
-.u8 0xe9  // jmp 0x400e41
-.u32 0x0000003d  // 续 jmp 0x400e41
+jmp mrs_got  // jmp 0x400e41
+// 续 jmp 0x400e41
 mrs_chk2:
 .u16 0x8348  // cmp rax,0x2
-.u64 0x0000000c850f02f8  // 续 cmp rax,0x2 ; jne 0x400e1a
+.u16 0x2f8  // 续 cmp rax,0x2 ; jne 0x400e1a
+jne mrs_chk4  // jne 0x400e1a
 mov r10, SCALE_IDX_2
-.u8 0xe9  // jmp 0x400e41
-.u32 0x00000027  // 续 jmp 0x400e41
+jmp mrs_got  // jmp 0x400e41
+// 续 jmp 0x400e41
 mrs_chk4:
 .u16 0x8348  // cmp rax,0x4
-.u64 0x0000000c850f04f8  // 续 cmp rax,0x4 ; jne 0x400e30
+.u16 0x4f8  // 续 cmp rax,0x4 ; jne 0x400e30
+jne mrs_chk8  // jne 0x400e30
 mov r10, SCALE_IDX_4
-.u8 0xe9  // jmp 0x400e41
-.u32 0x00000011  // 续 jmp 0x400e41
+jmp mrs_got  // jmp 0x400e41
+// 续 jmp 0x400e41
 mrs_chk8:
 .u16 0x8348  // cmp rax,0x8
-.u64 0xfffff2ec850f08f8  // 续 cmp rax,0x8 ; jne 0x400126
+.u16 0x8f8  // 续 cmp rax,0x8 ; jne 0x400126
+jne die  // jne 0x400126
 mov r10, SCALE_IDX_8
 mrs_got:
-.u8 0xe9  // jmp 0x400e49
-.u32 0x00000003  // 续 jmp 0x400e49
+jmp mem_reg_have_scale  // jmp 0x400e49
+// 续 jmp 0x400e49
 mem_reg_noscale:
 .u8 0x4d  // xor r10,r10
 .u16 0xd231  // 续 xor r10,r10
 mem_reg_have_scale:
 .u8 0x4d  // test r10,r10
 .u16 0xd285  // 续 test r10,r10
-.u64 0x834900000031850f, 0x00000008850f10fe  // jne 0x400e83 ; cmp r14,0x10 ; jne 0x400e64
+jne mem_reg_is_index  // jne 0x400e83 ; cmp r14,0x10 ; jne 0x400e64
+.u32 0x10fe8349  // cmp r14,0x10
+jne mem_try_index  // jne 0x400e64
 mov r14, r11
-.u8 0xe9  // jmp 0x400eba
-.u32 0x00000056  // 续 jmp 0x400eba
+jmp mem_after_term  // jmp 0x400eba
+// 续 jmp 0x400eba
 mem_try_index:
 .u32 0x10ff8349  // cmp r15,0x10
-.u64 0x8349fffff2b8850f, 0xfffff2ae840f04fb  // jne 0x400126 ; cmp r11,0x4 ; je 0x400126
+jne die  // jne 0x400126 ; cmp r11,0x4 ; je 0x400126
+.u32 0x4fb8349  // cmp r11,0x4
+je die  // je 0x400126
 mov r15, r11
 mov rbx, r10
-.u8 0xe9  // jmp 0x400eba
-.u32 0x00000037  // 续 jmp 0x400eba
+jmp mem_after_term  // jmp 0x400eba
+// 续 jmp 0x400eba
 mem_reg_is_index:
 .u32 0x10ff8349  // cmp r15,0x10
-.u64 0x8349fffff299850f, 0xfffff28f840f04fb  // jne 0x400126 ; cmp r11,0x4 ; je 0x400126
+jne die  // jne 0x400126 ; cmp r11,0x4 ; je 0x400126
+.u32 0x4fb8349  // cmp r11,0x4
+je die  // je 0x400126
 mov r15, r11
 mov rbx, r10
-.u8 0xe9  // jmp 0x400eba
-.u32 0x00000018  // 续 jmp 0x400eba
+jmp mem_after_term  // jmp 0x400eba
+// 续 jmp 0x400eba
 mem_const_expr:
 mov rsi, qword [EXPR_TERM]
 mov qword [CUR], rsi
@@ -985,11 +1091,18 @@ mem_after_term:
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0xfffff24e830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [rsi]
 .u8 0x48  // cmp rax,0x5d
 .u16 0xf883  // 续 cmp rax,0x5d
-.u64 0x4800000019840f5d, 0xfffe02840f2bf883, 0xf8840f2df88348ff, 0xfffff227e9fffffd  // 续 cmp rax,0x5d ; je 0x400eff ; cmp rax,0x2b ; je 0x400cf2 ; cmp rax,0x2d ; je 0x400cf2 ; jmp 0x400126
+.u8 0x5d  // 续 cmp rax,0x5d ; je 0x400eff ; cmp rax,0x2b ; je 0x400cf2 ; cmp rax,0x2d ; je 0x400cf2 ; jmp 0x400126
+je mem_done  // je 0x400eff
+.u32 0x2bf88348  // cmp rax,0x2b
+je mem_loop  // je 0x400cf2
+.u32 0x2df88348  // cmp rax,0x2d
+je mem_loop  // je 0x400cf2
+jmp die  // jmp 0x400126
 mem_done:
 mov rsi, qword [CUR]
 .u8 0x48  // inc rsi
@@ -1009,32 +1122,49 @@ parse_operand: // 解析一个操作数到 [r12]
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0xfffff1d1830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [rsi]
 .u32 0x5bf88348  // cmp rax,0x5b
-.u64 0x8348000000f8840f, 0x000000d8840f28f8, 0x00ce840f2df88348, 0x840f2bf883480000, 0x30f88348000000c4, 0x83480000000a820f, 0x000000b0860f39f8  // je 0x40105b ; cmp rax,0x28 ; je 0x401045 ; cmp rax,0x2d ; je 0x401045 ; cmp rax,0x2b ; je 0x401045 ; cmp rax,0x30 ; jb 0x400f95 ; cmp rax,0x39 ; jbe 0x401045
+je po_mem0  // je 0x40105b ; cmp rax,0x28 ; je 0x401045 ; cmp rax,0x2d ; je 0x401045 ; cmp rax,0x2b ; je 0x401045 ; cmp rax,0x30 ; jb 0x400f95 ; cmp rax,0x39 ; jbe 0x401045
+.u32 0x28f88348  // cmp rax,0x28
+je po_imm  // je 0x401045
+.u32 0x2df88348  // cmp rax,0x2d
+je po_imm  // je 0x401045
+.u32 0x2bf88348  // cmp rax,0x2b
+je po_imm  // je 0x401045
+.u32 0x30f88348  // cmp rax,0x30
+jb po_notdigit  // jb 0x400f95
+.u32 0x39f88348  // cmp rax,0x39
+jbe po_imm  // jbe 0x401045
 po_notdigit:
 .u16 0x33e8  // call 0x4004cd
 .u32 0x48fffff5  // 续 call 0x4004cd ; test rax,rax
-.u64 0xfffff183840fc085  // 续 test rax,rax ; je 0x400126
+.u16 0xc085  // 续 test rax,rax ; je 0x400126
+je die  // je 0x400126
 mov rax, qword [CUR]
 mov qword [EXPR_SAVE], rax
 .u8 0xe8  // call 0x40088b
 .u16 0xf8d3  // 续 call 0x40088b
-.u64 0x48fffffb4ce8ffff, 0x00000035840fc085  // 续 call 0x40088b ; call 0x400b09 ; test rax,rax ; je 0x400ffb
+.u8 0xff, 0xff, 0xe8, 0x4c, 0xfb, 0xff, 0xff, 0x48, 0x85, 0xc0  // 续 call 0x40088b ; call 0x400b09 ; test rax,rax ; je 0x400ffb
+je po_reg  // je 0x400ffb
 mov r13, rax
 .u8 0xe8  // call 0x400407
 .u32 0xfffff439  // 续 call 0x400407
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0xfffff13f830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [rsi]
-.u64 0xf131850f5bf88348, 0xc3fffffca5e8ffff  // cmp rax,0x5b ; jne 0x400126 ; call 0x400c9f ; ret
+.u32 0x5bf88348  // cmp rax,0x5b ; jne 0x400126 ; call 0x400c9f ; ret
+jne die  // jne 0x400126
+.u8 0xe8, 0xa5, 0xfc, 0xff, 0xff, 0xc3  // call 0x400c9f ; ret
 po_reg:
 .u16 0x93e8  // call 0x400a93
 .u32 0x48fffffa  // 续 call 0x400a93 ; test rax,rax
-.u64 0x00000016840fc085  // 续 test rax,rax ; je 0x40101f
+.u16 0xc085  // 续 test rax,rax ; je 0x40101f
+je po_expr  // je 0x40101f
 mov qword [r12 + OP_SIZE], rax
 mov qword [r12 + OP_REG], rdx
 mov rcx, OP_KIND_REG
@@ -1065,10 +1195,15 @@ finish_line: // 消费行尾空白/注释/换行
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0x0000004e830ffe39  // 续 cmp rsi,rdi ; jae 0x4010d0
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x4010d0
+jae fl_done  // jae 0x4010d0
 movzx rax, byte [rsi]
 .u8 0x48  // cmp rax,0xa
-.u64 0x00000f840f0af883, 0x11840f2ff8834800, 0xfffff087e9000000  // 续 cmp rax,0xa ; je 0x40109f ; cmp rax,0x2f ; je 0x4010ab ; jmp 0x400126
+.u8 0x83, 0xf8, 0xa  // 续 cmp rax,0xa ; je 0x40109f ; cmp rax,0x2f ; je 0x4010ab ; jmp 0x400126
+je fl_nl  // je 0x40109f
+.u32 0x2ff88348  // cmp rax,0x2f
+je fl_comment  // je 0x4010ab
+jmp die  // jmp 0x400126
 fl_nl:
 .u8 0x48  // inc rsi
 .u16 0xc6ff  // 续 inc rsi
@@ -1078,22 +1213,28 @@ fl_comment:
 mov rax, rsi
 .u8 0x48  // add rax,0x2
 .u32 0x4802c083  // 续 add rax,0x2 ; cmp rax,rdi
-.u64 0xfffff06b870ff839  // 续 cmp rax,rdi ; ja 0x400126
+.u16 0xf839  // 续 cmp rax,rdi ; ja 0x400126
+ja die  // ja 0x400126
 movzx rax, byte [rsi + 1]
-.u64 0xf05c850f2ff88348, 0xc3fffff389e8ffff  // cmp rax,0x2f ; jne 0x400126 ; call 0x400458 ; ret
+.u32 0x2ff88348  // cmp rax,0x2f ; jne 0x400126 ; call 0x400458 ; ret
+jne die  // jne 0x400126
+.u8 0xe8, 0x89, 0xf3, 0xff, 0xff, 0xc3  // call 0x400458 ; ret
 fl_done:
 .u8 0xc3  // ret
 emit_rex_auto: // 发射 REX（r8=W, r9=reg, r10=index, r11=base, rdx=force）
 mov rax, REX_BASE
 .u8 0x4d  // test r8,r8
-.u64 0x0000000a840fc085  // 续 test r8,r8 ; je 0x4010eb
+.u16 0xc085  // 续 test r8,r8 ; je 0x4010eb
+je era_no_w  // je 0x4010eb
 mov rcx, REX_W_BIT
 .u8 0x48  // or rax,rcx
 .u16 0xc809  // 续 or rax,rcx
 era_no_w:
 mov rcx, r9
 .u8 0x48  // shr rcx,0x3
-.u64 0x4801e1834803e9c1, 0x8349c8094802e1c1, 0x00000012840f10fa  // 续 shr rcx,0x3 ; and rcx,0x1 ; shl rcx,0x2 ; or rax,rcx ; cmp r10,0x10 ; je 0x401119
+.u64 0x4801e1834803e9c1, 0x8349c8094802e1c1  // 续 shr rcx,0x3 ; and rcx,0x1 ; shl rcx,0x2 ; or rax,rcx ; cmp r10,0x10 ; je 0x401119
+.u16 0x10fa
+je era_no_x  // je 0x401119
 mov rcx, r10
 .u8 0x48  // shr rcx,0x3
 .u16 0xe9c1  // 续 shr rcx,0x3
@@ -1101,7 +1242,8 @@ mov rcx, r10
 .u64 0xc8094801e1c14801  // 续 and rcx,0x1 ; shl rcx,0x1 ; or rax,rcx
 era_no_x:
 .u16 0x8349  // cmp r11,0x10
-.u64 0x0000000e840f10fb  // 续 cmp r11,0x10 ; je 0x401131
+.u16 0x10fb  // 续 cmp r11,0x10 ; je 0x401131
+je era_no_b  // je 0x401131
 mov rcx, r11
 .u8 0x48  // shr rcx,0x3
 .u16 0xe9c1  // 续 shr rcx,0x3
@@ -1109,7 +1251,10 @@ mov rcx, r11
 era_no_b:
 .u8 0x48  // cmp rax,0x40
 .u16 0xf883  // 续 cmp rax,0x40
-.u64 0x4800000009850f40, 0x00000005840fd285  // 续 cmp rax,0x40 ; jne 0x401144 ; test rdx,rdx ; je 0x401149
+.u8 0x40  // 续 cmp rax,0x40 ; jne 0x401144 ; test rdx,rdx ; je 0x401149
+jne era_emit  // jne 0x401144
+.u8 0x48, 0x85, 0xd2  // test rdx,rdx
+je era_done  // je 0x401149
 era_emit:
 .u8 0xe8  // call 0x400864
 .u32 0xfffff71b  // 续 call 0x400864
@@ -1121,38 +1266,51 @@ mov r9, qword [r12 + OP_INDEX]
 mov r10, qword [r12 + OP_SCALE]
 mov r11, qword [r12 + OP_DISP]
 .u16 0x8349  // cmp r8,0x10
-.u64 0x00000150840f10f8  // 续 cmp r8,0x10 ; je 0x4012b8
+.u16 0x10f8  // 续 cmp r8,0x10 ; je 0x4012b8
+je emo_nobase  // je 0x4012b8
 mov rax, S32_MAX
 .u8 0x49  // cmp r11,rax
-.u64 0xffffefae8f0fc339  // 续 cmp r11,rax ; jg 0x400126
+.u16 0xc339  // 续 cmp r11,rax ; jg 0x400126
+jg die  // jg 0x400126
 movabs rax, S32_MIN
 .u8 0x49  // cmp r11,rax
-.u64 0xffffef9b8c0fc339  // 续 cmp r11,rax ; jl 0x400126
+.u16 0xc339  // 续 cmp r11,rax ; jl 0x400126
+jl die  // jl 0x400126
 mov rax, r8
 .u32 0x07e08348  // and rax,0x7
-.u64 0x000e840f05f88348, 0x2e840fdb854d0000, 0x00000009e9000000  // cmp rax,0x5 ; je 0x4011aa ; test r11,r11 ; je 0x4011d3 ; jmp 0x4011b3
+.u32 0x5f88348  // cmp rax,0x5 ; je 0x4011aa ; test r11,r11 ; je 0x4011d3 ; jmp 0x4011b3
+je emo_base_bp  // je 0x4011aa
+.u8 0x4d, 0x85, 0xdb  // test r11,r11
+je emo_mod0  // je 0x4011d3
+jmp emo_chk_disp8  // jmp 0x4011b3
 emo_base_bp:
 .u8 0x4d  // test r11,r11
-.u64 0x0000002c840fdb85  // 续 test r11,r11 ; je 0x4011df
+.u16 0xdb85  // 续 test r11,r11 ; je 0x4011df
+je emo_mod1  // je 0x4011df
 emo_chk_disp8:
 .u32 0x80fb8349  // cmp r11,0xffffffffffffff80
-.u64 0x83490000002e8c0f, 0x000000248f0f7ffb  // jl 0x4011eb ; cmp r11,0x7f ; jg 0x4011eb
+jl emo_mod2  // jl 0x4011eb ; cmp r11,0x7f ; jg 0x4011eb
+.u32 0x7ffb8349  // cmp r11,0x7f
+jg emo_mod2  // jg 0x4011eb
 mov rsi, MODRM_MOD1
-.u8 0xe9  // jmp 0x4011f2
-.u32 0x0000001f  // 续 jmp 0x4011f2
+jmp emo_after_mod  // jmp 0x4011f2
+// 续 jmp 0x4011f2
 emo_mod0:
 mov rsi, MODRM_MOD0
-.u8 0xe9  // jmp 0x4011f2
-.u32 0x00000013  // 续 jmp 0x4011f2
+jmp emo_after_mod  // jmp 0x4011f2
+// 续 jmp 0x4011f2
 emo_mod1:
 mov rsi, MODRM_MOD1
-.u8 0xe9  // jmp 0x4011f2
-.u32 0x00000007  // 续 jmp 0x4011f2
+jmp emo_after_mod  // jmp 0x4011f2
+// 续 jmp 0x4011f2
 emo_mod2:
 mov rsi, MODRM_MOD2
 emo_after_mod:
 mov rdi, r8
-.u64 0x04ff834807e78348, 0x83490000000a840f, 0x00000007840f10f9  // and rdi,0x7 ; cmp rdi,0x4 ; je 0x40120d ; cmp r9,0x10 ; je 0x401214
+.u64 0x4ff834807e78348  // and rdi,0x7 ; cmp rdi,0x4 ; je 0x40120d ; cmp r9,0x10 ; je 0x401214
+je emo_use_rm4  // je 0x40120d
+.u32 0x10f98349  // cmp r9,0x10
+je emo_rm_ok  // je 0x401214
 emo_use_rm4:
 mov rdi, MODRM_RM_SIB
 emo_rm_ok:
@@ -1164,13 +1322,18 @@ mov rcx, rsi
 .u32 0xc8094806  // 续 shl rcx,0x6 ; or rax,rcx
 .u64 0xfffff62ee8f80948  // or rax,rdi ; call 0x400864
 mov rax, r8
-.u64 0x04f8834807e08348, 0x83490000000a840f, 0x0000003a840f10f9  // and rax,0x7 ; cmp rax,0x4 ; je 0x401251 ; cmp r9,0x10 ; je 0x40128b
+.u64 0x4f8834807e08348  // and rax,0x7 ; cmp rax,0x4 ; je 0x401251 ; cmp r9,0x10 ; je 0x40128b
+je emo_make_sib  // je 0x401251
+.u32 0x10f98349  // cmp r9,0x10
+je emo_no_sib  // je 0x40128b
 emo_make_sib:
 .u16 0x8349  // cmp r9,0x10
-.u64 0x0000000c840f10f9  // 续 cmp r9,0x10 ; je 0x401267
+.u16 0x10f9  // 续 cmp r9,0x10 ; je 0x401267
+je emo_idx_none  // je 0x401267
 mov rax, r9
 .u8 0x48  // and rax,0x7
-.u64 0x00000007e907e083  // 续 and rax,0x7 ; jmp 0x40126e
+.u8 0x83, 0xe0, 0x7  // 续 and rax,0x7 ; jmp 0x40126e
+jmp emo_idx_set  // jmp 0x40126e
 emo_idx_none:
 mov rax, SIB_NO_INDEX
 emo_idx_set:
@@ -1184,13 +1347,15 @@ mov rcx, r8
 .u64 0xfffff5d9e8c80948  // or rax,rcx ; call 0x400864
 emo_no_sib:
 .u16 0x8348  // cmp rsi,0x1
-.u64 0x00000009850f01fe  // 续 cmp rsi,0x1 ; jne 0x40129e
+.u16 0x1fe  // 续 cmp rsi,0x1 ; jne 0x40129e
+jne emo_chk2  // jne 0x40129e
 mov rax, r11
 .u16 0xc7e8  // call 0x400864
 .u32 0xc3fffff5  // 续 call 0x400864 ; ret
 emo_chk2:
 .u16 0x8348  // cmp rsi,0x2
-.u64 0x0000000f850f02fe  // 续 cmp rsi,0x2 ; jne 0x4012b7
+.u16 0x2fe  // 续 cmp rsi,0x2 ; jne 0x4012b7
+jne emo_done  // jne 0x4012b7
 mov rdx, r11
 mov rcx, SIZE_DWORD
 .u8 0xe8  // call 0x4007fa
@@ -1200,15 +1365,18 @@ emo_done:
 emo_nobase:
 mov rax, S32_MAX
 .u8 0x49  // cmp r11,rax
-.u64 0xffffee5e8f0fc339  // 续 cmp r11,rax ; jg 0x400126
+.u16 0xc339  // 续 cmp r11,rax ; jg 0x400126
+jg die  // jg 0x400126
 movabs rax, S32_MIN
 .u8 0x49  // cmp r11,rax
-.u64 0xffffee4b8c0fc339  // 续 cmp r11,rax ; jl 0x400126
+.u16 0xc339  // 续 cmp r11,rax ; jl 0x400126
+jl die  // jl 0x400126
 mov rax, qword [MEM_REG]
 .u64 0x03e0c14807e08348  // and rax,0x7 ; shl rax,0x3
 mov rcx, SIZE_DWORD
 .u16 0x0948  // or rax,rcx
-.u64 0x8349fffff56ae8c8, 0x00000029840f10f9  // 续 or rax,rcx ; call 0x400864 ; cmp r9,0x10 ; je 0x40132d
+.u8 0xc8, 0xe8, 0x6a, 0xf5, 0xff, 0xff, 0x49, 0x83, 0xf9, 0x10  // 续 or rax,rcx ; call 0x400864 ; cmp r9,0x10 ; je 0x40132d
+je emo_abs_sib  // je 0x40132d
 mov rax, r9
 .u64 0x03e0c14807e08348  // and rax,0x7 ; shl rax,0x3
 mov rcx, r10
@@ -1218,7 +1386,8 @@ mov rcx, r10
 mov rcx, SIB_NO_BASE
 .u8 0x48  // or rax,rcx
 .u32 0x3ce8c809  // 续 or rax,rcx ; call 0x400864
-.u64 0x0000000ce9fffff5  // 续 call 0x400864 ; jmp 0x401339
+.u8 0xf5, 0xff, 0xff  // 续 call 0x400864 ; jmp 0x401339
+jmp emo_no_base_disp  // jmp 0x401339
 emo_abs_sib:
 mov rax, SIB_ABS
 .u8 0xe8  // call 0x400864
@@ -1230,78 +1399,113 @@ mov rcx, SIZE_DWORD
 .u32 0xc3fffff4  // 续 call 0x4007fa ; ret
 check_imm_width: // 检查立即数是否适合宽度（rdi=值，rsi=宽度）
 .u8 0x48  // cmp rsi,0x8
-.u32 0x0f08fe83  // 续 cmp rsi,0x8 ; je 0x4013f7
-.u64 0xfe8348000000a484, 0x4800000019840f01, 0x00003a840f02fe83, 0x5b840f04fe834800, 0xffffedb0e9000000  // 续 je 0x4013f7 ; cmp rsi,0x1 ; je 0x401376 ; cmp rsi,0x2 ; je 0x4013a1 ; cmp rsi,0x4 ; je 0x4013cc ; jmp 0x400126
+.u8 0x83, 0xfe, 0x8  // 续 cmp rsi,0x8 ; je 0x4013f7
+je ciw_ok  // je 0x4013f7
+.u32 0x1fe8348  // 续 je 0x4013f7 ; cmp rsi,0x1 ; je 0x401376 ; cmp rsi,0x2 ; je 0x4013a1 ; cmp rsi,0x4 ; je 0x4013cc ; jmp 0x400126
+je ciw_w1  // je 0x401376
+.u32 0x2fe8348  // cmp rsi,0x2
+je ciw_w2  // je 0x4013a1
+.u32 0x4fe8348  // cmp rsi,0x4
+je ciw_w4  // je 0x4013cc
+jmp die  // jmp 0x400126
 ciw_w1:
 movabs rax, U8_MAX
 .u8 0x48  // cmp rdi,rax
-.u64 0x0000006e860fc739  // 续 cmp rdi,rax ; jbe 0x4013f7
+.u16 0xc739  // 续 cmp rdi,rax ; jbe 0x4013f7
+jbe ciw_ok  // jbe 0x4013f7
 movabs rax, S8_MIN
 .u16 0x3948  // cmp rdi,rax
-.u32 0x5b830fc7  // 续 cmp rdi,rax ; jae 0x4013f7
-.u64 0xffffed85e9000000  // 续 jae 0x4013f7 ; jmp 0x400126
+.u8 0xc7  // 续 cmp rdi,rax ; jae 0x4013f7
+jae ciw_ok  // jae 0x4013f7
+jmp die  // 续 jae 0x4013f7 ; jmp 0x400126
 ciw_w2:
 movabs rax, U16_MAX
 .u8 0x48  // cmp rdi,rax
-.u64 0x00000043860fc739  // 续 cmp rdi,rax ; jbe 0x4013f7
+.u16 0xc739  // 续 cmp rdi,rax ; jbe 0x4013f7
+jbe ciw_ok  // jbe 0x4013f7
 movabs rax, S16_MIN
 .u16 0x3948  // cmp rdi,rax
-.u32 0x30830fc7  // 续 cmp rdi,rax ; jae 0x4013f7
-.u64 0xffffed5ae9000000  // 续 jae 0x4013f7 ; jmp 0x400126
+.u8 0xc7  // 续 cmp rdi,rax ; jae 0x4013f7
+jae ciw_ok  // jae 0x4013f7
+jmp die  // 续 jae 0x4013f7 ; jmp 0x400126
 ciw_w4:
 movabs rax, U32_MAX
 .u8 0x48  // cmp rdi,rax
-.u64 0x00000018860fc739  // 续 cmp rdi,rax ; jbe 0x4013f7
+.u16 0xc739  // 续 cmp rdi,rax ; jbe 0x4013f7
+jbe ciw_ok  // jbe 0x4013f7
 movabs rax, S32_MIN
 .u16 0x3948  // cmp rdi,rax
-.u32 0x05830fc7  // 续 cmp rdi,rax ; jae 0x4013f7
-.u64 0xffffed2fe9000000  // 续 jae 0x4013f7 ; jmp 0x400126
+.u8 0xc7  // 续 cmp rdi,rax ; jae 0x4013f7
+jae ciw_ok  // jae 0x4013f7
+jmp die  // 续 jae 0x4013f7 ; jmp 0x400126
 ciw_ok:
 .u8 0xc3  // ret
 check_signed32: // 检查 rdi 是否为有符号 32 位数
 mov rax, S32_MAX
 .u8 0x48  // cmp rdi,rax
-.u64 0xffffed1e8f0fc739  // 续 cmp rdi,rax ; jg 0x400126
+.u16 0xc739  // 续 cmp rdi,rax ; jg 0x400126
+jg die  // jg 0x400126
 movabs rax, S32_MIN
 .u16 0x3948  // cmp rdi,rax
-.u64 0xc3ffffed0b8c0fc7  // 续 cmp rdi,rax ; jl 0x400126 ; ret
+.u8 0xc7  // 续 cmp rdi,rax ; jl 0x400126 ; ret
+jl die  // jl 0x400126
+.u8 0xc3  // ret
 encode_mov: // 编码 mov
 mov rax, qword [OP1]
 .u8 0x48  // cmp rax,0x1
-.u64 0x0001fb840f01f883, 0x05840f03f8834800, 0xffffece9e9000000  // 续 cmp rax,0x1 ; je 0x401629 ; cmp rax,0x3 ; je 0x40143d ; jmp 0x400126
+.u8 0x83, 0xf8, 0x1  // 续 cmp rax,0x1 ; je 0x401629 ; cmp rax,0x3 ; je 0x40143d ; jmp 0x400126
+je em_dst_reg  // je 0x401629
+.u32 0x3f88348  // cmp rax,0x3
+je em_dst_mem  // je 0x40143d
+jmp die  // jmp 0x400126
 em_dst_mem:
 mov rax, qword [OP2]
 .u8 0x48  // cmp rax,0x1
-.u64 0x00000f840f01f883, 0xcc840f02f8834800, 0xffffecc8e9000000  // 续 cmp rax,0x1 ; je 0x40145e ; cmp rax,0x2 ; je 0x401525 ; jmp 0x400126
+.u8 0x83, 0xf8, 0x1  // 续 cmp rax,0x1 ; je 0x40145e ; cmp rax,0x2 ; je 0x401525 ; jmp 0x400126
+je em_mem_reg  // je 0x40145e
+.u32 0x2f88348  // cmp rax,0x2
+je em_mem_imm  // je 0x401525
+jmp die  // jmp 0x400126
 em_mem_reg:
 mov r13, qword [OP2 + OP_SIZE]
 mov rax, qword [OP1 + OP_SIZE]
 .u16 0x8548  // test rax,rax
-.u64 0x4c00000009840fc0, 0xffffeca6850fe839  // 续 test rax,rax ; je 0x401480 ; cmp rax,r13 ; jne 0x400126
+.u8 0xc0  // 续 test rax,rax ; je 0x401480 ; cmp rax,r13 ; jne 0x400126
+je em_mr_szok  // je 0x401480
+.u8 0x4c, 0x39, 0xe8  // cmp rax,r13
+jne die  // jne 0x400126
 em_mr_szok:
 .u16 0x8349  // cmp r13,0x2
-.u64 0x0000000c850f02fd  // 续 cmp r13,0x2 ; jne 0x401496
+.u16 0x2fd  // 续 cmp r13,0x2 ; jne 0x401496
+jne em_mr_no66  // jne 0x401496
 mov rax, PREFIX_66
 .u8 0xe8  // call 0x400864
 .u32 0xfffff3ce  // 续 call 0x400864
 em_mr_no66:
 mov r8, FALSE
 .u16 0x8349  // cmp r13,0x8
-.u64 0x00000007850f08fd  // 续 cmp r13,0x8 ; jne 0x4014ae
+.u16 0x8fd  // 续 cmp r13,0x8 ; jne 0x4014ae
+jne em_mr_w0  // jne 0x4014ae
 mov r8, TRUE
 em_mr_w0:
 mov r9, qword [OP2 + OP_REG]
 mov r10, qword [OP1 + OP_INDEX]
 mov r11, qword [OP1 + OP_REG]
 .u8 0x48  // xor rdx,rdx
-.u64 0x850f01fd8349d231, 0x04f983490000001b, 0x834900000011820f, 0x00000007830f08f9  // 续 xor rdx,rdx ; cmp r13,0x1 ; jne 0x4014ee ; cmp r9,0x4 ; jb 0x4014ee ; cmp r9,0x8 ; jae 0x4014ee
+.u8 0x31, 0xd2, 0x49, 0x83, 0xfd, 0x1  // 续 xor rdx,rdx ; cmp r13,0x1 ; jne 0x4014ee ; cmp r9,0x4 ; jb 0x4014ee ; cmp r9,0x8 ; jae 0x4014ee
+jne em_mr_force_done  // jne 0x4014ee
+.u32 0x4f98349  // cmp r9,0x4
+jb em_mr_force_done  // jb 0x4014ee
+.u32 0x8f98349  // cmp r9,0x8
+jae em_mr_force_done  // jae 0x4014ee
 mov rdx, TRUE
 em_mr_force_done:
 .u8 0xe8  // call 0x4010d1
 .u32 0xfffffbde  // 续 call 0x4010d1
 mov rax, OP_MOV_RM_R
 .u16 0x8349  // cmp r13,0x1
-.u64 0x00000007850f01fd  // 续 cmp r13,0x1 ; jne 0x40150b
+.u16 0x1fd  // 续 cmp r13,0x1 ; jne 0x40150b
+jne em_mr_op  // jne 0x40150b
 mov rax, OP_MOV_RM8_R8
 em_mr_op:
 .u8 0xe8  // call 0x400864
@@ -1313,28 +1517,40 @@ mov r12, OP1
 em_mem_imm:
 mov r13, qword [OP1 + OP_SIZE]
 .u16 0x854d  // test r13,r13
-.u32 0xf0840fed  // 续 test r13,r13 ; je 0x400126
-.u64 0x0f01fd8349ffffeb, 0xfd83490000002384, 0x4900000019840f02, 0x00000f840f04fd83, 0x05840f08fd834900, 0xffffebc3e9000000  // 续 je 0x400126 ; cmp r13,0x1 ; je 0x401563 ; cmp r13,0x2 ; je 0x401563 ; cmp r13,0x4 ; je 0x401563 ; cmp r13,0x8 ; je 0x401563 ; jmp 0x400126
+.u8 0xed  // 续 test r13,r13 ; je 0x400126
+je die  // je 0x400126
+.u32 0x1fd8349  // 续 je 0x400126 ; cmp r13,0x1 ; je 0x401563 ; cmp r13,0x2 ; je 0x401563 ; cmp r13,0x4 ; je 0x401563 ; cmp r13,0x8 ; je 0x401563 ; jmp 0x400126
+je em_mi_szok  // je 0x401563
+.u32 0x2fd8349  // cmp r13,0x2
+je em_mi_szok  // je 0x401563
+.u32 0x4fd8349  // cmp r13,0x4
+je em_mi_szok  // je 0x401563
+.u32 0x8fd8349  // cmp r13,0x8
+je em_mi_szok  // je 0x401563
+jmp die  // jmp 0x400126
 em_mi_szok:
 mov rdi, qword [OP2 + OP_IMM]
 mov rsi, r13
 .u8 0xe8  // call 0x401349
 .u16 0xfdd6  // 续 call 0x401349
 .u32 0x8349ffff  // 续 call 0x401349 ; cmp r13,0x8
-.u64 0x0000000d850f08fd  // 续 cmp r13,0x8 ; jne 0x40158a
+.u16 0x8fd  // 续 cmp r13,0x8 ; jne 0x40158a
+jne em_mi_no_s32  // jne 0x40158a
 mov rdi, qword [OP2 + OP_IMM]
 .u8 0xe8  // call 0x4013f8
 .u32 0xfffffe6e  // 续 call 0x4013f8
 em_mi_no_s32:
 .u16 0x8349  // cmp r13,0x2
-.u64 0x0000000c850f02fd  // 续 cmp r13,0x2 ; jne 0x4015a0
+.u16 0x2fd  // 续 cmp r13,0x2 ; jne 0x4015a0
+jne em_mi_no66  // jne 0x4015a0
 mov rax, PREFIX_66
 .u8 0xe8  // call 0x400864
 .u32 0xfffff2c4  // 续 call 0x400864
 em_mi_no66:
 mov r8, FALSE
 .u16 0x8349  // cmp r13,0x8
-.u64 0x00000007850f08fd  // 续 cmp r13,0x8 ; jne 0x4015b8
+.u16 0x8fd  // 续 cmp r13,0x8 ; jne 0x4015b8
+jne em_mi_w0  // jne 0x4015b8
 mov r8, TRUE
 em_mi_w0:
 .u8 0x4d  // xor r9,r9
@@ -1344,7 +1560,8 @@ mov r11, qword [OP1 + OP_REG]
 .u64 0xfffffafee8d23148  // xor rdx,rdx ; call 0x4010d1
 mov rax, OP_MOV_RM_IMM
 .u16 0x8349  // cmp r13,0x1
-.u64 0x00000007850f01fd  // 续 cmp r13,0x1 ; jne 0x4015eb
+.u16 0x1fd  // 续 cmp r13,0x1 ; jne 0x4015eb
+jne em_mi_op  // jne 0x4015eb
 mov rax, OP_MOV_RM8_IMM8
 em_mi_op:
 .u64 0xc03148fffff274e8  // call 0x400864 ; xor rax,rax
@@ -1355,7 +1572,8 @@ mov r12, OP1
 mov rdx, qword [OP2 + OP_IMM]
 mov rcx, r13
 .u16 0x8349  // cmp r13,0x8
-.u64 0x00000007850f08fd  // 续 cmp r13,0x8 ; jne 0x401623
+.u16 0x8fd  // 续 cmp r13,0x8 ; jne 0x401623
+jne em_mi_emitimm  // jne 0x401623
 mov rcx, SIZE_DWORD
 em_mi_emitimm:
 .u16 0xd2e8  // call 0x4007fa
@@ -1364,30 +1582,46 @@ em_dst_reg:
 mov rax, qword [OP2]
 .u8 0x48  // cmp rax,0x1
 .u16 0xf883  // 续 cmp rax,0x1
-.u64 0x4800000019840f01, 0x0000f0840f02f883, 0x70840f03f8834800, 0xffffead2e9000002  // 续 cmp rax,0x1 ; je 0x401654 ; cmp rax,0x2 ; je 0x401735 ; cmp rax,0x3 ; je 0x4018bf ; jmp 0x400126
+.u8 0x1  // 续 cmp rax,0x1 ; je 0x401654 ; cmp rax,0x2 ; je 0x401735 ; cmp rax,0x3 ; je 0x4018bf ; jmp 0x400126
+je em_reg_reg  // je 0x401654
+.u32 0x2f88348  // cmp rax,0x2
+je em_reg_imm  // je 0x401735
+.u32 0x3f88348  // cmp rax,0x3
+je em_reg_mem  // je 0x4018bf
+jmp die  // jmp 0x400126
 em_reg_reg:
 mov r13, qword [OP1 + OP_SIZE]
 mov rax, qword [OP2 + OP_SIZE]
 .u8 0x4c  // cmp rax,r13
 .u16 0xe839  // 续 cmp rax,r13
-.u64 0x8349ffffeab9850f, 0x0000000c850f02fd  // jne 0x400126 ; cmp r13,0x2 ; jne 0x401683
+jne die  // jne 0x400126 ; cmp r13,0x2 ; jne 0x401683
+.u32 0x2fd8349  // cmp r13,0x2
+jne em_rr_no66  // jne 0x401683
 mov rax, PREFIX_66
 .u8 0xe8  // call 0x400864
 .u32 0xfffff1e1  // 续 call 0x400864
 em_rr_no66:
 mov r8, FALSE
 .u16 0x8349  // cmp r13,0x8
-.u64 0x00000007850f08fd  // 续 cmp r13,0x8 ; jne 0x40169b
+.u16 0x8fd  // 续 cmp r13,0x8 ; jne 0x40169b
+jne em_rr_w0  // jne 0x40169b
 mov r8, TRUE
 em_rr_w0:
 mov r9, qword [OP2 + OP_REG]
 mov r11, qword [OP1 + OP_REG]
 mov r10, REG_NONE
 .u8 0x48  // xor rdx,rdx
-.u64 0x850f01fd8349d231, 0x04f983490000002f, 0x83490000000a820f, 0x00000014820f08f9  // 续 xor rdx,rdx ; cmp r13,0x1 ; jne 0x4016ee ; cmp r9,0x4 ; jb 0x4016d3 ; cmp r9,0x8 ; jb 0x4016e7
+.u8 0x31, 0xd2, 0x49, 0x83, 0xfd, 0x1  // 续 xor rdx,rdx ; cmp r13,0x1 ; jne 0x4016ee ; cmp r9,0x4 ; jb 0x4016d3 ; cmp r9,0x8 ; jb 0x4016e7
+jne em_rr_force_done  // jne 0x4016ee
+.u32 0x4f98349  // cmp r9,0x4
+jb em_rr_chk_b  // jb 0x4016d3
+.u32 0x8f98349  // cmp r9,0x8
+jb em_rr_force  // jb 0x4016e7
 em_rr_chk_b:
 .u32 0x04fb8349  // cmp r11,0x4
-.u64 0x834900000011820f, 0x00000007830f08fb  // jb 0x4016ee ; cmp r11,0x8 ; jae 0x4016ee
+jb em_rr_force_done  // jb 0x4016ee ; cmp r11,0x8 ; jae 0x4016ee
+.u32 0x8fb8349  // cmp r11,0x8
+jae em_rr_force_done  // jae 0x4016ee
 em_rr_force:
 mov rdx, TRUE
 em_rr_force_done:
@@ -1395,7 +1629,8 @@ em_rr_force_done:
 .u32 0xfffff9de  // 续 call 0x4010d1
 mov rax, OP_MOV_RM_R
 .u16 0x8349  // cmp r13,0x1
-.u64 0x00000007850f01fd  // 续 cmp r13,0x1 ; jne 0x40170b
+.u16 0x1fd  // 续 cmp r13,0x1 ; jne 0x40170b
+jne em_rr_op  // jne 0x40170b
 mov rax, OP_MOV_RM8_R8
 em_rr_op:
 .u8 0xe8  // call 0x400864
@@ -1416,15 +1651,18 @@ mov rsi, r13
 .u8 0xe8  // call 0x401349
 .u16 0xfbfc  // 续 call 0x401349
 .u32 0x8349ffff  // 续 call 0x401349 ; cmp r13,0x8
-.u64 0x000000d4850f08fd  // 续 cmp r13,0x8 ; jne 0x40182b
+.u16 0x8fd  // 续 cmp r13,0x8 ; jne 0x40182b
+jne em_ri_narrow  // jne 0x40182b
 mov rdi, qword [OP2 + OP_IMM]
 mov rax, S32_MAX
 .u8 0x48  // cmp rdi,rax
-.u64 0x000000188e0fc739  // 续 cmp rdi,rax ; jle 0x401787
+.u16 0xc739  // 续 cmp rdi,rax ; jle 0x401787
+jle em_ri_c7  // jle 0x401787
 movabs rax, S32_MIN
 .u16 0x3948  // cmp rdi,rax
-.u32 0x05830fc7  // 续 cmp rdi,rax ; jae 0x401787
-.u64 0x00000058e9000000  // 续 jae 0x401787 ; jmp 0x4017df
+.u8 0xc7  // 续 cmp rdi,rax ; jae 0x401787
+jae em_ri_c7  // jae 0x401787
+jmp em_ri_b8  // 续 jae 0x401787 ; jmp 0x4017df
 em_ri_c7:
 mov r8, TRUE
 .u8 0x4d  // xor r9,r9
@@ -1460,7 +1698,8 @@ mov rcx, SIZE_QWORD
 .u32 0xc3ffffef  // 续 call 0x4007fa ; ret
 em_ri_narrow:
 .u16 0x8349  // cmp r13,0x2
-.u64 0x0000000c850f02fd  // 续 cmp r13,0x2 ; jne 0x401841
+.u16 0x2fd  // 续 cmp r13,0x2 ; jne 0x401841
+jne em_ri_no66  // jne 0x401841
 mov rax, PREFIX_66
 .u8 0xe8  // call 0x400864
 .u32 0xfffff023  // 续 call 0x400864
@@ -1471,14 +1710,20 @@ mov r8, FALSE
 mov r10, REG_NONE
 mov r11, qword [OP1 + OP_REG]
 .u8 0x48  // xor rdx,rdx
-.u64 0x850f01fd8349d231, 0x04fb83490000001b, 0x834900000011820f, 0x00000007830f08fb  // 续 xor rdx,rdx ; cmp r13,0x1 ; jne 0x401882 ; cmp r11,0x4 ; jb 0x401882 ; cmp r11,0x8 ; jae 0x401882
+.u8 0x31, 0xd2, 0x49, 0x83, 0xfd, 0x1  // 续 xor rdx,rdx ; cmp r13,0x1 ; jne 0x401882 ; cmp r11,0x4 ; jb 0x401882 ; cmp r11,0x8 ; jae 0x401882
+jne em_ri_force_done  // jne 0x401882
+.u32 0x4fb8349  // cmp r11,0x4
+jb em_ri_force_done  // jb 0x401882
+.u32 0x8fb8349  // cmp r11,0x8
+jae em_ri_force_done  // jae 0x401882
 mov rdx, TRUE
 em_ri_force_done:
 .u8 0xe8  // call 0x4010d1
 .u32 0xfffff84a  // 续 call 0x4010d1
 mov rax, OP_MOV_R_IMM
 .u16 0x8349  // cmp r13,0x1
-.u64 0x00000007850f01fd  // 续 cmp r13,0x1 ; jne 0x40189f
+.u16 0x1fd  // 续 cmp r13,0x1 ; jne 0x40189f
+jne em_ri_op  // jne 0x40189f
 mov rax, OP_MOV8_R_IMM
 em_ri_op:
 mov rcx, r11
@@ -1492,31 +1737,42 @@ em_reg_mem:
 mov r13, qword [OP1 + OP_SIZE]
 mov rax, qword [OP2 + OP_SIZE]
 .u16 0x8548  // test rax,rax
-.u64 0x4c00000009840fc0, 0xffffe845850fe839  // 续 test rax,rax ; je 0x4018e1 ; cmp rax,r13 ; jne 0x400126
+.u8 0xc0  // 续 test rax,rax ; je 0x4018e1 ; cmp rax,r13 ; jne 0x400126
+je em_rm_szok  // je 0x4018e1
+.u8 0x4c, 0x39, 0xe8  // cmp rax,r13
+jne die  // jne 0x400126
 em_rm_szok:
 .u16 0x8349  // cmp r13,0x2
-.u64 0x0000000c850f02fd  // 续 cmp r13,0x2 ; jne 0x4018f7
+.u16 0x2fd  // 续 cmp r13,0x2 ; jne 0x4018f7
+jne em_rm_no66  // jne 0x4018f7
 mov rax, PREFIX_66
 .u8 0xe8  // call 0x400864
 .u32 0xffffef6d  // 续 call 0x400864
 em_rm_no66:
 mov r8, FALSE
 .u16 0x8349  // cmp r13,0x8
-.u64 0x00000007850f08fd  // 续 cmp r13,0x8 ; jne 0x40190f
+.u16 0x8fd  // 续 cmp r13,0x8 ; jne 0x40190f
+jne em_rm_w0  // jne 0x40190f
 mov r8, TRUE
 em_rm_w0:
 mov r9, qword [OP1 + OP_REG]
 mov r10, qword [OP2 + OP_INDEX]
 mov r11, qword [OP2 + OP_REG]
 .u8 0x48  // xor rdx,rdx
-.u64 0x850f01fd8349d231, 0x04f983490000001b, 0x834900000011820f, 0x00000007830f08f9  // 续 xor rdx,rdx ; cmp r13,0x1 ; jne 0x40194f ; cmp r9,0x4 ; jb 0x40194f ; cmp r9,0x8 ; jae 0x40194f
+.u8 0x31, 0xd2, 0x49, 0x83, 0xfd, 0x1  // 续 xor rdx,rdx ; cmp r13,0x1 ; jne 0x40194f ; cmp r9,0x4 ; jb 0x40194f ; cmp r9,0x8 ; jae 0x40194f
+jne em_rm_force_done  // jne 0x40194f
+.u32 0x4f98349  // cmp r9,0x4
+jb em_rm_force_done  // jb 0x40194f
+.u32 0x8f98349  // cmp r9,0x8
+jae em_rm_force_done  // jae 0x40194f
 mov rdx, TRUE
 em_rm_force_done:
 .u8 0xe8  // call 0x4010d1
 .u32 0xfffff77d  // 续 call 0x4010d1
 mov rax, OP_MOV_R_RM
 .u16 0x8349  // cmp r13,0x1
-.u64 0x00000007850f01fd  // 续 cmp r13,0x1 ; jne 0x40196c
+.u16 0x1fd  // 续 cmp r13,0x1 ; jne 0x40196c
+jne em_rm_op  // jne 0x40196c
 mov rax, OP_MOV8_R_RM
 em_rm_op:
 .u8 0xe8  // call 0x400864
@@ -1528,63 +1784,92 @@ mov r12, OP2
 encode_movzx: // 编码 movzx/movsx（MNEM=2 为 movzx，3 为 movsx）
 mov rax, qword [OP1]
 .u16 0x8348  // cmp rax,0x1
-.u64 0xffffe78e850f01f8  // 续 cmp rax,0x1 ; jne 0x400126
+.u16 0x1f8  // 续 cmp rax,0x1 ; jne 0x400126
+jne die  // jne 0x400126
 mov rax, qword [OP2]
 .u8 0x48  // cmp rax,0x1
-.u64 0x00000f840f01f883, 0x05840f03f8834800, 0xffffe76de9000000  // 续 cmp rax,0x1 ; je 0x4019b9 ; cmp rax,0x3 ; je 0x4019b9 ; jmp 0x400126
+.u8 0x83, 0xf8, 0x1  // 续 cmp rax,0x1 ; je 0x4019b9 ; cmp rax,0x3 ; je 0x4019b9 ; jmp 0x400126
+je zx_src_ok  // je 0x4019b9
+.u32 0x3f88348  // cmp rax,0x3
+je zx_src_ok  // je 0x4019b9
+jmp die  // jmp 0x400126
 zx_src_ok:
 mov r13, qword [OP1 + OP_SIZE]
 mov r14, qword [OP2 + OP_SIZE]
 mov rax, qword [OP2]
 .u8 0x48  // cmp rax,0x3
 .u16 0xf883  // 续 cmp rax,0x3
-.u64 0x4d00000009850f03, 0xffffe742840ff685  // 续 cmp rax,0x3 ; jne 0x4019e4 ; test r14,r14 ; je 0x400126
+.u8 0x3  // 续 cmp rax,0x3 ; jne 0x4019e4 ; test r14,r14 ; je 0x400126
+jne zx_srcmem_szok  // jne 0x4019e4
+.u8 0x4d, 0x85, 0xf6  // test r14,r14
+je die  // je 0x400126
 zx_srcmem_szok:
 .u8 0x49  // cmp r14,0x1
-.u64 0x00000f840f01fe83, 0x05840f02fe834900, 0xffffe729e9000000  // 续 cmp r14,0x1 ; je 0x4019fd ; cmp r14,0x2 ; je 0x4019fd ; jmp 0x400126
+.u8 0x83, 0xfe, 0x1  // 续 cmp r14,0x1 ; je 0x4019fd ; cmp r14,0x2 ; je 0x4019fd ; jmp 0x400126
+je zx_srcsz_ok  // je 0x4019fd
+.u32 0x2fe8349  // cmp r14,0x2
+je zx_srcsz_ok  // je 0x4019fd
+jmp die  // jmp 0x400126
 zx_srcsz_ok:
 .u8 0x49  // cmp r13,0x2
 .u16 0xfd83  // 续 cmp r13,0x2
-.u64 0x4900000019840f02, 0x00000f840f04fd83, 0x05840f08fd834900, 0xffffe706e9000000  // 续 cmp r13,0x2 ; je 0x401a20 ; cmp r13,0x4 ; je 0x401a20 ; cmp r13,0x8 ; je 0x401a20 ; jmp 0x400126
+.u8 0x2  // 续 cmp r13,0x2 ; je 0x401a20 ; cmp r13,0x4 ; je 0x401a20 ; cmp r13,0x8 ; je 0x401a20 ; jmp 0x400126
+je zx_dsz_ok  // je 0x401a20
+.u32 0x4fd8349  // cmp r13,0x4
+je zx_dsz_ok  // je 0x401a20
+.u32 0x8fd8349  // cmp r13,0x8
+je zx_dsz_ok  // je 0x401a20
+jmp die  // jmp 0x400126
 zx_dsz_ok:
 .u8 0x4d  // cmp r13,r14
-.u64 0xffffe6fd8e0ff539  // 续 cmp r13,r14 ; jle 0x400126
+.u16 0xf539  // 续 cmp r13,r14 ; jle 0x400126
+jle die  // jle 0x400126
 mov rax, qword [MNEM]
 .u16 0x8348  // cmp rax,0x2
-.u64 0x0000000c850f02f8  // 续 cmp rax,0x2 ; jne 0x401a47
+.u16 0x2f8  // 续 cmp rax,0x2 ; jne 0x401a47
+jne zx_is_sx  // jne 0x401a47
 mov r15, OP_MOVZX_BYTE
-.u8 0xe9  // jmp 0x401a4e
-.u32 0x00000007  // 续 jmp 0x401a4e
+jmp zx_op2_ready  // jmp 0x401a4e
+// 续 jmp 0x401a4e
 zx_is_sx:
 mov r15, OP_MOVSX_BYTE
 zx_op2_ready:
 .u16 0x8349  // cmp r14,0x2
-.u32 0x850f02fe  // 续 cmp r14,0x2 ; jne 0x401a5c
-.u64 0x01c7834900000004  // 续 jne 0x401a5c ; add r15,0x1
+.u16 0x2fe  // 续 cmp r14,0x2 ; jne 0x401a5c
+jne zx_op2_byte  // jne 0x401a5c
+.u32 0x1c78349  // 续 jne 0x401a5c ; add r15,0x1
 zx_op2_byte:
 .u16 0x8349  // cmp r13,0x2
-.u64 0x0000000c850f02fd  // 续 cmp r13,0x2 ; jne 0x401a72
+.u16 0x2fd  // 续 cmp r13,0x2 ; jne 0x401a72
+jne zx_no66  // jne 0x401a72
 mov rax, PREFIX_66
 .u8 0xe8  // call 0x400864
 .u32 0xffffedf2  // 续 call 0x400864
 zx_no66:
 mov r8, FALSE
 .u16 0x8349  // cmp r13,0x8
-.u64 0x00000007850f08fd  // 续 cmp r13,0x8 ; jne 0x401a8a
+.u16 0x8fd  // 续 cmp r13,0x8 ; jne 0x401a8a
+jne zx_w0  // jne 0x401a8a
 mov r8, TRUE
 zx_w0:
 mov r9, qword [OP1 + OP_REG]
 mov rax, qword [OP2]
 .u16 0x8348  // cmp rax,0x3
-.u64 0x0000003c840f03f8  // 续 cmp rax,0x3 ; je 0x401ae0
+.u16 0x3f8  // 续 cmp rax,0x3 ; je 0x401ae0
+je zx_mem_rex  // je 0x401ae0
 mov r10, REG_NONE
 mov r11, qword [OP2 + OP_REG]
 .u8 0x48  // xor rdx,rdx
-.u64 0x850f01fe8349d231, 0x04fb83490000001b, 0x834900000011820f, 0x00000007830f08fb  // 续 xor rdx,rdx ; cmp r14,0x1 ; jne 0x401adb ; cmp r11,0x4 ; jb 0x401adb ; cmp r11,0x8 ; jae 0x401adb
+.u8 0x31, 0xd2, 0x49, 0x83, 0xfe, 0x1  // 续 xor rdx,rdx ; cmp r14,0x1 ; jne 0x401adb ; cmp r11,0x4 ; jb 0x401adb ; cmp r11,0x8 ; jae 0x401adb
+jne zx_reg_force_done  // jne 0x401adb
+.u32 0x4fb8349  // cmp r11,0x4
+jb zx_reg_force_done  // jb 0x401adb
+.u32 0x8fb8349  // cmp r11,0x8
+jae zx_reg_force_done  // jae 0x401adb
 mov rdx, TRUE
 zx_reg_force_done:
-.u8 0xe9  // jmp 0x401af3
-.u32 0x00000013  // 续 jmp 0x401af3
+jmp zx_rex_go  // jmp 0x401af3
+// 续 jmp 0x401af3
 zx_mem_rex:
 mov r10, qword [OP2 + OP_INDEX]
 mov r11, qword [OP2 + OP_REG]
@@ -1601,7 +1886,8 @@ mov rax, r15
 .u32 0xffffed58  // 续 call 0x400864
 mov rax, qword [OP2]
 .u16 0x8348  // cmp rax,0x3
-.u64 0x0000002f840f03f8  // 续 cmp rax,0x3 ; je 0x401b4d
+.u16 0x3f8  // 续 cmp rax,0x3 ; je 0x401b4d
+je zx_mem_out  // je 0x401b4d
 mov rax, qword [OP1 + OP_REG]
 .u64 0x03e0c14807e08348  // and rax,0x7 ; shl rax,0x3
 mov rcx, qword [OP2 + OP_REG]
@@ -1620,25 +1906,34 @@ mov r12, OP2
 encode_movsxd: // 编码 movsxd
 mov rax, qword [OP1]
 .u16 0x8348  // cmp rax,0x1
-.u64 0xffffe5aa850f01f8  // 续 cmp rax,0x1 ; jne 0x400126
+.u16 0x1f8  // 续 cmp rax,0x1 ; jne 0x400126
+jne die  // jne 0x400126
 mov rax, qword [OP1 + OP_SIZE]
 .u16 0x8348  // cmp rax,0x8
-.u64 0xffffe598850f08f8  // 续 cmp rax,0x8 ; jne 0x400126
+.u16 0x8f8  // 续 cmp rax,0x8 ; jne 0x400126
+jne die  // jne 0x400126
 mov rax, qword [OP2]
 .u8 0x48  // cmp rax,0x1
-.u64 0x00000f840f01f883, 0x05840f03f8834800, 0xffffe577e9000000  // 续 cmp rax,0x1 ; je 0x401baf ; cmp rax,0x3 ; je 0x401baf ; jmp 0x400126
+.u8 0x83, 0xf8, 0x1  // 续 cmp rax,0x1 ; je 0x401baf ; cmp rax,0x3 ; je 0x401baf ; jmp 0x400126
+je sxd_src_ok  // je 0x401baf
+.u32 0x3f88348  // cmp rax,0x3
+je sxd_src_ok  // je 0x401baf
+jmp die  // jmp 0x400126
 sxd_src_ok:
 mov rax, qword [OP2 + OP_SIZE]
 .u16 0x8348  // cmp rax,0x4
-.u64 0xffffe565850f04f8  // 续 cmp rax,0x4 ; jne 0x400126
+.u16 0x4f8  // 续 cmp rax,0x4 ; jne 0x400126
+jne die  // jne 0x400126
 mov r8, TRUE
 mov r9, qword [OP1 + OP_REG]
 mov rax, qword [OP2]
 .u16 0x8348  // cmp rax,0x3
-.u64 0x00000017840f03f8  // 续 cmp rax,0x3 ; je 0x401bf9
+.u16 0x3f8  // 续 cmp rax,0x3 ; je 0x401bf9
+je sxd_mem_rex  // je 0x401bf9
 mov r10, REG_NONE
 mov r11, qword [OP2 + OP_REG]
-.u64 0x00000013e9d23148  // xor rdx,rdx ; jmp 0x401c0c
+.u8 0x48, 0x31, 0xd2  // xor rdx,rdx ; jmp 0x401c0c
+jmp sxd_rex_go  // jmp 0x401c0c
 sxd_mem_rex:
 mov r10, qword [OP2 + OP_INDEX]
 mov r11, qword [OP2 + OP_REG]
@@ -1652,7 +1947,8 @@ mov rax, OP_MOVSXD
 .u32 0xffffec47  // 续 call 0x400864
 mov rax, qword [OP2]
 .u16 0x8348  // cmp rax,0x3
-.u64 0x0000002f840f03f8  // 续 cmp rax,0x3 ; je 0x401c5e
+.u16 0x3f8  // 续 cmp rax,0x3 ; je 0x401c5e
+je sxd_mem_out  // je 0x401c5e
 mov rax, qword [OP1 + OP_REG]
 .u64 0x03e0c14807e08348  // and rax,0x7 ; shl rax,0x3
 mov rcx, qword [OP2 + OP_REG]
@@ -1671,13 +1967,16 @@ mov r12, OP2
 encode_movabs: // 编码 movabs（B8 imm64）
 mov rax, qword [OP1]
 .u16 0x8348  // cmp rax,0x1
-.u64 0xffffe499850f01f8  // 续 cmp rax,0x1 ; jne 0x400126
+.u16 0x1f8  // 续 cmp rax,0x1 ; jne 0x400126
+jne die  // jne 0x400126
 mov rax, qword [OP1 + OP_SIZE]
 .u16 0x8348  // cmp rax,0x8
-.u64 0xffffe487850f08f8  // 续 cmp rax,0x8 ; jne 0x400126
+.u16 0x8f8  // 续 cmp rax,0x8 ; jne 0x400126
+jne die  // jne 0x400126
 mov rax, qword [OP2]
 .u16 0x8348  // cmp rax,0x2
-.u64 0xffffe475850f02f8  // 续 cmp rax,0x2 ; jne 0x400126
+.u16 0x2f8  // 续 cmp rax,0x2 ; jne 0x400126
+jne die  // jne 0x400126
 mov r8, TRUE
 .u8 0x4d  // xor r9,r9
 .u16 0xc931  // 续 xor r9,r9
@@ -1692,85 +1991,111 @@ mov rdx, qword [OP2 + OP_IMM]
 mov rcx, SIZE_QWORD
 .u16 0xfee8  // call 0x4007fa
 .u32 0xc3ffffea  // 续 call 0x4007fa ; ret
-parse_instr: // 解析一条指令（mov 族）
-.u16 0x05e8  // call 0x400407
-.u64 0xffffeb84e8ffffe7  // 续 call 0x400407 ; call 0x40088b
+parse_instr: // 解析一条指令（mov 族 / jmp/jcc 族）
+jmp branch_dispatch  // jmp 0x40303e ; 转 jmp/jcc 分派
+.u8 0xe8, 0x84, 0xeb, 0xff, 0xff  // 续 jmp 0x40303e ; call 0x40088b
+parse_instr_cont:
 mov rax, qword [TOKLEN]
 .u8 0x48  // cmp rax,0x3
 .u16 0xf883  // 续 cmp rax,0x3
-.u64 0x4800000019840f03, 0x00005c840f05f883, 0xf6840f06f8834800, 0xffffe3f4e9000000  // 续 cmp rax,0x3 ; je 0x401d32 ; cmp rax,0x5 ; je 0x401d7f ; cmp rax,0x6 ; je 0x401e23 ; jmp 0x400126
+.u8 0x3  // 续 cmp rax,0x3 ; je 0x401d32 ; cmp rax,0x5 ; je 0x401d7f ; cmp rax,0x6 ; je 0x401e23 ; jmp 0x400126
+je pi_len3  // je 0x401d32
+.u32 0x5f88348  // cmp rax,0x5
+je pi_len5  // je 0x401d7f
+.u32 0x6f88348  // cmp rax,0x6
+je pi_len6  // je 0x401e23
+jmp die  // jmp 0x400126
 pi_len3:
 movzx rax, byte [TOKBUF]
 .u16 0x8348  // cmp rax,0x6d
-.u64 0xffffe3e1850f6df8  // 续 cmp rax,0x6d ; jne 0x400126
+.u16 0x6df8  // 续 cmp rax,0x6d ; jne 0x400126
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 1]
 .u16 0x8348  // cmp rax,0x6f
-.u64 0xffffe3ce850f6ff8  // 续 cmp rax,0x6f ; jne 0x400126
+.u16 0x6ff8  // 续 cmp rax,0x6f ; jne 0x400126
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 2]
 .u16 0x8348  // cmp rax,0x76
-.u64 0xffffe3bb850f76f8  // 续 cmp rax,0x76 ; jne 0x400126
+.u16 0x76f8  // 续 cmp rax,0x76 ; jne 0x400126
+jne die  // jne 0x400126
 mov rax, MNEM_MOV
 mov qword [MNEM], rax
-.u8 0xe9  // jmp 0x401ee8
-.u32 0x00000169  // 续 jmp 0x401ee8
+jmp pi_mnem_ok  // jmp 0x401ee8
+// 续 jmp 0x401ee8
 pi_len5:
 movzx rax, byte [TOKBUF]
 .u16 0x8348  // cmp rax,0x6d
-.u64 0xffffe394850f6df8  // 续 cmp rax,0x6d ; jne 0x400126
+.u16 0x6df8  // 续 cmp rax,0x6d ; jne 0x400126
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 1]
 .u16 0x8348  // cmp rax,0x6f
-.u64 0xffffe381850f6ff8  // 续 cmp rax,0x6f ; jne 0x400126
+.u16 0x6ff8  // 续 cmp rax,0x6f ; jne 0x400126
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 2]
 .u16 0x8348  // cmp rax,0x76
-.u64 0xffffe36e850f76f8  // 续 cmp rax,0x76 ; jne 0x400126
+.u16 0x76f8  // 续 cmp rax,0x76 ; jne 0x400126
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 3]
 .u32 0x7af88348  // cmp rax,0x7a
-.u64 0x834800000031840f, 0xffffe351850f73f8  // je 0x401dfc ; cmp rax,0x73 ; jne 0x400126
+je pi_movzx  // je 0x401dfc ; cmp rax,0x73 ; jne 0x400126
+.u32 0x73f88348  // cmp rax,0x73
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 4]
 .u16 0x8348  // cmp rax,0x78
-.u64 0xffffe33e850f78f8  // 续 cmp rax,0x78 ; jne 0x400126
+.u16 0x78f8  // 续 cmp rax,0x78 ; jne 0x400126
+jne die  // jne 0x400126
 mov rax, MNEM_MOVSX
 mov qword [MNEM], rax
-.u8 0xe9  // jmp 0x401ee8
-.u32 0x000000ec  // 续 jmp 0x401ee8
+jmp pi_mnem_ok  // jmp 0x401ee8
+// 续 jmp 0x401ee8
 pi_movzx:
 movzx rax, byte [TOKBUF + 4]
 .u16 0x8348  // cmp rax,0x78
-.u64 0xffffe317850f78f8  // 续 cmp rax,0x78 ; jne 0x400126
+.u16 0x78f8  // 续 cmp rax,0x78 ; jne 0x400126
+jne die  // jne 0x400126
 mov rax, MNEM_MOVZX
 mov qword [MNEM], rax
-.u8 0xe9  // jmp 0x401ee8
-.u32 0x000000c5  // 续 jmp 0x401ee8
+jmp pi_mnem_ok  // jmp 0x401ee8
+// 续 jmp 0x401ee8
 pi_len6:
 movzx rax, byte [TOKBUF]
 .u16 0x8348  // cmp rax,0x6d
-.u64 0xffffe2f0850f6df8  // 续 cmp rax,0x6d ; jne 0x400126
+.u16 0x6df8  // 续 cmp rax,0x6d ; jne 0x400126
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 1]
 .u16 0x8348  // cmp rax,0x6f
-.u64 0xffffe2dd850f6ff8  // 续 cmp rax,0x6f ; jne 0x400126
+.u16 0x6ff8  // 续 cmp rax,0x6f ; jne 0x400126
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 2]
 .u16 0x8348  // cmp rax,0x76
-.u64 0xffffe2ca850f76f8  // 续 cmp rax,0x76 ; jne 0x400126
+.u16 0x76f8  // 续 cmp rax,0x76 ; jne 0x400126
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 3]
 .u32 0x73f88348  // cmp rax,0x73
-.u64 0x834800000044840f, 0xffffe2ad850f61f8  // je 0x401eb3 ; cmp rax,0x61 ; jne 0x400126
+je pi_movsxd  // je 0x401eb3 ; cmp rax,0x61 ; jne 0x400126
+.u32 0x61f88348  // cmp rax,0x61
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 4]
 .u16 0x8348  // cmp rax,0x62
-.u64 0xffffe29a850f62f8  // 续 cmp rax,0x62 ; jne 0x400126
+.u16 0x62f8  // 续 cmp rax,0x62 ; jne 0x400126
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 5]
 .u16 0x8348  // cmp rax,0x73
-.u64 0xffffe287850f73f8  // 续 cmp rax,0x73 ; jne 0x400126
+.u16 0x73f8  // 续 cmp rax,0x73 ; jne 0x400126
+jne die  // jne 0x400126
 mov rax, MNEM_MOVABS
 mov qword [MNEM], rax
-.u8 0xe9  // jmp 0x401ee8
-.u32 0x00000035  // 续 jmp 0x401ee8
+jmp pi_mnem_ok  // jmp 0x401ee8
+// 续 jmp 0x401ee8
 pi_movsxd:
 movzx rax, byte [TOKBUF + 4]
 .u16 0x8348  // cmp rax,0x78
-.u64 0xffffe260850f78f8  // 续 cmp rax,0x78 ; jne 0x400126
+.u16 0x78f8  // 续 cmp rax,0x78 ; jne 0x400126
+jne die  // jne 0x400126
 movzx rax, byte [TOKBUF + 5]
 .u16 0x8348  // cmp rax,0x64
-.u64 0xffffe24d850f64f8  // 续 cmp rax,0x64 ; jne 0x400126
+.u16 0x64f8  // 续 cmp rax,0x64 ; jne 0x400126
+jne die  // jne 0x400126
 mov rax, MNEM_MOVSXD
 mov qword [MNEM], rax
 pi_mnem_ok:
@@ -1779,18 +2104,21 @@ pi_mnem_ok:
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0xffffe220830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 mov r12, OP1
 .u16 0x25e8  // call 0x400f37
 .u64 0xffffe4f0e8fffff0  // 续 call 0x400f37 ; call 0x400407
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0xffffe1f6830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [rsi]
 .u8 0x48  // cmp rax,0x2c
-.u32 0x0f2cf883  // 续 cmp rax,0x2c ; jne 0x400126
-.u64 0xc6ff48ffffe1e885  // 续 jne 0x400126 ; inc rsi
+.u8 0x83, 0xf8, 0x2c  // 续 cmp rax,0x2c ; jne 0x400126
+jne die  // jne 0x400126
+.u8 0x48, 0xff, 0xc6  // 续 jne 0x400126 ; inc rsi
 mov qword [CUR], rsi
 .u8 0xe8  // call 0x400407
 .u32 0xffffe4b9  // 续 call 0x400407
@@ -1800,31 +2128,49 @@ mov r12, OP2
 mov rax, qword [MNEM]
 .u8 0x48  // cmp rax,0x1
 .u16 0xf883  // 续 cmp rax,0x1
-.u32 0x2d840f01  // 续 cmp rax,0x1 ; je 0x401f9e
-.u64 0x0f02f88348000000, 0xf883480000002d84, 0x4800000023840f03, 0x000023840f04f883, 0x23840f05f8834800, 0xffffe188e9000000  // 续 je 0x401f9e ; cmp rax,0x2 ; je 0x401fa8 ; cmp rax,0x3 ; je 0x401fa8 ; cmp rax,0x4 ; je 0x401fb2 ; cmp rax,0x5 ; je 0x401fbc ; jmp 0x400126
+.u8 0x1  // 续 cmp rax,0x1 ; je 0x401f9e
+je enc_mov_disp  // je 0x401f9e
+.u32 0x2f88348  // 续 je 0x401f9e ; cmp rax,0x2 ; je 0x401fa8 ; cmp rax,0x3 ; je 0x401fa8 ; cmp rax,0x4 ; je 0x401fb2 ; cmp rax,0x5 ; je 0x401fbc ; jmp 0x400126
+je enc_movzx_disp  // je 0x401fa8
+.u32 0x3f88348  // cmp rax,0x3
+je enc_movzx_disp  // je 0x401fa8
+.u32 0x4f88348  // cmp rax,0x4
+je enc_movsxd_disp  // je 0x401fb2
+.u32 0x5f88348  // cmp rax,0x5
+je enc_movabs_disp  // je 0x401fbc
+jmp die  // jmp 0x400126
 enc_mov_disp:
 .u16 0x79e8  // call 0x40141c
-.u64 0xffffe2cde9fffff4  // 续 call 0x40141c ; jmp 0x400275
+.u8 0xf4, 0xff, 0xff  // 续 call 0x40141c ; jmp 0x400275
+jmp parse  // jmp 0x400275
 enc_movzx_disp:
 .u16 0xd9e8  // call 0x401986
-.u64 0xffffe2c3e9fffff9  // 续 call 0x401986 ; jmp 0x400275
+.u8 0xf9, 0xff, 0xff  // 续 call 0x401986 ; jmp 0x400275
+jmp parse  // jmp 0x400275
 enc_movsxd_disp:
 .u16 0xb3e8  // call 0x401b6a
-.u64 0xffffe2b9e9fffffb  // 续 call 0x401b6a ; jmp 0x400275
+.u8 0xfb, 0xff, 0xff  // 续 call 0x401b6a ; jmp 0x400275
+jmp parse  // jmp 0x400275
 enc_movabs_disp:
 .u16 0xbae8  // call 0x401c7b
-.u64 0xffffe2afe9fffffc  // 续 call 0x401c7b ; jmp 0x400275
+.u8 0xfc, 0xff, 0xff  // 续 call 0x401c7b ; jmp 0x400275
+jmp parse  // jmp 0x400275
 p_is_symbol_hook: // 符号定义钩子：记录符号后跳回旧解析逻辑
 .u16 0x05e8  // call 0x401fd0
-.u64 0xffffe36ae9000000  // 续 call 0x401fd0 ; jmp 0x40033a
+.u8 0x0, 0x0, 0x0  // 续 call 0x401fd0 ; jmp 0x40033a
+jmp p_is_symbol  // jmp 0x40033a
 sym_define: // 把当前符号名与输出偏移追加到符号表（变长项）
 mov rax, qword [CUR]
 mov rcx, rsi
 .u8 0x48  // sub rcx,rax
-.u64 0x3f840fc98548c129, 0x00fff98148ffffe1, 0xffffe132870f0000  // 续 sub rcx,rax ; test rcx,rcx ; je 0x400126 ; cmp rcx,0xff ; ja 0x400126
+.u8 0x29, 0xc1, 0x48, 0x85, 0xc9  // 续 sub rcx,rax ; test rcx,rcx ; je 0x400126 ; cmp rcx,0xff ; ja 0x400126
+je die  // je 0x400126
+.u8 0x48, 0x81, 0xf9, 0xff, 0x0, 0x0, 0x0  // cmp rcx,0xff
+ja die  // ja 0x400126
 mov r9, qword [SYMPTR]
 .u8 0x4d  // test r9,r9
-.u64 0x00000007850fc985  // 续 test r9,r9 ; jne 0x40200c
+.u16 0xc985  // 续 test r9,r9 ; jne 0x40200c
+jne sd_have  // jne 0x40200c
 mov r9, SYMTAB
 sd_have:
 mov r11, r9
@@ -1833,7 +2179,8 @@ mov r11, r9
 .u32 0x09c38349  // add r11,0x9
 mov r10, SYMTAB_END
 .u8 0x4d  // cmp r11,r10
-.u64 0xffffe100870fd339  // 续 cmp r11,r10 ; ja 0x400126
+.u16 0xd339  // 续 cmp r11,r10 ; ja 0x400126
+ja die  // ja 0x400126
 mov byte [r9], cl
 mov r10, rax
 mov r11, r9
@@ -1844,7 +2191,8 @@ sd_copy:
 movzx rdx, byte [r10]
 mov byte [r11], dl
 .u16 0xff49  // inc r10
-.u64 0x4dc8ff49c3ff49c2, 0xffffffe7850fc085  // 续 inc r10 ; inc r11 ; dec r8 ; test r8,r8 ; jne 0x402035
+.u8 0xc2, 0x49, 0xff, 0xc3, 0x49, 0xff, 0xc8, 0x4d, 0x85, 0xc0  // 续 inc r10 ; inc r11 ; dec r8 ; test r8,r8 ; jne 0x402035
+jne sd_copy  // jne 0x402035
 mov rax, qword [OUTPTR]
 mov rdx, OUTBUF
 .u8 0x48  // sub rax,rdx
@@ -1859,10 +2207,12 @@ mov rdx, qword [SYMPTR]
 mov r8, qword [TOKLEN]
 ls_loop:
 .u8 0x48  // cmp rdi,rdx
-.u64 0x00000060830fd739  // 续 cmp rdi,rdx ; jae 0x4020f0
+.u16 0xd739  // 续 cmp rdi,rdx ; jae 0x4020f0
+jae ls_fail  // jae 0x4020f0
 movzx rax, byte [rdi]
 .u8 0x4c  // cmp rax,r8
-.u64 0x00000043850fc039  // 续 cmp rax,r8 ; jne 0x4020e0
+.u16 0xc039  // 续 cmp rax,r8 ; jne 0x4020e0
+jne ls_next  // jne 0x4020e0
 mov r9, rdi
 .u8 0x49  // inc r9
 .u16 0xc1ff  // 续 inc r9
@@ -1870,13 +2220,15 @@ mov rsi, TOKBUF
 mov r10, r8
 ls_cmp:
 .u8 0x4d  // test r10,r10
-.u64 0x0000001f840fd285  // 续 test r10,r10 ; je 0x4020d5
+.u16 0xd285  // 续 test r10,r10 ; je 0x4020d5
+je ls_found  // je 0x4020d5
 movzx rax, byte [rsi]
 movzx rcx, byte [r9]
 .u8 0x48  // cmp rax,rcx
 .u16 0xc839  // 续 cmp rax,rcx
-.u32 0x0019850f  // jne 0x4020e0
-.u64 0xc1ff49c6ff480000, 0xffffffd8e9caff49  // 续 jne 0x4020e0 ; inc rsi ; inc r9 ; dec r10 ; jmp 0x4020ad
+jne ls_next  // jne 0x4020e0
+.u8 0x48, 0xff, 0xc6, 0x49, 0xff, 0xc1, 0x49, 0xff, 0xca  // 续 jne 0x4020e0 ; inc rsi ; inc r9 ; dec r10 ; jmp 0x4020ad
+jmp ls_cmp  // jmp 0x4020ad
 ls_found:
 mov r9, rdi
 .u8 0x4d  // add r9,r8
@@ -1886,10 +2238,11 @@ mov rax, qword [r9 + SYM_OFF_FIELD]
 ls_next:
 movzx rax, byte [rdi]
 .u32 0x48c70148  // add rdi,rax ; add rdi,0x9
-.u64 0xffffff97e909c783  // 续 add rdi,0x9 ; jmp 0x402087
+.u8 0x83, 0xc7, 0x9  // 续 add rdi,0x9 ; jmp 0x402087
+jmp ls_loop  // jmp 0x402087
 ls_fail:
-.u8 0xe9  // jmp 0x400126
-.u32 0xffffe031  // 续 jmp 0x400126
+jmp die  // jmp 0x400126
+// 续 jmp 0x400126
 reg_ahead: // 判断下一个标识符是否为寄存器（不改变 CUR）
 mov rax, qword [CUR]
 .u8 0x50  // push rax
@@ -1905,13 +2258,16 @@ expr_loop:
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0x00000078830ffe39  // 续 cmp rsi,rdi ; jae 0x4021b3
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x4021b3
+jae expr_no_op  // jae 0x4021b3
 movzx rax, byte [rsi]
 .u32 0x2bf88348  // cmp rax,0x2b
-.u64 0x834800000016840f, 0x00000060850f2df8  // je 0x40215f ; cmp rax,0x2d ; jne 0x4021b3
+je expr_plus  // je 0x40215f ; cmp rax,0x2d ; jne 0x4021b3
+.u32 0x2df88348  // cmp rax,0x2d
+jne expr_no_op  // jne 0x4021b3
 mov rcx, TRUE
-.u8 0xe9  // jmp 0x402162
-.u32 0x00000003  // 续 jmp 0x402162
+jmp expr_have_op  // jmp 0x402162
+// 续 jmp 0x402162
 expr_plus:
 .u8 0x48  // xor rcx,rcx
 .u16 0xc931  // 续 xor rcx,rcx
@@ -1921,16 +2277,20 @@ mov rdx, qword [CUR]
 .u32 0xc6ff4852  // push rdx ; inc rsi
 mov qword [CUR], rsi
 .u8 0xe8  // call 0x400407
-.u64 0xffff74e8ffffe28b, 0x002b850fc08548ff, 0x002fe851595a0000, 0x0fc985485a590000, 0xc201480000000b85  // 续 call 0x400407 ; call 0x4020f5 ; test rax,rax ; jne 0x4021b5 ; pop rdx ; pop rcx ; push rcx ; call 0x4021c1 ; pop rcx ; pop rdx ; test rcx,rcx ; jne 0x4021a8 ; add rdx,rax
+.u8 0x8b, 0xe2, 0xff, 0xff, 0xe8, 0x74, 0xff, 0xff, 0xff, 0x48, 0x85, 0xc0  // 续 call 0x400407 ; call 0x4020f5 ; test rax,rax ; jne 0x4021b5 ; pop rdx ; pop rcx ; push rcx ; call 0x4021c1 ; pop rcx ; pop rdx ; test rcx,rcx ; jne 0x4021a8 ; add rdx,rax
+jne expr_stop_reg  // jne 0x4021b5
+.u8 0x5a, 0x59, 0x51, 0xe8, 0x2f, 0x0, 0x0, 0x0, 0x59, 0x5a, 0x48, 0x85, 0xc9  // pop rdx ; pop rcx ; push rcx ; call 0x4021c1 ; pop rcx ; pop rdx ; test rcx,rcx
+jne expr_sub  // jne 0x4021a8
+.u8 0x48, 0x1, 0xc2  // add rdx,rax
 mov rax, rdx
-.u8 0xe9  // jmp 0x40211c
-.u32 0xffffff74  // 续 jmp 0x40211c
+jmp expr_loop  // jmp 0x40211c
+// 续 jmp 0x40211c
 expr_sub:
 .u8 0x48  // sub rdx,rax
 .u16 0xc229  // 续 sub rdx,rax
 mov rax, rdx
-.u8 0xe9  // jmp 0x40211c
-.u32 0xffffff69  // 续 jmp 0x40211c
+jmp expr_loop  // jmp 0x40211c
+// 续 jmp 0x40211c
 expr_no_op:
 .u16 0xc358  // pop rax ; ret
 expr_stop_reg:
@@ -1947,20 +2307,25 @@ term_loop:
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0x0000008e830ffe39  // 续 cmp rsi,rdi ; jae 0x402273
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x402273
+jae term_no_op  // jae 0x402273
 movzx rax, byte [rsi]
 .u32 0x2af88348  // cmp rax,0x2a
-.u64 0x834800000034840f, 0x00000076850f2ff8  // je 0x402227 ; cmp rax,0x2f ; jne 0x402273
+je term_mul  // je 0x402227 ; cmp rax,0x2f ; jne 0x402273
+.u32 0x2ff88348  // cmp rax,0x2f
+jne term_no_op  // jne 0x402273
 mov rax, rsi
 .u32 0x48c0ff48  // inc rax ; cmp rax,rdi
-.u64 0x0000000f830ff839  // 续 cmp rax,rdi ; jae 0x40221b
+.u16 0xf839  // 续 cmp rax,rdi ; jae 0x40221b
+jae term_div_ok  // jae 0x40221b
 movzx rax, byte [rsi + 1]
 .u16 0x8348  // cmp rax,0x2f
-.u64 0x00000058840f2ff8  // 续 cmp rax,0x2f ; je 0x402273
+.u16 0x2ff8  // 续 cmp rax,0x2f ; je 0x402273
+je term_no_op  // je 0x402273
 term_div_ok:
 mov rcx, TRUE
-.u8 0xe9  // jmp 0x40222a
-.u32 0x00000003  // 续 jmp 0x40222a
+jmp term_have_op  // jmp 0x40222a
+// 续 jmp 0x40222a
 term_mul:
 .u8 0x48  // xor rcx,rcx
 .u16 0xc931  // 续 xor rcx,rcx
@@ -1971,17 +2336,21 @@ mov rsi, qword [CUR]
 mov qword [CUR], rsi
 .u8 0x51  // push rcx
 .u32 0x000032e8  // call 0x402275
-.u64 0x850fc985485a5900, 0xd0af0f480000000c  // 续 call 0x402275 ; pop rcx ; pop rdx ; test rcx,rcx ; jne 0x40225a ; imul rdx,rax
+.u8 0x0, 0x59, 0x5a, 0x48, 0x85, 0xc9  // 续 call 0x402275 ; pop rcx ; pop rdx ; test rcx,rcx ; jne 0x40225a ; imul rdx,rax
+jne term_div  // jne 0x40225a
+.u32 0xd0af0f48  // imul rdx,rax
 mov rax, rdx
-.u8 0xe9  // jmp 0x4021c6
-.u32 0xffffff6c  // 续 jmp 0x4021c6
+jmp term_loop  // jmp 0x4021c6
+// 续 jmp 0x4021c6
 term_div:
 .u8 0x48  // test rax,rax
-.u64 0xffffdec3840fc085  // 续 test rax,rax ; je 0x400126
+.u16 0xc085  // 续 test rax,rax ; je 0x400126
+je die  // je 0x400126
 mov r9, rax
 mov rax, rdx
 .u16 0x9948  // cqo
-.u64 0xffffff53e9f9f749  // idiv r9 ; jmp 0x4021c6
+.u8 0x49, 0xf7, 0xf9  // idiv r9 ; jmp 0x4021c6
+jmp term_loop  // jmp 0x4021c6
 term_no_op:
 .u16 0xc358  // pop rax ; ret
 parse_factor: // 常量表达式：数/符号/括号/一元 +/-
@@ -1990,25 +2359,29 @@ parse_factor: // 常量表达式：数/符号/括号/一元 +/-
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0xffffde93830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [rsi]
 .u8 0x48  // cmp rax,0x2b
-.u32 0x0f2bf883  // 续 cmp rax,0x2b ; jne 0x4022b2
-.u64 0xc6ff480000001185  // 续 jne 0x4022b2 ; inc rsi
+.u8 0x83, 0xf8, 0x2b  // 续 cmp rax,0x2b ; jne 0x4022b2
+jne pf_chk_minus  // jne 0x4022b2
+.u8 0x48, 0xff, 0xc6  // 续 jne 0x4022b2 ; inc rsi
 mov qword [CUR], rsi
 .u16 0xc4e8  // call 0x402275
 .u32 0xc3ffffff  // 续 call 0x402275 ; ret
 pf_chk_minus:
 .u8 0x48  // cmp rax,0x2d
-.u32 0x0f2df883  // 续 cmp rax,0x2d ; jne 0x4022d0
-.u64 0xc6ff480000001485  // 续 jne 0x4022d0 ; inc rsi
+.u8 0x83, 0xf8, 0x2d  // 续 cmp rax,0x2d ; jne 0x4022d0
+jne pf_chk_paren  // jne 0x4022d0
+.u8 0x48, 0xff, 0xc6  // 续 jne 0x4022d0 ; inc rsi
 mov qword [CUR], rsi
 .u8 0xe8  // call 0x402275
 .u64 0xc3d8f748ffffffa9  // 续 call 0x402275 ; neg rax ; ret
 pf_chk_paren:
 .u8 0x48  // cmp rax,0x28
-.u32 0x0f28f883  // 续 cmp rax,0x28 ; jne 0x402324
-.u64 0xc6ff480000004a85  // 续 jne 0x402324 ; inc rsi
+.u8 0x83, 0xf8, 0x28  // 续 cmp rax,0x28 ; jne 0x402324
+jne pf_chk_num  // jne 0x402324
+.u8 0x48, 0xff, 0xc6  // 续 jne 0x402324 ; inc rsi
 mov qword [CUR], rsi
 .u8 0xe8  // call 0x402117
 .u16 0xfe2d  // 续 call 0x402117
@@ -2016,25 +2389,37 @@ mov qword [CUR], rsi
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0xffffde1d830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 movzx rdx, byte [rsi]
 .u8 0x48  // cmp rdx,0x29
-.u32 0x0f29fa83  // 续 cmp rdx,0x29 ; jne 0x400126
-.u64 0xc6ff48ffffde0f85  // 续 jne 0x400126 ; inc rsi
+.u8 0x83, 0xfa, 0x29  // 续 cmp rdx,0x29 ; jne 0x400126
+jne die  // jne 0x400126
+.u8 0x48, 0xff, 0xc6  // 续 jne 0x400126 ; inc rsi
 mov qword [CUR], rsi
 .u16 0xc358  // pop rax ; ret
 pf_chk_num:
 .u32 0x30f88348  // cmp rax,0x30
-.u64 0x83480000000a820f, 0x00000041860f39f8  // jb 0x402338 ; cmp rax,0x39 ; jbe 0x402379
+jb pf_chk_sym  // jb 0x402338 ; cmp rax,0x39 ; jbe 0x402379
+.u32 0x39f88348  // cmp rax,0x39
+jbe pf_number  // jbe 0x402379
 pf_chk_sym:
 .u32 0x41f88348  // cmp rax,0x41
-.u64 0x83480000000a820f, 0x00000033860f5af8  // jb 0x40234c ; cmp rax,0x5a ; jbe 0x40237f
+jb pf_sym_a  // jb 0x40234c ; cmp rax,0x5a ; jbe 0x40237f
+.u32 0x5af88348  // cmp rax,0x5a
+jbe pf_symbol  // jbe 0x40237f
 pf_sym_a:
 .u32 0x61f88348  // cmp rax,0x61
-.u64 0x83480000000a820f, 0x0000001f860f7af8  // jb 0x402360 ; cmp rax,0x7a ; jbe 0x40237f
+jb pf_sym_u  // jb 0x402360 ; cmp rax,0x7a ; jbe 0x40237f
+.u32 0x7af88348  // cmp rax,0x7a
+jbe pf_symbol  // jbe 0x40237f
 pf_sym_u:
 .u8 0x48  // cmp rax,0x5f
-.u64 0x000015840f5ff883, 0x0b840f2ef8834800, 0xffffddade9000000  // 续 cmp rax,0x5f ; je 0x40237f ; cmp rax,0x2e ; je 0x40237f ; jmp 0x400126
+.u8 0x83, 0xf8, 0x5f  // 续 cmp rax,0x5f ; je 0x40237f ; cmp rax,0x2e ; je 0x40237f ; jmp 0x400126
+je pf_symbol  // je 0x40237f
+.u32 0x2ef88348  // cmp rax,0x2e
+je pf_symbol  // je 0x40237f
+jmp die  // jmp 0x400126
 pf_number:
 .u16 0xb3e8  // call 0x400931
 .u32 0xc3ffffe5  // 续 call 0x400931 ; ret
@@ -2054,81 +2439,139 @@ mov rdi, qword [END]
 mov rdx, FALSE
 mov r8, FALSE
 .u8 0x48  // cmp rsi,rdi
-.u64 0xffffdb75830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [rsi]
 .u16 0x8348  // cmp rax,0x30
-.u64 0x0000007b850f30f8  // 续 cmp rax,0x30 ; jne 0x40263a
+.u16 0x30f8  // 续 cmp rax,0x30 ; jne 0x40263a
+jne pl_dec  // jne 0x40263a
 mov r11, rsi
 .u32 0x49c3ff49  // inc r11 ; cmp r11,rdi
-.u64 0x0000006c830ffb39  // 续 cmp r11,rdi ; jae 0x40263a
+.u16 0xfb39  // 续 cmp r11,rdi ; jae 0x40263a
+jae pl_dec  // jae 0x40263a
 movzx rax, byte [r11]
 .u8 0x48  // cmp rax,0x78
 .u16 0xf883  // 续 cmp rax,0x78
-.u64 0x4800000019840f78, 0x000026840f62f883, 0x33840f6ff8834800, 0x00000045e9000000  // 续 cmp rax,0x78 ; je 0x4025f5 ; cmp rax,0x62 ; je 0x40260c ; cmp rax,0x6f ; je 0x402623 ; jmp 0x40263a
+.u8 0x78  // 续 cmp rax,0x78 ; je 0x4025f5 ; cmp rax,0x62 ; je 0x40260c ; cmp rax,0x6f ; je 0x402623 ; jmp 0x40263a
+je pl_hex  // je 0x4025f5
+.u32 0x62f88348  // cmp rax,0x62
+je pl_bin  // je 0x40260c
+.u32 0x6ff88348  // cmp rax,0x6f
+je pl_oct  // je 0x402623
+jmp pl_dec  // jmp 0x40263a
 pl_hex: // 十六进制：基数16，最多16位
 mov r9, BASE_HEX
 mov r10, MAX_HEX_DIGITS
 .u8 0x48  // add rsi,0x2
-.u64 0x0000003ce902c683  // 续 add rsi,0x2 ; jmp 0x402648
+.u8 0x83, 0xc6, 0x2  // 续 add rsi,0x2 ; jmp 0x402648
+jmp pl_loop  // jmp 0x402648
 pl_bin: // 二进制：基数2，最多64位
 mov r9, BASE_BIN
 mov r10, MAX_BIN_DIGITS
 .u8 0x48  // add rsi,0x2
-.u64 0x00000025e902c683  // 续 add rsi,0x2 ; jmp 0x402648
+.u8 0x83, 0xc6, 0x2  // 续 add rsi,0x2 ; jmp 0x402648
+jmp pl_loop  // jmp 0x402648
 pl_oct: // 八进制：基数8，最多22位
 mov r9, BASE_OCT
 mov r10, MAX_OCT_DIGITS
 .u8 0x48  // add rsi,0x2
-.u64 0x0000000ee902c683  // 续 add rsi,0x2 ; jmp 0x402648
+.u8 0x83, 0xc6, 0x2  // 续 add rsi,0x2 ; jmp 0x402648
+jmp pl_loop  // jmp 0x402648
 pl_dec: // 十进制：基数10，最多20位
 mov r9, BASE_DEC
 mov r10, MAX_DEC_DIGITS
 pl_loop: // 逐字符解析数字；不是当前进制数字则结束
 .u8 0x48  // cmp rsi,rdi
-.u64 0x00000074830ffe39  // 续 cmp rsi,rdi ; jae 0x4026c5
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x4026c5
+jae pl_end  // jae 0x4026c5
 movzx rax, byte [rsi]
 .u8 0x48  // cmp rax,0x30
-.u64 0x000066820f30f883, 0x1d860f39f8834800, 0x0f61f88348000000, 0xf883480000005282, 0x4800000048870f66, 0x00000004e957e883  // 续 cmp rax,0x30 ; jb 0x4026c5 ; cmp rax,0x39 ; jbe 0x402686 ; cmp rax,0x61 ; jb 0x4026c5 ; cmp rax,0x66 ; ja 0x4026c5 ; sub rax,0x57 ; jmp 0x40268a
+.u8 0x83, 0xf8, 0x30  // 续 cmp rax,0x30 ; jb 0x4026c5 ; cmp rax,0x39 ; jbe 0x402686 ; cmp rax,0x61 ; jb 0x4026c5 ; cmp rax,0x66 ; ja 0x4026c5 ; sub rax,0x57 ; jmp 0x40268a
+jb pl_end  // jb 0x4026c5
+.u32 0x39f88348  // cmp rax,0x39
+jbe pl_digit  // jbe 0x402686
+.u32 0x61f88348  // cmp rax,0x61
+jb pl_end  // jb 0x4026c5
+.u32 0x66f88348  // cmp rax,0x66
+ja pl_end  // ja 0x4026c5
+.u32 0x57e88348  // sub rax,0x57
+jmp pl_chk  // jmp 0x40268a
 pl_digit: // 0-9 转数字值
 .u32 0x30e88348  // sub rax,0x30
 pl_chk: // 检查数字 < 进制；按累加值*基数+数字，溢出则报错
 .u16 0x394c  // cmp rax,r9
-.u64 0x4d00000032830fc8, 0xffffda8a830fd039  // 续 cmp rax,r9 ; jae 0x4026c5 ; cmp r8,r10 ; jae 0x400126
+.u8 0xc8  // 续 cmp rax,r9 ; jae 0x4026c5 ; cmp r8,r10 ; jae 0x400126
+jae pl_end  // jae 0x4026c5
+.u8 0x4d, 0x39, 0xd0  // cmp r8,r10
+jae die  // jae 0x400126
 mov r11, rax
 mov rax, rdx
 .u8 0x49  // mul r9
 .u32 0x8548e1f7  // 续 mul r9 ; test rdx,rdx
-.u64 0x4cffffda78850fd2, 0xffffda6f820fd801  // 续 test rdx,rdx ; jne 0x400126 ; add rax,r11 ; jb 0x400126
+.u8 0xd2  // 续 test rdx,rdx ; jne 0x400126 ; add rax,r11 ; jb 0x400126
+jne die  // jne 0x400126
+.u8 0x4c, 0x1, 0xd8  // add rax,r11
+jb die  // jb 0x400126
 mov rdx, rax
 .u8 0x48  // inc rsi
 .u16 0xc6ff  // 续 inc rsi
-.u64 0xffffff83e9c0ff49  // inc r8 ; jmp 0x402648
+.u8 0x49, 0xff, 0xc0  // inc r8 ; jmp 0x402648
+jmp pl_loop  // jmp 0x402648
 pl_end: // 至少要有一位数字
 .u16 0x854d  // test r8,r8
-.u64 0xc3ffffda58840fc0  // 续 test r8,r8 ; je 0x400126 ; ret
+.u8 0xc0  // 续 test r8,r8 ; je 0x400126 ; ret
+je die  // je 0x400126
+.u8 0xc3  // ret
 new_parse_number: // 表达式数字常量：可选负号，支持0x/0b/0o/十进制
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u8 0x48  // cmp rsi,rdi
-.u64 0xffffda3e830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [rsi]
 .u16 0x8348  // cmp rax,0x2d
-.u64 0x0000000f850f2df8  // 续 cmp rax,0x2d ; jne 0x402705
+.u16 0x2df8  // 续 cmp rax,0x2d ; jne 0x402705
+jne pnn_nosign  // jne 0x402705
 mov rcx, TRUE
-.u64 0x00000007e9c6ff48  // inc rsi ; jmp 0x40270c
+.u8 0x48, 0xff, 0xc6  // inc rsi ; jmp 0x40270c
+jmp pnn_go  // jmp 0x40270c
 pnn_nosign: // 没有负号
 mov rcx, FALSE
 pnn_go: // 调用 parse_literal 后检查后续字符是否为合法分隔符
 .u16 0x81e8  // call 0x402592
 .u32 0x48fffffe  // 续 call 0x402592 ; cmp rsi,rdi
-.u64 0x00000077830ffe39  // 续 cmp rsi,rdi ; jae 0x402791
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x402791
+jae pnn_ok  // jae 0x402791
 movzx rax, byte [rsi]
 .u8 0x48  // cmp rax,0x20
 .u16 0xf883  // 续 cmp rax,0x20
-.u64 0x4800000069840f20, 0x00005f840f09f883, 0x55840f0df8834800, 0x0f2cf88348000000, 0xf883480000004b84, 0x4800000041840f5d, 0x000037840f2bf883, 0x2d840f2df8834800, 0x0f0af88348000000, 0xf883480000002384, 0x4800000019840f2f, 0x00000f840f2af883, 0x05840f29f8834800, 0xffffd995e9000000  // 续 cmp rax,0x20 ; je 0x402791 ; cmp rax,0x9 ; je 0x402791 ; cmp rax,0xd ; je 0x402791 ; cmp rax,0x2c ; je 0x402791 ; cmp rax,0x5d ; je 0x402791 ; cmp rax,0x2b ; je 0x402791 ; cmp rax,0x2d ; je 0x402791 ; cmp rax,0xa ; je 0x402791 ; cmp rax,0x2f ; je 0x402791 ; cmp rax,0x2a ; je 0x402791 ; cmp rax,0x29 ; je 0x402791 ; jmp 0x400126
+.u8 0x20  // 续 cmp rax,0x20 ; je 0x402791 ; cmp rax,0x9 ; je 0x402791 ; cmp rax,0xd ; je 0x402791 ; cmp rax,0x2c ; je 0x402791 ; cmp rax,0x5d ; je 0x402791 ; cmp rax,0x2b ; je 0x402791 ; cmp rax,0x2d ; je 0x402791 ; cmp rax,0xa ; je 0x402791 ; cmp rax,0x2f ; je 0x402791 ; cmp rax,0x2a ; je 0x402791 ; cmp rax,0x29 ; je 0x402791 ; jmp 0x400126
+je pnn_ok  // je 0x402791
+.u32 0x9f88348  // cmp rax,0x9
+je pnn_ok  // je 0x402791
+.u32 0xdf88348  // cmp rax,0xd
+je pnn_ok  // je 0x402791
+.u32 0x2cf88348  // cmp rax,0x2c
+je pnn_ok  // je 0x402791
+.u32 0x5df88348  // cmp rax,0x5d
+je pnn_ok  // je 0x402791
+.u32 0x2bf88348  // cmp rax,0x2b
+je pnn_ok  // je 0x402791
+.u32 0x2df88348  // cmp rax,0x2d
+je pnn_ok  // je 0x402791
+.u32 0xaf88348  // cmp rax,0xa
+je pnn_ok  // je 0x402791
+.u32 0x2ff88348  // cmp rax,0x2f
+je pnn_ok  // je 0x402791
+.u32 0x2af88348  // cmp rax,0x2a
+je pnn_ok  // je 0x402791
+.u32 0x29f88348  // cmp rax,0x29
+je pnn_ok  // je 0x402791
+jmp die  // jmp 0x400126
 pnn_ok: // 分隔符合法：按需取负，返回 rax=值并更新 CUR
-.u32 0x0fc98548  // test rcx,rcx ; je 0x40279d
-.u64 0xdaf7480000000384  // 续 je 0x40279d ; neg rdx
+.u8 0x48, 0x85, 0xc9  // test rcx,rcx ; je 0x40279d
+je pnn_pos  // je 0x40279d
+.u8 0x48, 0xf7, 0xda  // 续 je 0x40279d ; neg rdx
 pnn_pos: // 正值返回
 mov rax, rdx
 mov qword [CUR], rsi
@@ -2137,17 +2580,20 @@ new_parse_value: // .u8/.u16/.u32/.u64 的值解析：支持0x/0b/0o/十进制�
 mov rsi, qword [CUR]
 mov rdi, qword [END]
 .u16 0x3948  // cmp rsi,rdi
-.u32 0x64830ffe  // 续 cmp rsi,rdi ; jae 0x400126
-.u64 0xfffffdcbe8ffffd9  // 续 jae 0x400126 ; call 0x402592
+.u8 0xfe  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
+.u8 0xe8, 0xcb, 0xfd, 0xff, 0xff  // 续 jae 0x400126 ; call 0x402592
 mov rcx, qword [WIDTH]
 .u16 0x8348  // cmp rcx,0x8
-.u64 0x00000019840f08f9  // 续 cmp rcx,0x8 ; je 0x4027f2
+.u16 0x8f9  // 续 cmp rcx,0x8 ; je 0x4027f2
+je pv_ok  // je 0x4027f2
 mov r10, rcx
 .u32 0x03e2c149  // shl r10,0x3
 mov r11, rdx
 mov rcx, r10
 .u32 0x4debd349  // shr r11,cl ; test r11,r11
-.u64 0xffffd934850fdb85  // 续 test r11,r11 ; jne 0x400126
+.u16 0xdb85  // 续 test r11,r11 ; jne 0x400126
+jne die  // jne 0x400126
 pv_ok: // 范围合法：更新 CUR，按 WIDTH 输出字节
 mov qword [CUR], rsi
 mov rcx, qword [WIDTH]
@@ -2158,13 +2604,19 @@ mov rcx, qword [WIDTH]
 // 新代码追加在文件末尾；旧 _start 的 call parse 改为 call preprocess_and_parse。
 pp_ident_start: // 当前字符是否可作为标识符/宏名首字符（字母/_/.）
 .u32 0x41f88348  // cmp rax,0x41
-.u64 0x83480000000a820f, 0x00000030860f5af8  // jb 0x40281c ; cmp rax,0x5a ; jbe 0x40284c
+jb pis_low  // jb 0x40281c ; cmp rax,0x5a ; jbe 0x40284c
+.u32 0x5af88348  // cmp rax,0x5a
+jbe pis_yes  // jbe 0x40284c
 pis_low: // 小写/下划线/点判断
 .u32 0x61f88348  // cmp rax,0x61
-.u64 0x83480000000a820f, 0x0000001c860f7af8  // jb 0x402830 ; cmp rax,0x7a ; jbe 0x40284c
+jb pis_us  // jb 0x402830 ; cmp rax,0x7a ; jbe 0x40284c
+.u32 0x7af88348  // cmp rax,0x7a
+jbe pis_yes  // jbe 0x40284c
 pis_us: // 下划线/点
 .u32 0x5ff88348  // cmp rax,0x5f
-.u64 0x834800000012840f, 0x00000008840f2ef8  // je 0x40284c ; cmp rax,0x2e ; je 0x40284c
+je pis_yes  // je 0x40284c ; cmp rax,0x2e ; je 0x40284c
+.u32 0x2ef88348  // cmp rax,0x2e
+je pis_yes  // je 0x40284c
 mov rax, FALSE
 .u8 0xc3  // ret
 pis_yes: // 是
@@ -2172,7 +2624,9 @@ mov rax, TRUE
 .u8 0xc3  // ret
 pp_ident_char: // 当前字符是否可作为标识符字符（字母/数字/_/.）
 .u32 0x30f88348  // cmp rax,0x30
-.u64 0x83480000000a820f, 0x00000006860f39f8  // jb 0x402868 ; cmp rax,0x39 ; jbe 0x40286e
+jb pic_h  // jb 0x402868 ; cmp rax,0x39 ; jbe 0x40286e
+.u32 0x39f88348  // cmp rax,0x39
+jbe pic_yes  // jbe 0x40286e
 pic_h: // 非数字：复用首字符判断
 .u16 0x9be8  // call 0x402808
 .u32 0xc3ffffff  // 续 call 0x402808 ; ret
@@ -2181,17 +2635,22 @@ mov rax, TRUE
 .u8 0xc3  // ret
 pp_put_al: // 把 al 写入展开缓冲区（检查 1 MiB 上限）
 .u8 0x48  // cmp rsi,rdi
-.u64 0xffffd8a7830ffe39  // 续 cmp rsi,rdi ; jae 0x400126
+.u16 0xfe39  // 续 cmp rsi,rdi ; jae 0x400126
+jae die  // jae 0x400126
 mov byte [rsi], al
 .u32 0xc3c6ff48  // inc rsi ; ret
 pp_copy_bytes: // 从 [r10] 复制 rcx 字节到展开缓冲区
 .u16 0x8548  // test rcx,rcx
-.u64 0x480000001d840fc9, 0xffffd88f830ffe39  // 续 test rcx,rcx ; je 0x4028ab ; cmp rsi,rdi ; jae 0x400126
+.u8 0xc9  // 续 test rcx,rcx ; je 0x4028ab ; cmp rsi,rdi ; jae 0x400126
+je pcb_done  // je 0x4028ab
+.u8 0x48, 0x39, 0xfe  // cmp rsi,rdi
+jae die  // jae 0x400126
 movzx rax, byte [r10]
 mov byte [rsi], al
 .u16 0xff48  // inc rsi
 .u32 0xc2ff49c6  // 续 inc rsi ; inc r10
-.u64 0xffffffdae9c9ff48  // dec rcx ; jmp 0x402885
+.u8 0x48, 0xff, 0xc9  // dec rcx ; jmp 0x402885
+jmp pp_copy_bytes  // jmp 0x402885
 pcb_done: // 复制结束
 .u8 0xc3  // ret
 lookup_macro: // 按 r8/r9 的 token 查宏表 -> rax=替换指针(0=未找到), rcx=替换长度
@@ -2199,23 +2658,27 @@ mov r10, MACROTAB
 mov r11, qword [MACROPTR]
 lm_loop: // 遍历宏表
 .u8 0x4d  // cmp r10,r11
-.u64 0x00000062830fda39  // 续 cmp r10,r11 ; jae 0x402926
+.u16 0xda39  // 续 cmp r10,r11 ; jae 0x402926
+jae lm_notfound  // jae 0x402926
 mov rax, qword [r10]
 .u8 0x4c  // cmp rax,r9
-.u64 0x00000047850fc839  // 续 cmp rax,r9 ; jne 0x402917
+.u16 0xc839  // 续 cmp rax,r9 ; jne 0x402917
+jne lm_next  // jne 0x402917
 mov rcx, r9
 mov rdx, r8
 mov rbx, r10
 .u32 0x08c38348  // add rbx,0x8
 lm_cmp: // 比较宏名
 .u8 0x48  // test rcx,rcx
-.u64 0x0000001f840fc985  // 续 test rcx,rcx ; je 0x402905
+.u16 0xc985  // 续 test rcx,rcx ; je 0x402905
+je lm_found  // je 0x402905
 movzx rax, byte [rdx]
 movzx r12, byte [rbx]
 .u8 0x4c  // cmp rax,r12
 .u16 0xe039  // 续 cmp rax,r12
-.u32 0x0020850f  // jne 0x402917
-.u64 0xc3ff48c2ff480000, 0xffffffd8e9c9ff48  // 续 jne 0x402917 ; inc rdx ; inc rbx ; dec rcx ; jmp 0x4028dd
+jne lm_next  // jne 0x402917
+.u8 0x48, 0xff, 0xc2, 0x48, 0xff, 0xc3, 0x48, 0xff, 0xc9  // 续 jne 0x402917 ; inc rdx ; inc rbx ; dec rcx ; jmp 0x4028dd
+jmp lm_cmp  // jmp 0x4028dd
 lm_found: // 找到宏：取替换长度/指针
 mov rbx, r10
 .u8 0x4c  // add rbx,r9
@@ -2227,7 +2690,8 @@ mov rax, qword [rbx + QWORD_SIZE]
 lm_next: // 下一项
 mov rax, qword [r10]
 .u32 0x49c20149  // add r10,rax ; add r10,0x18
-.u64 0xffffff95e918c283  // 续 add r10,0x18 ; jmp 0x4028bb
+.u8 0x83, 0xc2, 0x18  // 续 add r10,0x18 ; jmp 0x4028bb
+jmp lm_loop  // jmp 0x4028bb
 lm_notfound: // 未找到
 mov rax, FALSE
 .u8 0xc3  // ret
@@ -2235,125 +2699,181 @@ detect_def: // 旧宏定义解析（已停用，保留原地址）
 mov r8, r14
 dd_skip: // 跳过行首空白
 .u8 0x4d  // cmp r8,r15
-.u64 0x00000285830ff839  // 续 cmp r8,r15 ; jae 0x402bbf
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x402bbf
+jae dd_no  // jae 0x402bbf
 movzx rax, byte [r8]
 .u8 0x48  // cmp rax,0x20
-.u64 0x00000f840f20f883, 0x05840f09f8834800, 0x00000008e9000000  // 续 cmp rax,0x20 ; je 0x402957 ; cmp rax,0x9 ; je 0x402957 ; jmp 0x40295f
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x402957 ; cmp rax,0x9 ; je 0x402957 ; jmp 0x40295f
+je dd_skip_inc  // je 0x402957
+.u32 0x9f88348  // cmp rax,0x9
+je dd_skip_inc  // je 0x402957
+jmp dd_after  // jmp 0x40295f
 dd_skip_inc:
-.u64 0xffffffd2e9c0ff49  // inc r8 ; jmp 0x402931
+.u8 0x49, 0xff, 0xc0  // inc r8 ; jmp 0x402931
+jmp dd_skip  // jmp 0x402931
 dd_after: // 检查旧语法
 .u16 0x8348  // cmp rax,0x23
-.u64 0x00000256850f23f8  // 续 cmp rax,0x23 ; jne 0x402bbf
+.u16 0x23f8  // 续 cmp rax,0x23 ; jne 0x402bbf
+jne dd_no  // jne 0x402bbf
 mov rax, r8
 .u8 0x48  // add rax,0x5
 .u32 0x4c05c083  // 续 add rax,0x5 ; cmp rax,r15
-.u64 0x00000246870ff839  // 续 cmp rax,r15 ; ja 0x402bbf
+.u16 0xf839  // 续 cmp rax,r15 ; ja 0x402bbf
+ja dd_no  // ja 0x402bbf
 mov rcx, r8
 .u8 0x48  // inc rcx
 .u16 0xc1ff  // 续 inc rcx
 movzx rax, byte [rcx]
 .u8 0x48  // cmp rax,0x64
-.u32 0x0f64f883  // 续 cmp rax,0x64 ; jne 0x402bbf
-.u64 0xc1ff480000023285  // 续 jne 0x402bbf ; inc rcx
+.u8 0x83, 0xf8, 0x64  // 续 cmp rax,0x64 ; jne 0x402bbf
+jne dd_no  // jne 0x402bbf
+.u8 0x48, 0xff, 0xc1  // 续 jne 0x402bbf ; inc rcx
 movzx rax, byte [rcx]
 .u8 0x48  // cmp rax,0x65
-.u32 0x0f65f883  // 续 cmp rax,0x65 ; jne 0x402bbf
-.u64 0xc1ff480000022185  // 续 jne 0x402bbf ; inc rcx
+.u8 0x83, 0xf8, 0x65  // 续 cmp rax,0x65 ; jne 0x402bbf
+jne dd_no  // jne 0x402bbf
+.u8 0x48, 0xff, 0xc1  // 续 jne 0x402bbf ; inc rcx
 movzx rax, byte [rcx]
 .u8 0x48  // cmp rax,0x66
-.u32 0x0f66f883  // 续 cmp rax,0x66 ; jne 0x402bbf
-.u64 0xc1ff480000021085  // 续 jne 0x402bbf ; inc rcx
+.u8 0x83, 0xf8, 0x66  // 续 cmp rax,0x66 ; jne 0x402bbf
+jne dd_no  // jne 0x402bbf
+.u8 0x48, 0xff, 0xc1  // 续 jne 0x402bbf ; inc rcx
 movzx rax, byte [rcx]
 .u8 0x48  // cmp rax,0x20
-.u64 0x00000f840f20f883, 0x05840f09f8834800, 0x000001f0e9000000  // 续 cmp rax,0x20 ; je 0x4029cf ; cmp rax,0x9 ; je 0x4029cf ; jmp 0x402bbf
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x4029cf ; cmp rax,0x9 ; je 0x4029cf ; jmp 0x402bbf
+je dd_wsok  // je 0x4029cf
+.u32 0x9f88348  // cmp rax,0x9
+je dd_wsok  // je 0x4029cf
+jmp dd_no  // jmp 0x402bbf
 dd_wsok: // alias 后空白
 mov r8, rcx
 .u8 0x49  // inc r8
 .u16 0xc0ff  // 续 inc r8
 dd_skip2:
 .u8 0x4d  // cmp r8,r15
-.u64 0xffffd748830ff839  // 续 cmp r8,r15 ; jae 0x400126
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [r8]
 .u8 0x48  // cmp rax,0x20
-.u64 0x00000f840f20f883, 0x05840f09f8834800, 0x00000008e9000000  // 续 cmp rax,0x20 ; je 0x4029fb ; cmp rax,0x9 ; je 0x4029fb ; jmp 0x402a03
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x4029fb ; cmp rax,0x9 ; je 0x4029fb ; jmp 0x402a03
+je dd_skip2_inc  // je 0x4029fb
+.u32 0x9f88348  // cmp rax,0x9
+je dd_skip2_inc  // je 0x4029fb
+jmp dd_name_start  // jmp 0x402a03
 dd_skip2_inc:
-.u64 0xffffffd2e9c0ff49  // inc r8 ; jmp 0x4029d5
+.u8 0x49, 0xff, 0xc0  // inc r8 ; jmp 0x4029d5
+jmp dd_skip2  // jmp 0x4029d5
 dd_name_start: // 宏名首字符
 .u16 0x00e8  // call 0x402808
 .u32 0x48fffffe  // 续 call 0x402808 ; test rax,rax
-.u64 0xffffd715840fc085  // 续 test rax,rax ; je 0x400126
+.u16 0xc085  // 续 test rax,rax ; je 0x400126
+je die  // je 0x400126
 mov r9, r8
 dd_name_loop: // 扫描宏名
 .u32 0x4dc0ff49  // inc r8 ; cmp r8,r15
-.u64 0x00000012830ff839  // 续 cmp r8,r15 ; jae 0x402a32
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x402a32
+jae dd_name_end  // jae 0x402a32
 movzx rax, byte [r8]
 .u16 0x2be8  // call 0x402854
 .u32 0x48fffffe  // 续 call 0x402854 ; test rax,rax
-.u64 0xffffffe2850fc085  // 续 test rax,rax ; jne 0x402a14
+.u16 0xc085  // 续 test rax,rax ; jne 0x402a14
+jne dd_name_loop  // jne 0x402a14
 dd_name_end: // 宏名结束，要求空白
 mov r10, r8
 .u8 0x4d  // cmp r8,r15
-.u64 0xffffd6e8830ff839  // 续 cmp r8,r15 ; jae 0x400126
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [r8]
 .u8 0x48  // cmp rax,0x20
-.u64 0x00000f840f20f883, 0x05840f09f8834800, 0xffffd6cbe9000000  // 续 cmp rax,0x20 ; je 0x402a5b ; cmp rax,0x9 ; je 0x402a5b ; jmp 0x400126
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x402a5b ; cmp rax,0x9 ; je 0x402a5b ; jmp 0x400126
+je dd_ws2  // je 0x402a5b
+.u32 0x9f88348  // cmp rax,0x9
+je dd_ws2  // je 0x402a5b
+jmp die  // jmp 0x400126
 dd_ws2:
 dd_skip3: // 跳过空白
 .u8 0x4d  // cmp r8,r15
-.u64 0x00000025830ff839  // 续 cmp r8,r15 ; jae 0x402a89
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x402a89
+jae dd_repl_start  // jae 0x402a89
 movzx rax, byte [r8]
 .u8 0x48  // cmp rax,0x20
-.u64 0x00000f840f20f883, 0x05840f09f8834800, 0x00000008e9000000  // 续 cmp rax,0x20 ; je 0x402a81 ; cmp rax,0x9 ; je 0x402a81 ; jmp 0x402a89
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x402a81 ; cmp rax,0x9 ; je 0x402a81 ; jmp 0x402a89
+je dd_skip3_inc  // je 0x402a81
+.u32 0x9f88348  // cmp rax,0x9
+je dd_skip3_inc  // je 0x402a81
+jmp dd_repl_start  // jmp 0x402a89
 dd_skip3_inc:
-.u64 0xffffffd2e9c0ff49  // inc r8 ; jmp 0x402a5b
+.u8 0x49, 0xff, 0xc0  // inc r8 ; jmp 0x402a5b
+jmp dd_ws2  // jmp 0x402a5b
 dd_repl_start: // 替换内容起点
 mov r11, r8
 dd_repl_loop: // 扫描到行尾或 // 注释
 .u8 0x4d  // cmp r8,r15
-.u64 0x0000003d830ff839  // 续 cmp r8,r15 ; jae 0x402ad2
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x402ad2
+jae dd_repl_end  // jae 0x402ad2
 movzx rax, byte [r8]
 .u32 0x0af88348  // cmp rax,0xa
-.u64 0x83480000002f840f, 0x0000001d850f2ff8  // je 0x402ad2 ; cmp rax,0x2f ; jne 0x402aca
+je dd_repl_end  // je 0x402ad2 ; cmp rax,0x2f ; jne 0x402aca
+.u32 0x2ff88348  // cmp rax,0x2f
+jne dd_repl_next  // jne 0x402aca
 mov rcx, r8
 .u32 0x4cc1ff48  // inc rcx ; cmp rcx,r15
-.u64 0x0000000e830ff939  // 续 cmp rcx,r15 ; jae 0x402aca
+.u16 0xf939  // 续 cmp rcx,r15 ; jae 0x402aca
+jae dd_repl_next  // jae 0x402aca
 movzx rdx, byte [rcx]
 .u16 0x8348  // cmp rdx,0x2f
-.u64 0x00000008840f2ffa  // 续 cmp rdx,0x2f ; je 0x402ad2
+.u16 0x2ffa  // 续 cmp rdx,0x2f ; je 0x402ad2
+je dd_repl_end  // je 0x402ad2
 dd_repl_next:
-.u64 0xffffffbae9c0ff49  // inc r8 ; jmp 0x402a8c
+.u8 0x49, 0xff, 0xc0  // inc r8 ; jmp 0x402a8c
+jmp dd_repl_loop  // jmp 0x402a8c
 dd_repl_end: // 去掉末尾空白
 mov rbx, r8
 mov rcx, r8
 dd_trim: // 回溯末尾空白
-.u32 0x0fd9394c  // cmp rcx,r11 ; jbe 0x402b09
-.u64 0xc9ff480000002886  // 续 jbe 0x402b09 ; dec rcx
+.u8 0x4c, 0x39, 0xd9  // cmp rcx,r11 ; jbe 0x402b09
+jbe dd_trim_done  // jbe 0x402b09
+.u8 0x48, 0xff, 0xc9  // 续 jbe 0x402b09 ; dec rcx
 movzx rax, byte [rcx]
 .u8 0x48  // cmp rax,0x20
-.u64 0xffffe6840f20f883, 0xdc840f09f88348ff, 0x0f0df88348ffffff, 0xc1ff48ffffffd284  // 续 cmp rax,0x20 ; je 0x402ad8 ; cmp rax,0x9 ; je 0x402ad8 ; cmp rax,0xd ; je 0x402ad8 ; inc rcx
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x402ad8 ; cmp rax,0x9 ; je 0x402ad8 ; cmp rax,0xd ; je 0x402ad8 ; inc rcx
+je dd_trim  // je 0x402ad8
+.u32 0x9f88348  // cmp rax,0x9
+je dd_trim  // je 0x402ad8
+.u32 0xdf88348  // cmp rax,0xd
+je dd_trim  // je 0x402ad8
+.u8 0x48, 0xff, 0xc1  // inc rcx
 dd_trim_done: // 计算名字/替换长度
 mov rdx, r10
 .u32 0x48ca294c  // sub rdx,r9 ; test rdx,rdx
-.u64 0xffffd60e840fd285, 0x0f000000fffa8148, 0xd9294cffffd60187  // 续 test rdx,rdx ; je 0x400126 ; cmp rdx,0xff ; ja 0x400126 ; sub rcx,r11
+.u16 0xd285  // 续 test rdx,rdx ; je 0x400126 ; cmp rdx,0xff ; ja 0x400126 ; sub rcx,r11
+je die  // je 0x400126
+.u8 0x48, 0x81, 0xfa, 0xff, 0x0, 0x0, 0x0  // cmp rdx,0xff
+ja die  // ja 0x400126
+.u8 0x4c, 0x29, 0xd9  // sub rcx,r11
 mov r10, qword [MACROPTR]
 .u8 0x4d  // test r10,r10
-.u64 0x00000007850fd285  // 续 test r10,r10 ; jne 0x402b40
+.u16 0xd285  // 续 test r10,r10 ; jne 0x402b40
+jne dd_have  // jne 0x402b40
 mov r10, MACROTAB
 dd_have: // 宏表位置
 mov rax, r10
 .u32 0x48d00148  // add rax,rdx ; add rax,0x18
-.u64 0x0000f8814818c083, 0xffffd5cf870f0062  // 续 add rax,0x18 ; cmp rax,0x620000 ; ja 0x400126
+.u8 0x83, 0xc0, 0x18, 0x48, 0x81, 0xf8, 0x0, 0x0, 0x62, 0x0  // 续 add rax,0x18 ; cmp rax,0x620000 ; ja 0x400126
+ja die  // ja 0x400126
 mov qword [r10], rdx
 .u32 0x08c28349  // add r10,0x8
 mov r8, rdx
 dd_copy_name: // 复制宏名
 .u8 0x4d  // test r8,r8
-.u64 0x00000015840fc085  // 续 test r8,r8 ; je 0x402b7f
+.u16 0xc085  // 续 test r8,r8 ; je 0x402b7f
+je dd_name_copied  // je 0x402b7f
 movzx rax, byte [r9]
 mov byte [r10], al
 .u16 0xff49  // inc r9
 .u32 0xc2ff49c1  // 续 inc r9 ; inc r10
-.u64 0xffffffe2e9c8ff49  // dec r8 ; jmp 0x402b61
+.u8 0x49, 0xff, 0xc8  // dec r8 ; jmp 0x402b61
+jmp dd_copy_name  // jmp 0x402b61
 dd_name_copied: // 写入替换长度/指针
 mov qword [r10], rcx
 mov qword [r10 + QWORD_SIZE], r11
@@ -2361,10 +2881,14 @@ mov qword [r10 + QWORD_SIZE], r11
 mov qword [MACROPTR], r10
 dd_skip_nl: // 跳到下一行
 .u8 0x4c  // cmp rbx,r15
-.u64 0x00000019830ffb39  // 续 cmp rbx,r15 ; jae 0x402bb4
+.u16 0xfb39  // 续 cmp rbx,r15 ; jae 0x402bb4
+jae dd_set_r14  // jae 0x402bb4
 movzx rax, byte [rbx]
 .u16 0x8348  // cmp rax,0xa
-.u64 0x00000008840f0af8, 0xffffffe1e9c3ff48  // 续 cmp rax,0xa ; je 0x402bb1 ; inc rbx ; jmp 0x402b92
+.u16 0xaf8  // 续 cmp rax,0xa ; je 0x402bb1 ; inc rbx ; jmp 0x402b92
+je dd_nl_found  // je 0x402bb1
+.u8 0x48, 0xff, 0xc3  // inc rbx
+jmp dd_skip_nl  // jmp 0x402b92
 dd_nl_found: // 跳过换行
 .u8 0x48  // inc rbx
 .u16 0xc3ff  // 续 inc rbx
@@ -2383,72 +2907,91 @@ mov rdi, EXPEND
 pp_more: // 逐行处理
 .u8 0x4d  // cmp r14,r15
 .u16 0xfe39  // 续 cmp r14,r15
-.u32 0x015a830f  // jae 0x402d48
-.u64 0x480000018ce80000, 0xffffffe9850fc085  // 续 jae 0x402d48 ; call 0x402d7f ; test rax,rax ; jne 0x402be5
+jae pp_done  // jae 0x402d48
+.u64 0xc085480000018ce8  // 续 jae 0x402d48 ; call 0x402d7f ; test rax,rax ; jne 0x402be5
+jne pp_more  // jne 0x402be5
 pp_line_loop: // 扫描普通行
 .u8 0x4d  // cmp r14,r15
-.u64 0x00000143830ffe39  // 续 cmp r14,r15 ; jae 0x402d48
+.u16 0xfe39  // 续 cmp r14,r15 ; jae 0x402d48
+jae pp_done  // jae 0x402d48
 movzx rax, byte [r14]
 .u32 0x0af88348  // cmp rax,0xa
-.u64 0x834800000113840f, 0x00000046850f2ff8  // je 0x402d26 ; cmp rax,0x2f ; jne 0x402c63
+je pp_copy_nl  // je 0x402d26 ; cmp rax,0x2f ; jne 0x402c63
+.u32 0x2ff88348  // cmp rax,0x2f
+jne pp_notslash  // jne 0x402c63
 mov rcx, r14
 .u32 0x4cc1ff48  // inc rcx ; cmp rcx,r15
-.u64 0x00000037830ff939  // 续 cmp rcx,r15 ; jae 0x402c63
+.u16 0xf939  // 续 cmp rcx,r15 ; jae 0x402c63
+jae pp_notslash  // jae 0x402c63
 movzx rcx, byte [rcx]
 .u8 0x48  // cmp rcx,0x2f
 .u16 0xf983  // 续 cmp rcx,0x2f
-.u32 0x05840f2f  // 续 cmp rcx,0x2f ; je 0x402c3f
-.u64 0x00000024e9000000  // 续 je 0x402c3f ; jmp 0x402c63
+.u8 0x2f  // 续 cmp rcx,0x2f ; je 0x402c3f
+je pp_comment  // je 0x402c3f
+jmp pp_notslash  // 续 je 0x402c3f ; jmp 0x402c63
 pp_comment: // 注释原样复制
 .u8 0x4d  // cmp r14,r15
-.u64 0x00000100830ffe39  // 续 cmp r14,r15 ; jae 0x402d48
+.u16 0xfe39  // 续 cmp r14,r15 ; jae 0x402d48
+jae pp_done  // jae 0x402d48
 movzx rax, byte [r14]
 .u8 0x48  // cmp rax,0xa
 .u16 0xf883  // 续 cmp rax,0xa
-.u32 0xd0840f0a  // 续 cmp rax,0xa ; je 0x402d26
-.u64 0xfffffc1be8000000, 0xffffffdce9c6ff49  // 续 je 0x402d26 ; call 0x402876 ; inc r14 ; jmp 0x402c3f
+.u8 0xa  // 续 cmp rax,0xa ; je 0x402d26
+je pp_copy_nl  // je 0x402d26
+.u64 0xc6ff49fffffc1be8  // 续 je 0x402d26 ; call 0x402876 ; inc r14 ; jmp 0x402c3f
+jmp pp_comment  // jmp 0x402c3f
 pp_notslash: // 非注释字符
 .u32 0x30f88348  // cmp rax,0x30
-.u64 0x83480000000a820f, 0x0000006f860f39f8  // jb 0x402c77 ; cmp rax,0x39 ; jbe 0x402ce6
+jb pp_chk_ident  // jb 0x402c77 ; cmp rax,0x39 ; jbe 0x402ce6
+.u32 0x39f88348  // cmp rax,0x39
+jbe pp_digit_run  // jbe 0x402ce6
 pp_chk_ident: // 标识符 token 开头
 .u16 0x8ce8  // call 0x402808
 .u32 0x48fffffb  // 续 call 0x402808 ; test rax,rax
-.u64 0x000000b2840fc085  // 续 test rax,rax ; je 0x402d37
+.u16 0xc085  // 续 test rax,rax ; je 0x402d37
+je pp_other  // je 0x402d37
 mov r8, r14
 mov r10, r14
 pp_tok_scan: // 扫描完整标识符 token
 .u32 0x4dc2ff49  // inc r10 ; cmp r10,r15
-.u64 0x00000012830ffa39  // 续 cmp r10,r15 ; jae 0x402ca9
+.u16 0xfa39  // 续 cmp r10,r15 ; jae 0x402ca9
+jae pp_tok_end  // jae 0x402ca9
 movzx rax, byte [r10]
 .u16 0xb4e8  // call 0x402854
 .u32 0x48fffffb  // 续 call 0x402854 ; test rax,rax
-.u64 0xffffffe2850fc085  // 续 test rax,rax ; jne 0x402c8b
+.u16 0xc085  // 续 test rax,rax ; jne 0x402c8b
+jne pp_tok_scan  // jne 0x402c8b
 pp_tok_end: // 查宏表
 mov r9, r10
 .u8 0x4d  // sub r9,r8
-.u64 0x48fffffbf8e8c129, 0x00000013840fc085  // 续 sub r9,r8 ; call 0x4028ac ; test rax,rax ; je 0x402cd0
+.u8 0x29, 0xc1, 0xe8, 0xf8, 0xfb, 0xff, 0xff, 0x48, 0x85, 0xc0  // 续 sub r9,r8 ; call 0x4028ac ; test rax,rax ; je 0x402cd0
+je pp_tok_copy  // je 0x402cd0
 mov r10, rax
 .u8 0xe8  // call 0x402885
 .u32 0xfffffbc0  // 续 call 0x402885
 mov r14, r8
-.u64 0xffffff2ce9ce014d  // add r14,r9 ; jmp 0x402bfc
+.u8 0x4d, 0x1, 0xce  // add r14,r9 ; jmp 0x402bfc
+jmp pp_line_loop  // jmp 0x402bfc
 pp_tok_copy: // 未命中宏则原样复制
 mov r10, r8
 mov rcx, r9
 .u8 0xe8  // call 0x402885
 .u32 0xfffffbaa  // 续 call 0x402885
 mov r14, r8
-.u64 0xffffff16e9ce014d  // add r14,r9 ; jmp 0x402bfc
+.u8 0x4d, 0x1, 0xce  // add r14,r9 ; jmp 0x402bfc
+jmp pp_line_loop  // jmp 0x402bfc
 pp_digit_run: // 数字开头的 token 原样复制（不查宏）
 mov r8, r14
 mov r10, r14
 pp_dig_scan: // 扫描数字 token
 .u32 0x4dc2ff49  // inc r10 ; cmp r10,r15
-.u64 0x00000012830ffa39  // 续 cmp r10,r15 ; jae 0x402d0a
+.u16 0xfa39  // 续 cmp r10,r15 ; jae 0x402d0a
+jae pp_dig_end  // jae 0x402d0a
 movzx rax, byte [r10]
 .u16 0x53e8  // call 0x402854
 .u32 0x48fffffb  // 续 call 0x402854 ; test rax,rax
-.u64 0xffffffe2850fc085  // 续 test rax,rax ; jne 0x402cec
+.u16 0xc085  // 续 test rax,rax ; jne 0x402cec
+jne pp_dig_scan  // jne 0x402cec
 pp_dig_end:
 mov r9, r10
 .u8 0x4d  // sub r9,r8
@@ -2458,17 +3001,20 @@ mov rcx, r9
 .u8 0xe8  // call 0x402885
 .u32 0xfffffb6a  // 续 call 0x402885
 mov r14, r8
-.u64 0xfffffed6e9ce014d  // add r14,r9 ; jmp 0x402bfc
+.u8 0x4d, 0x1, 0xce  // add r14,r9 ; jmp 0x402bfc
+jmp pp_line_loop  // jmp 0x402bfc
 pp_copy_nl: // 复制换行并回到行首检测
 movzx rax, byte [r14]
 .u8 0xe8  // call 0x402876
 .u32 0xfffffb47  // 续 call 0x402876
-.u64 0xfffffeaee9c6ff49  // inc r14 ; jmp 0x402be5
+.u8 0x49, 0xff, 0xc6  // inc r14 ; jmp 0x402be5
+jmp pp_more  // jmp 0x402be5
 pp_other: // 其它字符复制
 movzx rax, byte [r14]
 .u8 0xe8  // call 0x402876
 .u32 0xfffffb36  // 续 call 0x402876
-.u64 0xfffffeb4e9c6ff49  // inc r14 ; jmp 0x402bfc
+.u8 0x49, 0xff, 0xc6  // inc r14 ; jmp 0x402bfc
+jmp pp_line_loop  // jmp 0x402bfc
 pp_done: // 预处理完成：CUR=EXPBUF, END=展开结束
 mov rax, EXPBUF
 mov qword [CUR], rax
@@ -2478,7 +3024,7 @@ preprocess_and_parse: // 入口包装：保存 callee-saved 寄存器，先预�
 .u8 0x53  // push rbx
 .u16 0x4155  // push rbp ; push r12
 .u32 0x41554154  // 续 push r12 ; push r13 ; push r14
-.u64 0xfffffe58e8574156, 0x5c415d415e415f41, 0xc3ffffd4f7e85b5d  // 续 push r14 ; push r15 ; call 0x402bc7 ; pop r15 ; pop r14 ; pop r13 ; pop r12 ; pop rbp ; pop rbx ; call 0x400275 ; ret
+.u64 0xfffffe58e8574156, 0x5c415d415e415f41, 0xc30000052ae85b5d  // 续 push r14 ; push r15 ; call preprocess ; pop r15..rbx ; call parse_with_fixups ; ret
 
 // ==== alias <名称> = <值>：替换旧宏预处理 ====
 // 新代码追加在文件末尾；preprocess 里的 call detect_def 改为 call detect_alias。
@@ -2486,135 +3032,194 @@ detect_alias: // 识别行首 alias：解析 alias <名称> = <值>，写入宏�
 mov r8, r14
 da_skip: // 跳过行首空白
 .u8 0x4d  // cmp r8,r15
-.u64 0x000002ab830ff839  // 续 cmp r8,r15 ; jae 0x403036
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x403036
+jae da_no  // jae 0x403036
 movzx rax, byte [r8]
 .u8 0x48  // cmp rax,0x20
-.u64 0x00000f840f20f883, 0x05840f09f8834800, 0x00000008e9000000  // 续 cmp rax,0x20 ; je 0x402da8 ; cmp rax,0x9 ; je 0x402da8 ; jmp 0x402db0
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x402da8 ; cmp rax,0x9 ; je 0x402da8 ; jmp 0x402db0
+je da_skip_inc  // je 0x402da8
+.u32 0x9f88348  // cmp rax,0x9
+je da_skip_inc  // je 0x402da8
+jmp da_after  // jmp 0x402db0
 da_skip_inc: // 跳空白
-.u64 0xffffffd2e9c0ff49  // inc r8 ; jmp 0x402d82
+.u8 0x49, 0xff, 0xc0  // inc r8 ; jmp 0x402d82
+jmp da_skip  // jmp 0x402d82
 da_after: // 检查 alias
 .u16 0x8348  // cmp rax,0x61
-.u64 0x0000027c850f61f8  // 续 cmp rax,0x61 ; jne 0x403036
+.u16 0x61f8  // 续 cmp rax,0x61 ; jne 0x403036
+jne da_no  // jne 0x403036
 mov rax, r8
 .u8 0x48  // add rax,0x6
 .u32 0x4c06c083  // 续 add rax,0x6 ; cmp rax,r15
-.u64 0x0000026c870ff839  // 续 cmp rax,r15 ; ja 0x403036
+.u16 0xf839  // 续 cmp rax,r15 ; ja 0x403036
+ja da_no  // ja 0x403036
 mov rcx, r8
 .u8 0x48  // inc rcx
 .u16 0xc1ff  // 续 inc rcx
 movzx rax, byte [rcx]
 .u8 0x48  // cmp rax,0x6c
-.u32 0x0f6cf883  // 续 cmp rax,0x6c ; jne 0x403036
-.u64 0xc1ff480000025885  // 续 jne 0x403036 ; inc rcx
+.u8 0x83, 0xf8, 0x6c  // 续 cmp rax,0x6c ; jne 0x403036
+jne da_no  // jne 0x403036
+.u8 0x48, 0xff, 0xc1  // 续 jne 0x403036 ; inc rcx
 movzx rax, byte [rcx]
 .u8 0x48  // cmp rax,0x69
-.u32 0x0f69f883  // 续 cmp rax,0x69 ; jne 0x403036
-.u64 0xc1ff480000024785  // 续 jne 0x403036 ; inc rcx
+.u8 0x83, 0xf8, 0x69  // 续 cmp rax,0x69 ; jne 0x403036
+jne da_no  // jne 0x403036
+.u8 0x48, 0xff, 0xc1  // 续 jne 0x403036 ; inc rcx
 movzx rax, byte [rcx]
 .u8 0x48  // cmp rax,0x61
-.u32 0x0f61f883  // 续 cmp rax,0x61 ; jne 0x403036
-.u64 0xc1ff480000023685  // 续 jne 0x403036 ; inc rcx
+.u8 0x83, 0xf8, 0x61  // 续 cmp rax,0x61 ; jne 0x403036
+jne da_no  // jne 0x403036
+.u8 0x48, 0xff, 0xc1  // 续 jne 0x403036 ; inc rcx
 movzx rax, byte [rcx]
 .u8 0x48  // cmp rax,0x73
-.u32 0x0f73f883  // 续 cmp rax,0x73 ; jne 0x403036
-.u64 0xc1ff480000022585  // 续 jne 0x403036 ; inc rcx
+.u8 0x83, 0xf8, 0x73  // 续 cmp rax,0x73 ; jne 0x403036
+jne da_no  // jne 0x403036
+.u8 0x48, 0xff, 0xc1  // 续 jne 0x403036 ; inc rcx
 movzx rax, byte [rcx]
 .u8 0x48  // cmp rax,0x20
-.u64 0x00000f840f20f883, 0x05840f09f8834800, 0x00000205e9000000  // 续 cmp rax,0x20 ; je 0x402e31 ; cmp rax,0x9 ; je 0x402e31 ; jmp 0x403036
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x402e31 ; cmp rax,0x9 ; je 0x402e31 ; jmp 0x403036
+je da_wsok  // je 0x402e31
+.u32 0x9f88348  // cmp rax,0x9
+je da_wsok  // je 0x402e31
+jmp da_no  // jmp 0x403036
 da_wsok: // alias 后空白
 mov r8, rcx
 .u8 0x49  // inc r8
 .u16 0xc0ff  // 续 inc r8
 da_skip2: // 跳过名称前空白
 .u8 0x4d  // cmp r8,r15
-.u64 0xffffd2e6830ff839  // 续 cmp r8,r15 ; jae 0x400126
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [r8]
 .u8 0x48  // cmp rax,0x20
-.u64 0x00000f840f20f883, 0x05840f09f8834800, 0x00000008e9000000  // 续 cmp rax,0x20 ; je 0x402e5d ; cmp rax,0x9 ; je 0x402e5d ; jmp 0x402e65
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x402e5d ; cmp rax,0x9 ; je 0x402e5d ; jmp 0x402e65
+je da_skip2_inc  // je 0x402e5d
+.u32 0x9f88348  // cmp rax,0x9
+je da_skip2_inc  // je 0x402e5d
+jmp da_name_start  // jmp 0x402e65
 da_skip2_inc: // 跳空白
-.u64 0xffffffd2e9c0ff49  // inc r8 ; jmp 0x402e37
+.u8 0x49, 0xff, 0xc0  // inc r8 ; jmp 0x402e37
+jmp da_skip2  // jmp 0x402e37
 da_name_start: // 名称首字符
 .u16 0x9ee8  // call 0x402808
 .u32 0x48fffff9  // 续 call 0x402808 ; test rax,rax
-.u64 0xffffd2b3840fc085  // 续 test rax,rax ; je 0x400126
+.u16 0xc085  // 续 test rax,rax ; je 0x400126
+je die  // je 0x400126
 mov r9, r8
 da_name_loop: // 扫描名称
 .u32 0x4dc0ff49  // inc r8 ; cmp r8,r15
-.u64 0x00000012830ff839  // 续 cmp r8,r15 ; jae 0x402e94
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x402e94
+jae da_name_end  // jae 0x402e94
 movzx rax, byte [r8]
 .u16 0xc9e8  // call 0x402854
 .u32 0x48fffff9  // 续 call 0x402854 ; test rax,rax
-.u64 0xffffffe2850fc085  // 续 test rax,rax ; jne 0x402e76
+.u16 0xc085  // 续 test rax,rax ; jne 0x402e76
+jne da_name_loop  // jne 0x402e76
 da_name_end: // 名称结束，跳过空白找 =
 mov r10, r8
 da_eq_skip: // 跳过 = 前空白
 .u8 0x4d  // cmp r8,r15
-.u64 0xffffd286830ff839  // 续 cmp r8,r15 ; jae 0x400126
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x400126
+jae die  // jae 0x400126
 movzx rax, byte [r8]
 .u8 0x48  // cmp rax,0x20
-.u64 0x00000f840f20f883, 0x05840f09f8834800, 0x00000008e9000000  // 续 cmp rax,0x20 ; je 0x402ebd ; cmp rax,0x9 ; je 0x402ebd ; jmp 0x402ec5
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x402ebd ; cmp rax,0x9 ; je 0x402ebd ; jmp 0x402ec5
+je da_eq_skip_inc  // je 0x402ebd
+.u32 0x9f88348  // cmp rax,0x9
+je da_eq_skip_inc  // je 0x402ebd
+jmp da_eq_chk  // jmp 0x402ec5
 da_eq_skip_inc: // 跳空白
-.u64 0xffffffd2e9c0ff49  // inc r8 ; jmp 0x402e97
+.u8 0x49, 0xff, 0xc0  // inc r8 ; jmp 0x402e97
+jmp da_eq_skip  // jmp 0x402e97
 da_eq_chk: // 必须是 =
 .u8 0x48  // cmp rax,0x3d
-.u32 0x0f3df883  // 续 cmp rax,0x3d ; jne 0x400126
-.u64 0xc0ff49ffffd25785  // 续 jne 0x400126 ; inc r8
+.u8 0x83, 0xf8, 0x3d  // 续 cmp rax,0x3d ; jne 0x400126
+jne die  // jne 0x400126
+.u8 0x49, 0xff, 0xc0  // 续 jne 0x400126 ; inc r8
 da_val_skip: // 跳过 = 后空白
 .u8 0x4d  // cmp r8,r15
-.u64 0x00000025830ff839  // 续 cmp r8,r15 ; jae 0x402f00
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x402f00
+jae da_repl_start  // jae 0x402f00
 movzx rax, byte [r8]
 .u8 0x48  // cmp rax,0x20
-.u64 0x00000f840f20f883, 0x05840f09f8834800, 0x00000008e9000000  // 续 cmp rax,0x20 ; je 0x402ef8 ; cmp rax,0x9 ; je 0x402ef8 ; jmp 0x402f00
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x402ef8 ; cmp rax,0x9 ; je 0x402ef8 ; jmp 0x402f00
+je da_val_skip_inc  // je 0x402ef8
+.u32 0x9f88348  // cmp rax,0x9
+je da_val_skip_inc  // je 0x402ef8
+jmp da_repl_start  // jmp 0x402f00
 da_val_skip_inc: // 跳空白
-.u64 0xffffffd2e9c0ff49  // inc r8 ; jmp 0x402ed2
+.u8 0x49, 0xff, 0xc0  // inc r8 ; jmp 0x402ed2
+jmp da_val_skip  // jmp 0x402ed2
 da_repl_start: // 值起点
 mov r11, r8
 da_repl_loop: // 扫描值到行尾或 // 注释
 .u8 0x4d  // cmp r8,r15
-.u64 0x0000003d830ff839  // 续 cmp r8,r15 ; jae 0x402f49
+.u16 0xf839  // 续 cmp r8,r15 ; jae 0x402f49
+jae da_repl_end  // jae 0x402f49
 movzx rax, byte [r8]
 .u32 0x0af88348  // cmp rax,0xa
-.u64 0x83480000002f840f, 0x0000001d850f2ff8  // je 0x402f49 ; cmp rax,0x2f ; jne 0x402f41
+je da_repl_end  // je 0x402f49 ; cmp rax,0x2f ; jne 0x402f41
+.u32 0x2ff88348  // cmp rax,0x2f
+jne da_repl_next  // jne 0x402f41
 mov rcx, r8
 .u32 0x4cc1ff48  // inc rcx ; cmp rcx,r15
-.u64 0x0000000e830ff939  // 续 cmp rcx,r15 ; jae 0x402f41
+.u16 0xf939  // 续 cmp rcx,r15 ; jae 0x402f41
+jae da_repl_next  // jae 0x402f41
 movzx rdx, byte [rcx]
 .u16 0x8348  // cmp rdx,0x2f
-.u64 0x00000008840f2ffa  // 续 cmp rdx,0x2f ; je 0x402f49
+.u16 0x2ffa  // 续 cmp rdx,0x2f ; je 0x402f49
+je da_repl_end  // je 0x402f49
 da_repl_next: // 继续扫描值
-.u64 0xffffffbae9c0ff49  // inc r8 ; jmp 0x402f03
+.u8 0x49, 0xff, 0xc0  // inc r8 ; jmp 0x402f03
+jmp da_repl_loop  // jmp 0x402f03
 da_repl_end: // 去掉值末尾空白
 mov rbx, r8
 mov rcx, r8
 da_trim: // 回溯末尾空白
-.u32 0x0fd9394c  // cmp rcx,r11 ; jbe 0x402f80
-.u64 0xc9ff480000002886  // 续 jbe 0x402f80 ; dec rcx
+.u8 0x4c, 0x39, 0xd9  // cmp rcx,r11 ; jbe 0x402f80
+jbe da_trim_done  // jbe 0x402f80
+.u8 0x48, 0xff, 0xc9  // 续 jbe 0x402f80 ; dec rcx
 movzx rax, byte [rcx]
 .u8 0x48  // cmp rax,0x20
-.u64 0xffffe6840f20f883, 0xdc840f09f88348ff, 0x0f0df88348ffffff, 0xc1ff48ffffffd284  // 续 cmp rax,0x20 ; je 0x402f4f ; cmp rax,0x9 ; je 0x402f4f ; cmp rax,0xd ; je 0x402f4f ; inc rcx
+.u8 0x83, 0xf8, 0x20  // 续 cmp rax,0x20 ; je 0x402f4f ; cmp rax,0x9 ; je 0x402f4f ; cmp rax,0xd ; je 0x402f4f ; inc rcx
+je da_trim  // je 0x402f4f
+.u32 0x9f88348  // cmp rax,0x9
+je da_trim  // je 0x402f4f
+.u32 0xdf88348  // cmp rax,0xd
+je da_trim  // je 0x402f4f
+.u8 0x48, 0xff, 0xc1  // inc rcx
 da_trim_done: // 计算名称/值长度
 mov rdx, r10
 .u32 0x48ca294c  // sub rdx,r9 ; test rdx,rdx
-.u64 0xffffd197840fd285, 0x0f000000fffa8148, 0xd9294cffffd18a87  // 续 test rdx,rdx ; je 0x400126 ; cmp rdx,0xff ; ja 0x400126 ; sub rcx,r11
+.u16 0xd285  // 续 test rdx,rdx ; je 0x400126 ; cmp rdx,0xff ; ja 0x400126 ; sub rcx,r11
+je die  // je 0x400126
+.u8 0x48, 0x81, 0xfa, 0xff, 0x0, 0x0, 0x0  // cmp rdx,0xff
+ja die  // ja 0x400126
+.u8 0x4c, 0x29, 0xd9  // sub rcx,r11
 mov r10, qword [0x610370]
 .u8 0x4d  // test r10,r10
-.u64 0x00000007850fd285  // 续 test r10,r10 ; jne 0x402fb7
+.u16 0xd285  // 续 test r10,r10 ; jne 0x402fb7
+jne da_have  // jne 0x402fb7
 mov r10, 0x612000
 da_have: // 宏表位置
 mov rax, r10
 .u32 0x48d00148  // add rax,rdx ; add rax,0x18
-.u64 0x0000f8814818c083, 0xffffd158870f0062  // 续 add rax,0x18 ; cmp rax,0x620000 ; ja 0x400126
+.u8 0x83, 0xc0, 0x18, 0x48, 0x81, 0xf8, 0x0, 0x0, 0x62, 0x0  // 续 add rax,0x18 ; cmp rax,0x620000 ; ja 0x400126
+ja die  // ja 0x400126
 mov qword [r10], rdx
 .u32 0x08c28349  // add r10,0x8
 mov r8, rdx
 da_copy_name: // 复制名称
 .u8 0x4d  // test r8,r8
-.u64 0x00000015840fc085  // 续 test r8,r8 ; je 0x402ff6
+.u16 0xc085  // 续 test r8,r8 ; je 0x402ff6
+je da_name_copied  // je 0x402ff6
 movzx rax, byte [r9]
 mov byte [r10], al
 .u16 0xff49  // inc r9
 .u32 0xc2ff49c1  // 续 inc r9 ; inc r10
-.u64 0xffffffe2e9c8ff49  // dec r8 ; jmp 0x402fd8
+.u8 0x49, 0xff, 0xc8  // dec r8 ; jmp 0x402fd8
+jmp da_copy_name  // jmp 0x402fd8
 da_name_copied: // 写入值长度/指针
 mov qword [r10], rcx
 mov qword [r10+0x8], r11
@@ -2622,10 +3227,14 @@ mov qword [r10+0x8], r11
 mov qword [0x610370], r10
 da_skip_nl: // 跳到下一行
 .u8 0x4c  // cmp rbx,r15
-.u64 0x00000019830ffb39  // 续 cmp rbx,r15 ; jae 0x40302b
+.u16 0xfb39  // 续 cmp rbx,r15 ; jae 0x40302b
+jae da_set_r14  // jae 0x40302b
 movzx rax, byte [rbx]
 .u16 0x8348  // cmp rax,0xa
-.u64 0x00000008840f0af8, 0xffffffe1e9c3ff48  // 续 cmp rax,0xa ; je 0x403028 ; inc rbx ; jmp 0x403009
+.u16 0xaf8  // 续 cmp rax,0xa ; je 0x403028 ; inc rbx ; jmp 0x403009
+je da_nl_found  // je 0x403028
+.u8 0x48, 0xff, 0xc3  // inc rbx
+jmp da_skip_nl  // jmp 0x403009
 da_nl_found: // 跳过换行
 .u8 0x48  // inc rbx
 .u16 0xc3ff  // 续 inc rbx
@@ -2636,3 +3245,301 @@ mov rax, 0x1
 da_no: // 不是 alias 行
 mov rax, 0x0
 .u8 0xc3  // ret
+// ==== jmp/jcc 族支持（追加在文件末尾） ====
+// jmp/jcc 的目标表达式按文件偏移求值；前向符号先记录修复项，解析结束后再求值并回填位移。
+// 修复表 FIXTAB=0x920000，每项 32 字节：[位移写入地址, 表达式指针, 表达式长度, 位移大小(1/4)]。
+branch_dispatch:
+.u8 0xe8, 0xc4, 0xd3, 0xff, 0xff  // call   0x400407
+.u8 0xe8, 0x43, 0xd8, 0xff, 0xff  // call   0x40088b
+.u8 0xe8, 0x63, 0x01, 0x00, 0x00  // call   0x4031b0
+.u8 0x48, 0x83, 0xf8, 0xff  // cmp    rax,0xffffffffffffffff
+jne short bd_branch  // jne    0x403058
+jmp parse_instr_cont  // jmp    0x401d07
+bd_branch:
+.u8 0x53  // push   rbx
+.u8 0x41, 0x54  // push   r12
+.u8 0x41, 0x55  // push   r13
+.u8 0x41, 0x56  // push   r14
+.u8 0x41, 0x57  // push   r15
+mov r12, rax  // mov    r12,rax
+mov r13, 0x4  // mov    r13,0x4
+.u8 0xe8, 0x97, 0xd3, 0xff, 0xff  // call   0x400407
+.u8 0xe8, 0x8b, 0x01, 0x00, 0x00  // call   0x403200
+.u8 0x48, 0x85, 0xc0  // test   rax,rax
+je short bd_no_prefix  // je     0x403082
+mov r13, rax  // mov    r13,rax
+.u8 0xe8, 0x85, 0xd3, 0xff, 0xff  // call   0x400407
+bd_no_prefix:
+mov r14, qword [CUR]  // mov    r14,QWORD PTR ds:0x610010
+mov rdi, qword [END]  // mov    rdi,QWORD PTR ds:0x610020
+mov rax, r14  // mov    rax,r14
+bd_span_loop:
+.u8 0x48, 0x39, 0xf8  // cmp    rax,rdi
+jae short bd_span_end  // jae    0x4030bb
+movzx rcx, byte [rax]  // movzx  rcx,BYTE PTR [rax]
+.u8 0x80, 0xf9, 0x0a  // cmp    cl,0xa
+je short bd_span_end  // je     0x4030bb
+.u8 0x80, 0xf9, 0x2f  // cmp    cl,0x2f
+jne short bd_span_adv  // jne    0x4030b6
+.u8 0x48, 0x8d, 0x50, 0x01  // lea    rdx,[rax+0x1]
+.u8 0x48, 0x39, 0xfa  // cmp    rdx,rdi
+jae short bd_span_adv  // jae    0x4030b6
+.u8 0x80, 0x3a, 0x2f  // cmp    BYTE PTR [rdx],0x2f
+je short bd_span_end  // je     0x4030bb
+bd_span_adv:
+.u8 0x48, 0xff, 0xc0  // inc    rax
+jmp short bd_span_loop  // jmp    0x403095
+bd_span_end:
+mov r15, rax  // mov    r15,rax
+bd_trim:
+.u8 0x4d, 0x39, 0xf7  // cmp    r15,r14
+jbe short bd_empty  // jbe    0x4030de
+movzx rcx, byte [r15 - 0x1]  // movzx  rcx,BYTE PTR [r15-0x1]
+.u8 0x80, 0xf9, 0x20  // cmp    cl,0x20
+je short bd_trim_dec  // je     0x4030d9
+.u8 0x80, 0xf9, 0x09  // cmp    cl,0x9
+je short bd_trim_dec  // je     0x4030d9
+.u8 0x80, 0xf9, 0x0d  // cmp    cl,0xd
+je short bd_trim_dec  // je     0x4030d9
+jmp short bd_trim_done  // jmp    0x4030e3
+bd_trim_dec:
+.u8 0x49, 0xff, 0xcf  // dec    r15
+jmp short bd_trim  // jmp    0x4030be
+bd_empty:
+jmp die  // jmp    0x400126
+bd_trim_done:
+mov qword [CUR], r15  // mov    QWORD PTR ds:0x610010,r15
+.u8 0xe8, 0x74, 0xdf, 0xff, 0xff  // call   0x401064
+.u8 0x49, 0x83, 0xfc, 0x10  // cmp    r12,0x10
+je short bd_jmp  // je     0x40312a
+.u8 0x49, 0x83, 0xfd, 0x01  // cmp    r13,0x1
+jne short bd_jcc_near  // jne    0x40310d
+mov rax, 0x70  // mov    rax,0x70
+.u8 0x4c, 0x01, 0xe0  // add    rax,r12
+.u8 0xe8, 0x59, 0xd7, 0xff, 0xff  // call   0x400864
+jmp short bd_opcode_done  // jmp    0x40314a
+bd_jcc_near:
+mov rax, 0xf  // mov    rax,0xf
+.u8 0xe8, 0x4b, 0xd7, 0xff, 0xff  // call   0x400864
+mov rax, 0x80  // mov    rax,0x80
+.u8 0x4c, 0x01, 0xe0  // add    rax,r12
+.u8 0xe8, 0x3c, 0xd7, 0xff, 0xff  // call   0x400864
+jmp short bd_opcode_done  // jmp    0x40314a
+bd_jmp:
+.u8 0x49, 0x83, 0xfd, 0x01  // cmp    r13,0x1
+jne short bd_jmp_near  // jne    0x40313e
+mov rax, 0xeb  // mov    rax,0xeb
+.u8 0xe8, 0x28, 0xd7, 0xff, 0xff  // call   0x400864
+jmp short bd_opcode_done  // jmp    0x40314a
+bd_jmp_near:
+mov rax, 0xe9  // mov    rax,0xe9
+.u8 0xe8, 0x1a, 0xd7, 0xff, 0xff  // call   0x400864
+bd_opcode_done:
+mov rbx, qword [OUTPTR]  // mov    rbx,QWORD PTR ds:0x610000
+.u8 0x48, 0x31, 0xd2  // xor    rdx,rdx
+mov rcx, r13  // mov    rcx,r13
+.u8 0xe8, 0x9d, 0xd6, 0xff, 0xff  // call   0x4007fa
+mov r10, qword [FIXPTR]  // mov    r10,QWORD PTR ds:0x610378
+.u8 0x4d, 0x85, 0xd2  // test   r10,r10
+jne short bd_fix_have  // jne    0x403171
+mov r10, FIXTAB  // mov    r10,0x920000
+bd_fix_have:
+.u8 0x4d, 0x8d, 0x5a, 0x20  // lea    r11,[r10+0x20]
+mov rax, FIXEND  // mov    rax,0xa20000
+.u8 0x49, 0x39, 0xc3  // cmp    r11,rax
+ja die  // ja     0x400126
+mov qword [r10], rbx  // mov    QWORD PTR [r10],rbx
+mov qword [r10 + 0x8], r14  // mov    QWORD PTR [r10+0x8],r14
+mov rax, r15  // mov    rax,r15
+.u8 0x4c, 0x29, 0xf0  // sub    rax,r14
+mov qword [r10 + 0x10], rax  // mov    QWORD PTR [r10+0x10],rax
+mov qword [r10 + 0x18], r13  // mov    QWORD PTR [r10+0x18],r13
+mov qword [FIXPTR], r11  // mov    QWORD PTR ds:0x610378,r11
+.u8 0x41, 0x5f  // pop    r15
+.u8 0x41, 0x5e  // pop    r14
+.u8 0x41, 0x5d  // pop    r13
+.u8 0x41, 0x5c  // pop    r12
+.u8 0x5b  // pop    rbx
+jmp parse  // jmp    0x400275
+match_branch_mnem:
+mov rsi, TOKBUF  // mov    rsi,0x611000
+mov rcx, qword [TOKLEN]  // mov    rcx,QWORD PTR ds:0x610308
+.u8 0x48, 0x8d, 0x3d, 0xc7, 0x01, 0x00, 0x00  // lea    rdi,[rip+0x1c7]        -> 0x40338d
+mb_loop:
+movzx rax, byte [rdi]  // movzx  rax,BYTE PTR [rdi]
+.u8 0x48, 0x85, 0xc0  // test   rax,rax
+je short mb_fail  // je     0x4031f8
+.u8 0x48, 0x39, 0xc8  // cmp    rax,rcx
+jne short mb_next  // jne    0x4031f2
+.u8 0x48, 0x31, 0xd2  // xor    rdx,rdx
+mb_cmp:
+.u8 0x48, 0x39, 0xca  // cmp    rdx,rcx
+jae short mb_found  // jae    0x4031ec
+.u8 0x44, 0x8a, 0x04, 0x16  // mov    r8b,BYTE PTR [rsi+rdx*1]
+.u8 0x44, 0x3a, 0x44, 0x17, 0x01  // cmp    r8b,BYTE PTR [rdi+rdx*1+0x1]
+jne short mb_next  // jne    0x4031f2
+.u8 0x48, 0xff, 0xc2  // inc    rdx
+jmp short mb_cmp  // jmp    0x4031d7
+mb_found:
+movzx rax, byte [rdi + 0x5]  // movzx  rax,BYTE PTR [rdi+0x5]
+.u8 0xc3  // ret
+mb_next:
+.u8 0x48, 0x83, 0xc7, 0x08  // add    rdi,0x8
+jmp short mb_loop  // jmp    0x4031c6
+mb_fail:
+mov rax, -0x1  // mov    rax,0xffffffffffffffff
+.u8 0xc3  // ret
+parse_size_prefix:
+mov rsi, qword [CUR]  // mov    rsi,QWORD PTR ds:0x610010
+mov rdi, qword [END]  // mov    rdi,QWORD PTR ds:0x610020
+.u8 0x48, 0x8d, 0x46, 0x06  // lea    rax,[rsi+0x6]
+.u8 0x48, 0x39, 0xf8  // cmp    rax,rdi
+ja short psp_check_near  // ja     0x40325d
+.u8 0x80, 0x3e, 0x73  // cmp    BYTE PTR [rsi],0x73
+jne short psp_check_near  // jne    0x40325d
+.u8 0x80, 0x7e, 0x01, 0x68  // cmp    BYTE PTR [rsi+0x1],0x68
+jne short psp_check_near  // jne    0x40325d
+.u8 0x80, 0x7e, 0x02, 0x6f  // cmp    BYTE PTR [rsi+0x2],0x6f
+jne short psp_check_near  // jne    0x40325d
+.u8 0x80, 0x7e, 0x03, 0x72  // cmp    BYTE PTR [rsi+0x3],0x72
+jne short psp_check_near  // jne    0x40325d
+.u8 0x80, 0x7e, 0x04, 0x74  // cmp    BYTE PTR [rsi+0x4],0x74
+jne short psp_check_near  // jne    0x40325d
+movzx rax, byte [rsi + 0x5]  // movzx  rax,BYTE PTR [rsi+0x5]
+.u8 0x3c, 0x20  // cmp    al,0x20
+je short psp_short_ok  // je     0x403249
+.u8 0x3c, 0x09  // cmp    al,0x9
+je short psp_short_ok  // je     0x403249
+.u8 0x3c, 0x0d  // cmp    al,0xd
+je short psp_short_ok  // je     0x403249
+jmp short psp_check_near  // jmp    0x40325d
+psp_short_ok:
+.u8 0x48, 0x83, 0xc6, 0x05  // add    rsi,0x5
+mov qword [CUR], rsi  // mov    QWORD PTR ds:0x610010,rsi
+mov rax, 0x1  // mov    rax,0x1
+.u8 0xc3  // ret
+psp_check_near:
+.u8 0x48, 0x8d, 0x46, 0x05  // lea    rax,[rsi+0x5]
+.u8 0x48, 0x39, 0xf8  // cmp    rax,rdi
+ja short psp_none  // ja     0x4032a4
+.u8 0x80, 0x3e, 0x6e  // cmp    BYTE PTR [rsi],0x6e
+jne short psp_none  // jne    0x4032a4
+.u8 0x80, 0x7e, 0x01, 0x65  // cmp    BYTE PTR [rsi+0x1],0x65
+jne short psp_none  // jne    0x4032a4
+.u8 0x80, 0x7e, 0x02, 0x61  // cmp    BYTE PTR [rsi+0x2],0x61
+jne short psp_none  // jne    0x4032a4
+.u8 0x80, 0x7e, 0x03, 0x72  // cmp    BYTE PTR [rsi+0x3],0x72
+jne short psp_none  // jne    0x4032a4
+movzx rax, byte [rsi + 0x4]  // movzx  rax,BYTE PTR [rsi+0x4]
+.u8 0x3c, 0x20  // cmp    al,0x20
+je short psp_near_ok  // je     0x403290
+.u8 0x3c, 0x09  // cmp    al,0x9
+je short psp_near_ok  // je     0x403290
+.u8 0x3c, 0x0d  // cmp    al,0xd
+je short psp_near_ok  // je     0x403290
+jmp short psp_none  // jmp    0x4032a4
+psp_near_ok:
+.u8 0x48, 0x83, 0xc6, 0x04  // add    rsi,0x4
+mov qword [CUR], rsi  // mov    QWORD PTR ds:0x610010,rsi
+mov rax, 0x4  // mov    rax,0x4
+.u8 0xc3  // ret
+psp_none:
+.u8 0x48, 0x31, 0xc0  // xor    rax,rax
+.u8 0xc3  // ret
+parse_with_fixups:
+.u8 0xe8, 0xc8, 0xcf, 0xff, 0xff  // call   0x400275
+.u8 0xe8, 0x01, 0x00, 0x00, 0x00  // call   0x4032b3
+.u8 0xc3  // ret
+resolve_fixups:
+.u8 0x53  // push   rbx
+.u8 0x41, 0x54  // push   r12
+.u8 0x41, 0x55  // push   r13
+.u8 0x41, 0x56  // push   r14
+.u8 0x41, 0x57  // push   r15
+mov rbx, FIXTAB  // mov    rbx,0x920000
+mov r12, qword [FIXPTR]  // mov    r12,QWORD PTR ds:0x610378
+.u8 0x4d, 0x85, 0xe4  // test   r12,r12
+je rf_done  // je     0x403383
+rf_loop:
+.u8 0x4c, 0x39, 0xe3  // cmp    rbx,r12
+jae rf_done  // jae    0x403383
+mov r13, qword [rbx]  // mov    r13,QWORD PTR [rbx]
+mov r14, qword [rbx + 0x8]  // mov    r14,QWORD PTR [rbx+0x8]
+mov r15, qword [rbx + 0x10]  // mov    r15,QWORD PTR [rbx+0x10]
+mov rax, qword [rbx + 0x18]  // mov    rax,QWORD PTR [rbx+0x18]
+.u8 0x50  // push   rax
+mov rax, r14  // mov    rax,r14
+.u8 0x4c, 0x01, 0xf8  // add    rax,r15
+mov qword [CUR], r14  // mov    QWORD PTR ds:0x610010,r14
+mov qword [END], rax  // mov    QWORD PTR ds:0x610020,rax
+.u8 0xe8, 0x0f, 0xee, 0xff, 0xff  // call   0x402117
+.u8 0x50  // push   rax
+.u8 0xe8, 0xf9, 0xd0, 0xff, 0xff  // call   0x400407
+mov rcx, qword [CUR]  // mov    rcx,QWORD PTR ds:0x610010
+.u8 0x48, 0x3b, 0x0c, 0x25, 0x20, 0x00, 0x61, 0x00  // cmp    rcx,QWORD PTR ds:0x610020
+jne die  // jne    0x400126
+.u8 0x58  // pop    rax
+.u8 0x5a  // pop    rdx
+mov rcx, r13  // mov    rcx,r13
+.u8 0x48, 0x81, 0xe9, 0x00, 0x00, 0x51, 0x00  // sub    rcx,0x510000
+.u8 0x48, 0x01, 0xd1  // add    rcx,rdx
+.u8 0x48, 0x29, 0xc8  // sub    rax,rcx
+.u8 0x48, 0x83, 0xfa, 0x01  // cmp    rdx,0x1
+je short rf_patch1  // je     0x403362
+mov rsi, 0x7fffffff  // mov    rsi,0x7fffffff
+.u8 0x48, 0x39, 0xf0  // cmp    rax,rsi
+jg die  // jg     0x400126
+mov rsi, -0x80000000  // mov    rsi,0xffffffff80000000
+.u8 0x48, 0x39, 0xf0  // cmp    rax,rsi
+jl die  // jl     0x400126
+mov dword [r13 + 0x0], eax  // mov    DWORD PTR [r13+0x0],eax
+jmp short rf_next  // jmp    0x40337a
+rf_patch1:
+.u8 0x48, 0x83, 0xf8, 0x7f  // cmp    rax,0x7f
+jg die  // jg     0x400126
+.u8 0x48, 0x83, 0xf8, 0x80  // cmp    rax,0xffffffffffffff80
+jl die  // jl     0x400126
+mov byte [r13 + 0x0], al  // mov    BYTE PTR [r13+0x0],al
+rf_next:
+.u8 0x48, 0x83, 0xc3, 0x20  // add    rbx,0x20
+jmp rf_loop  // jmp    0x4032d4
+rf_done:
+.u8 0x41, 0x5f  // pop    r15
+.u8 0x41, 0x5e  // pop    r14
+.u8 0x41, 0x5d  // pop    r13
+.u8 0x41, 0x5c  // pop    r12
+.u8 0x5b  // pop    rbx
+.u8 0xc3  // ret
+branch_table:
+.u8 0x02, 0x6a, 0x6f, 0x00, 0x00, 0x00, 0x00, 0x00  // jo cond 0x0
+.u8 0x03, 0x6a, 0x6e, 0x6f, 0x00, 0x01, 0x00, 0x00  // jno cond 0x1
+.u8 0x02, 0x6a, 0x62, 0x00, 0x00, 0x02, 0x00, 0x00  // jb cond 0x2
+.u8 0x02, 0x6a, 0x63, 0x00, 0x00, 0x02, 0x00, 0x00  // jc cond 0x2
+.u8 0x04, 0x6a, 0x6e, 0x61, 0x65, 0x02, 0x00, 0x00  // jnae cond 0x2
+.u8 0x03, 0x6a, 0x61, 0x65, 0x00, 0x03, 0x00, 0x00  // jae cond 0x3
+.u8 0x03, 0x6a, 0x6e, 0x62, 0x00, 0x03, 0x00, 0x00  // jnb cond 0x3
+.u8 0x03, 0x6a, 0x6e, 0x63, 0x00, 0x03, 0x00, 0x00  // jnc cond 0x3
+.u8 0x02, 0x6a, 0x65, 0x00, 0x00, 0x04, 0x00, 0x00  // je cond 0x4
+.u8 0x02, 0x6a, 0x7a, 0x00, 0x00, 0x04, 0x00, 0x00  // jz cond 0x4
+.u8 0x03, 0x6a, 0x6e, 0x65, 0x00, 0x05, 0x00, 0x00  // jne cond 0x5
+.u8 0x03, 0x6a, 0x6e, 0x7a, 0x00, 0x05, 0x00, 0x00  // jnz cond 0x5
+.u8 0x03, 0x6a, 0x62, 0x65, 0x00, 0x06, 0x00, 0x00  // jbe cond 0x6
+.u8 0x03, 0x6a, 0x6e, 0x61, 0x00, 0x06, 0x00, 0x00  // jna cond 0x6
+.u8 0x02, 0x6a, 0x61, 0x00, 0x00, 0x07, 0x00, 0x00  // ja cond 0x7
+.u8 0x04, 0x6a, 0x6e, 0x62, 0x65, 0x07, 0x00, 0x00  // jnbe cond 0x7
+.u8 0x02, 0x6a, 0x73, 0x00, 0x00, 0x08, 0x00, 0x00  // js cond 0x8
+.u8 0x03, 0x6a, 0x6e, 0x73, 0x00, 0x09, 0x00, 0x00  // jns cond 0x9
+.u8 0x02, 0x6a, 0x70, 0x00, 0x00, 0x0a, 0x00, 0x00  // jp cond 0xa
+.u8 0x03, 0x6a, 0x70, 0x65, 0x00, 0x0a, 0x00, 0x00  // jpe cond 0xa
+.u8 0x03, 0x6a, 0x6e, 0x70, 0x00, 0x0b, 0x00, 0x00  // jnp cond 0xb
+.u8 0x03, 0x6a, 0x70, 0x6f, 0x00, 0x0b, 0x00, 0x00  // jpo cond 0xb
+.u8 0x02, 0x6a, 0x6c, 0x00, 0x00, 0x0c, 0x00, 0x00  // jl cond 0xc
+.u8 0x04, 0x6a, 0x6e, 0x67, 0x65, 0x0c, 0x00, 0x00  // jnge cond 0xc
+.u8 0x03, 0x6a, 0x67, 0x65, 0x00, 0x0d, 0x00, 0x00  // jge cond 0xd
+.u8 0x03, 0x6a, 0x6e, 0x6c, 0x00, 0x0d, 0x00, 0x00  // jnl cond 0xd
+.u8 0x03, 0x6a, 0x6c, 0x65, 0x00, 0x0e, 0x00, 0x00  // jle cond 0xe
+.u8 0x03, 0x6a, 0x6e, 0x67, 0x00, 0x0e, 0x00, 0x00  // jng cond 0xe
+.u8 0x02, 0x6a, 0x67, 0x00, 0x00, 0x0f, 0x00, 0x00  // jg cond 0xf
+.u8 0x04, 0x6a, 0x6e, 0x6c, 0x65, 0x0f, 0x00, 0x00  // jnle cond 0xf
+.u8 0x03, 0x6a, 0x6d, 0x70, 0x00, 0x10, 0x00, 0x00  // jmp cond 0x10
+.u8 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // 结束项
