@@ -21,27 +21,12 @@
 
 ## 构建
 
+标准库先按 [`../std/README.md`](../std/README.md) 构建并安装为 `.install/std.ranlib`。
+
 ```sh
-mkdir -p build/std/src/core build/std/src/io build/std/src/mem build/texted
-./.install/rasm std/src/io/file.rasm build/std/src/io/file.obj
-./.install/rasm std/src/io/file_buf.rasm build/std/src/io/file_buf.obj
-./.install/rasm std/src/io/stdio.rasm build/std/src/io/stdio.obj
-./.install/rasm std/src/core/allocate.rasm build/std/src/core/allocate.obj
-./.install/rasm std/src/mem/allocate.rasm build/std/src/mem/allocate.obj
-./.install/rasm std/src/core/mem.rasm build/std/src/core/mem.obj
-./.install/rasm std/src/core/buf.rasm build/std/src/core/buf.obj
-./.install/rasm std/src/buf.rasm build/std/src/buf.obj
-./.install/rasm std/src/core/parse.rasm build/std/src/core/parse.obj
-./.install/rasm std/src/parse.rasm build/std/src/parse.obj
-./.install/rasm std/src/core/text.rasm build/std/src/core/text.obj
-./.install/rasm std/src/text.rasm build/std/src/text.obj
-./.install/rasm std/src/process.rasm build/std/src/process.obj
+mkdir -p build/texted
 ./.install/rasm --include-dir std/include texted/texted.rasm build/texted/texted.obj
-./.install/rld elf build/texted/texted build/texted/texted.obj \
-    build/std/src/io/file.obj build/std/src/io/file_buf.obj build/std/src/io/stdio.obj \
-    build/std/src/core/allocate.obj build/std/src/mem/allocate.obj build/std/src/core/mem.obj \
-    build/std/src/core/buf.obj build/std/src/buf.obj build/std/src/core/parse.obj build/std/src/parse.obj \
-    build/std/src/core/text.obj build/std/src/text.obj build/std/src/process.obj
+./.install/rld elf build/texted/texted build/texted/texted.obj .install/std.ranlib
 chmod +x build/texted/texted
 if [ -f .install/texted ]; then cmp build/texted/texted .install/texted; fi
 cp build/texted/texted .install/texted

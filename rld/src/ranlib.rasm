@@ -1,0 +1,222 @@
+// rld 模块：把多个 ROBJ 合并输出为一个 ROBJ
+    .include "defs.rasmh"
+    .include "std/mem/copy.rasmh"
+
+    .extern die
+
+    .export write_ranlib
+write_ranlib:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov qword [S_TMP1], 0x0
+    mov qword [S_TMP2], 0x0
+    mov qword [S_TMP3], 0x0
+    mov qword [S_TMP4], 0x0
+    mov qword [S_TMP0], 0x0
+wr_sum_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae wr_sum_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov rax, [S_TMP1]
+    mov [rbx + OBF_PLACE], rax
+    add rax, [rbx + OBF_IMAGESIZE]
+    jb die
+    mov [S_TMP1], rax
+    mov rax, [rbx + OBF_EXPORTN]
+    add [S_TMP2], rax
+    jb die
+    mov rax, [rbx + OBF_RELOCN]
+    add [S_TMP3], rax
+    jb die
+    mov rax, [rbx + OBF_STR_SIZE]
+    add [S_TMP4], rax
+    jb die
+    mov rcx, 0xffffffff
+    cmp [S_TMP2], rcx
+    ja die
+    cmp [S_TMP3], rcx
+    ja die
+    cmp [S_TMP4], rcx
+    ja die
+    inc qword [S_TMP0]
+    jmp wr_sum_obj
+wr_sum_done:
+    mov rax, 0x38
+    add rax, [S_TMP1]
+    jb die
+    mov [S_TMP5], rax
+    mov rcx, [S_TMP2]
+    shl rcx, 5
+    add rax, rcx
+    jb die
+    mov [S_TMP6], rax
+    mov rcx, [S_TMP3]
+    shl rcx, 5
+    add rax, rcx
+    jb die
+    mov [S_TMP7], rax
+    add rax, [S_TMP4]
+    jb die
+    mov [S_TMP8], rax
+    cmp rax, OUTBUF_LIMIT
+    ja die
+// 文件头
+    mov rbx, OUTBUF
+    mov rax, 0x003800024a424f52
+    mov [rbx], rax
+    mov rax, 0x0000003800000000
+    mov [rbx + 0x8], rax
+    mov rax, [S_TMP1]
+    mov [rbx + 0x10], rax
+    mov rax, [S_TMP5]
+    mov rcx, [S_TMP2]
+    shl rcx, 0x20
+    or rax, rcx
+    mov [rbx + 0x18], rax
+    mov rax, [S_TMP6]
+    mov rcx, [S_TMP3]
+    shl rcx, 0x20
+    or rax, rcx
+    mov [rbx + 0x20], rax
+    mov rax, [S_TMP7]
+    mov rcx, [S_TMP4]
+    shl rcx, 0x20
+    or rax, rcx
+    mov [rbx + 0x28], rax
+    mov qword [rbx + 0x30], 0x0
+// 拷贝镜像
+    mov qword [S_TMP0], 0x0
+wr_img_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae wr_img_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov rsi, [rbx + OBF_IMAGEPTR]
+    mov rdi, OUTBUF
+    add rdi, 0x38
+    add rdi, [rbx + OBF_PLACE]
+    mov rdx, [rbx + OBF_IMAGESIZE]
+    call std.mem.copy
+    inc qword [S_TMP0]
+    jmp wr_img_obj
+wr_img_done:
+// 导出表
+    mov r12, OUTBUF
+    add r12, [S_TMP5]
+    xor r13, r13
+    mov qword [S_TMP0], 0x0
+wr_exp_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae wr_exp_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov r14, [rbx + OBF_EXPORTS]
+    mov rax, [rbx + OBF_EXPORTN]
+    mov r15, rax
+    shl r15, 5
+    add r15, r14
+wr_exp_loop:
+    cmp r14, r15
+    jae wr_exp_obj_done
+    mov eax, [r14]
+    add rax, r13
+    mov ecx, [r14 + 0x4]
+    shl rcx, 0x20
+    or rax, rcx
+    mov [r12], rax
+    mov rax, [r14 + 0x8]
+    add rax, [rbx + OBF_PLACE]
+    mov [r12 + 0x8], rax
+    mov rax, [r14 + 0x10]
+    mov [r12 + 0x10], rax
+    mov eax, [r14 + 0x18]
+    mov [r12 + 0x18], eax
+    mov dword [r12 + 0x1c], 0
+    add r12, EXPORT_SIZE
+    add r14, EXPORT_SIZE
+    jmp wr_exp_loop
+wr_exp_obj_done:
+    add r13, [rbx + OBF_STR_SIZE]
+    inc qword [S_TMP0]
+    jmp wr_exp_obj
+wr_exp_done:
+// 重定位表
+    mov r12, OUTBUF
+    add r12, [S_TMP6]
+    xor r13, r13
+    mov qword [S_TMP0], 0x0
+wr_rel_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae wr_rel_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov r14, [rbx + OBF_RELOCS]
+    mov rax, [rbx + OBF_RELOCN]
+    mov r15, rax
+    shl r15, 5
+    add r15, r14
+wr_rel_loop:
+    cmp r14, r15
+    jae wr_rel_obj_done
+    mov rax, [r14]
+    add rax, [rbx + OBF_PLACE]
+    mov [r12], rax
+    mov eax, [r14 + 0x8]
+    mov ecx, [r14 + 0xc]
+    add rcx, r13
+    shl rcx, 0x20
+    or rax, rcx
+    mov [r12 + 0x8], rax
+    mov eax, [r14 + 0x10]
+    mov [r12 + 0x10], rax
+    mov rax, [r14 + 0x18]
+    mov [r12 + 0x18], rax
+    add r12, RELOC_SIZE
+    add r14, RELOC_SIZE
+    jmp wr_rel_loop
+wr_rel_obj_done:
+    add r13, [rbx + OBF_STR_SIZE]
+    inc qword [S_TMP0]
+    jmp wr_rel_obj
+wr_rel_done:
+// 字符串表
+    mov r12, OUTBUF
+    add r12, [S_TMP7]
+    mov qword [S_TMP0], 0x0
+wr_str_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae wr_str_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov rsi, [rbx + OBF_STRPTR]
+    mov rdi, r12
+    mov rdx, [rbx + OBF_STR_SIZE]
+    call std.mem.copy
+    add r12, [rbx + OBF_STR_SIZE]
+    inc qword [S_TMP0]
+    jmp wr_str_obj
+wr_str_done:
+    mov rax, [S_TMP8]
+    mov [S_OUTSIZE], rax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret

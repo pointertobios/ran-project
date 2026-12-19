@@ -22,10 +22,12 @@
 
 ## 构建产物布局
 
-- 基础工具链（`rasm`、`rld`、`texted`）的所有中间产物与目标产物都必须放在仓库根目录 `build/` 中，并按原程序目录结构分目录存放。
-- 构建完成后从 `build/` 复制目标产物 `rasm`、`rld`、`texted` 到 `.install/`，不得直接将构建输出写入 `.install/`。
-- `.install/rasm`、`.install/rld`、`.install/texted` 是当前工具链与文本编辑器的使用入口；`rasm/`、`rld/`、`texted/` 源目录不再放置可执行文件。
-- `.install/rasm` 与 `.install/rld` 纳入 git；`.install/texted` 由构建生成。
+- 基础工具链（`rasm`、`rld`、`texted`）与标准库的所有中间产物与目标产物都必须放在仓库根目录 `build/` 中，并按原程序目录结构分目录存放。
+- 构建标准库时，各 `std/src` 模块由 `rasm` 汇编后经 `rld ranlib` 合并为 `build/std/std.ranlib`，再复制为 `.install/std.ranlib`。
+- 构建完成后从 `build/` 复制目标产物 `rasm`、`rld`、`texted` 与 `std.ranlib` 到 `.install/`，不得直接将构建输出写入 `.install/`。
+- `.install/rasm`、`.install/rld`、`.install/texted` 是当前工具链与文本编辑器的使用入口，`.install/std.ranlib` 是标准库链接入口；`rasm/`、`rld/`、`texted/` 源目录不再放置可执行文件。
+- 其它程序链接标准库时直接使用 `.install/std.ranlib`，不再逐个列出 std 对象文件。
+- `.install/rasm` 与 `.install/rld` 纳入 git；`.install/texted` 与 `.install/std.ranlib` 由构建生成。
 
 ## 源码与模块约定
 

@@ -5,7 +5,7 @@
   `rasm/src/` 各模块和 `texted/texted.rasm` 中对应的原始字节或旧写法替换为汇编语句。
 - 替换后必须用新 `rasm` 重新汇编 `rasm/src/` 各模块与 `texted/texted.rasm`，确认输出逐字节一致并验证自举（新 `rasm` 汇编自身源码输出与自身逐字节一致）。
 - 修改文本源码优先通过 `.install/texted` 完成；详细说明见 `README.md` 与 `.ai/rules.md`。
-- 基础工具链的所有中间产物与目标产物都按原程序目录结构放在根目录 `build/` 中；构建完成后从 `build/` 复制目标产物到 `.install/`，不得直接将构建输出写入 `.install/`；`.install/rasm`、`.install/rld`、`.install/texted` 是当前入口，`.install/rasm` 与 `.install/rld` 纳入 git。
+- 基础工具链与标准库的所有中间产物与目标产物都按原程序目录结构放在根目录 `build/` 中；构建完成后从 `build/` 复制目标产物到 `.install/`，不得直接将构建输出写入 `.install/`；`.install/rasm`、`.install/rld`、`.install/texted`、`.install/std.ranlib` 是当前入口，`.install/rasm` 与 `.install/rld` 纳入 git。标准库构建时由 `rld ranlib` 生成 `build/std/std.ranlib` 并复制为 `.install/std.ranlib`，其它程序链接标准库时直接使用 `.install/std.ranlib`。
 - 汇编语句的注释不要重复指令本身，只保留补充说明。
 - 汇编源码统一使用 4 空格缩进：标签、注释和 `alias` 顶格，指令与 `.uXX` 数据行缩进 4 空格。
 - 函数/顶层标签之间及段注释前后使用空行分隔，局部标签保持紧凑。

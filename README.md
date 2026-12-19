@@ -48,25 +48,30 @@ done
 ./.install/rasm std/src/core/unicode.rasm build/std/src/core/unicode.obj
 ./.install/rasm std/src/unicode.rasm build/std/src/unicode.obj
 ./.install/rasm std/src/process.rasm build/std/src/process.obj
+./.install/rld ranlib build/std/std.ranlib \
+    build/std/src/io/file.obj build/std/src/core/allocate.obj build/std/src/mem/allocate.obj \
+    build/std/src/io/file_buf.obj build/std/src/io/stdio.obj build/std/src/core/mem.obj \
+    build/std/src/mem/copy.obj build/std/src/mem/compare.obj build/std/src/mem/fill.obj \
+    build/std/src/core/buf.obj build/std/src/buf.obj build/std/src/core/parse.obj \
+    build/std/src/parse.obj build/std/src/core/text.obj build/std/src/text.obj \
+    build/std/src/core/unicode.obj build/std/src/unicode.obj build/std/src/process.obj
+if [ -f .install/std.ranlib ]; then cmp build/std/std.ranlib .install/std.ranlib; fi
+cp build/std/std.ranlib .install/std.ranlib
 ./.install/rld elf build/rasm/rasm build/rasm/src/rasm.obj build/rasm/src/preprocess.obj build/rasm/src/front.obj build/rasm/src/encode.obj \
     build/rasm/src/actions.obj build/rasm/src/parser.obj build/rasm/src/object.obj build/rasm/src/directives.obj \
-    build/rasm/src/instructions.obj build/rasm/src/tables.obj build/std/src/io/file.obj build/std/src/io/stdio.obj \
-    build/std/src/core/mem.obj build/std/src/mem/copy.obj build/std/src/mem/compare.obj build/std/src/mem/fill.obj \
-    build/std/src/core/text.obj build/std/src/text.obj build/std/src/core/parse.obj build/std/src/parse.obj \
-    build/std/src/core/unicode.obj build/std/src/unicode.obj build/std/src/process.obj
+    build/rasm/src/instructions.obj build/rasm/src/tables.obj .install/std.ranlib
 chmod +x build/rasm/rasm
 cmp build/rasm/rasm .install/rasm
 ./.install/rasm --include-dir std/include texted/texted.rasm build/texted/texted.obj
-./.install/rld elf build/texted/texted build/texted/texted.obj build/std/src/io/file.obj build/std/src/io/file_buf.obj build/std/src/io/stdio.obj build/std/src/core/allocate.obj build/std/src/mem/allocate.obj build/std/src/core/mem.obj build/std/src/core/buf.obj build/std/src/buf.obj build/std/src/core/parse.obj build/std/src/parse.obj build/std/src/core/text.obj build/std/src/text.obj build/std/src/process.obj
+./.install/rld elf build/texted/texted build/texted/texted.obj .install/std.ranlib
 chmod +x build/texted/texted
 if [ -f .install/texted ]; then cmp build/texted/texted .install/texted; fi
-for f in rld io util object symbols reloc layout elf; do
+for f in rld io util object symbols reloc layout ranlib elf; do
     ./.install/rasm --include-dir std/include "rld/src/$f.rasm" "build/rld/src/$f.obj"
 done
 ./.install/rld elf build/rld/rld build/rld/src/rld.obj build/rld/src/io.obj build/rld/src/util.obj \
     build/rld/src/object.obj build/rld/src/symbols.obj build/rld/src/reloc.obj build/rld/src/layout.obj \
-    build/rld/src/elf.obj build/std/src/io/file.obj build/std/src/io/stdio.obj build/std/src/process.obj \
-    build/std/src/core/mem.obj build/std/src/mem/copy.obj build/std/src/core/text.obj build/std/src/text.obj
+    build/rld/src/ranlib.obj build/rld/src/elf.obj .install/std.ranlib
 chmod +x build/rld/rld
 cmp build/rld/rld .install/rld
 cp build/rasm/rasm .install/rasm
@@ -83,9 +88,9 @@ cp build/texted/texted .install/texted
 - 每次为 `rasm` 增加指令/语法支持并汇编出新版后，立即用新支持替换 `rasm/src/` 各模块与
   `texted/texted.rasm` 中对应的原始字节/旧写法，再重新汇编并验证逐字节一致与自举保持。
 - 直接被汇编的源码使用 `.rasm` 后缀；被 `.include` 引入的共享源码使用 `.rasmh` 后缀。
-- 源码中不内嵌 ELF 头模板；可执行文件由 `rld elf` 生成，原始镜像由 `rld raw` 生成。
-- 基础工具链的所有中间产物与目标产物均放在根目录 `build/` 中，并按原程序目录结构分目录存放；构建完成后从 `build/` 复制目标产物 `rasm`、`rld`、`texted` 到 `.install/`，不得直接把构建输出写到 `.install/`；`.install/rasm` 与 `.install/rld` 纳入 git。
-- 标准库位于 `std/`：源码放在 `std/src/`，对外符号的 `.extern` 声明放在 `std/include/std/`（include 路径以 `std/` 开头，如 `.include "std/io/file.rasmh"`）；`std.core` 为平台无关库；直接依赖操作系统的源码使用 `.linux.rasm` / `.linux.rasmh` 后缀，其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
+- 源码中不内嵌 ELF 头模板；可执行文件由 `rld elf` 生成，原始镜像由 `rld raw` 生成，多个对象可经 `rld ranlib` 合并为新的 `ROBJ`。
+- 基础工具链的所有中间产物与目标产物均放在根目录 `build/` 中，并按原程序目录结构分目录存放；构建完成后从 `build/` 复制目标产物 `rasm`、`rld`、`texted` 与 `std.ranlib` 到 `.install/`，不得直接把构建输出写到 `.install/`；`.install/rasm` 与 `.install/rld` 纳入 git，`.install/texted` 与 `.install/std.ranlib` 由构建生成。
+- 标准库位于 `std/`：源码放在 `std/src/`，对外符号的 `.extern` 声明放在 `std/include/std/`（include 路径以 `std/` 开头，如 `.include "std/io/file.rasmh"`）；构建标准库时由 `rld ranlib` 生成 `build/std/std.ranlib` 并复制为 `.install/std.ranlib`，其它程序链接标准库时直接使用 `std.ranlib`；`std.core` 为平台无关库；直接依赖操作系统的源码使用 `.linux.rasm` / `.linux.rasmh` 后缀，其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
 - 不依赖平台的功能必须在 `std.core` 中实现；非 core 命名空间仅可提供包装，危险操作不提供非 core 包装。
 - 传递内存区域一律使用 `ptr` 与 `len`，禁止使用首尾指针（start/end）。
 - 头文件搜索可通过 `--include-dir <dir>` 多次指定；`.include` 相对路径找不到时按指定顺序搜索这些目录。

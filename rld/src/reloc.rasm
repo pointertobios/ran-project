@@ -68,10 +68,24 @@ cr_a_loop:
     mov rdx, [r13 + 0x0]
     mov [S_TMP7], rdx
     mov rbx, [S_TMP6]
+    mov eax, [r13 + 0xc]
+    mov ecx, [r13 + 0x10]
+    mov rdx, [rbx + OBF_STRPTR]
+    mov r8, [rbx + OBF_STR_SIZE]
+    cmp rax, r8
+    ja die
+    mov r9, r8
+    sub r9, rax
+    cmp rcx, r9
+    ja die
+    test rcx, rcx
+    je die
+    mov rdx, [S_TMP7]
     mov rcx, [rbx + OBF_IMAGESIZE]
     cmp rdx, rcx
     ja die
     sub rcx, rdx
+    mov rax, [S_TMP3]
     cmp rax, rcx
     ja die
     mov r14, r13
@@ -149,6 +163,9 @@ rr_rel_loop:
     cmp r13, r14
     jae rr_obj_next
     mov r15, [r13 + 0x0]
+    mov ebp, [r13 + 0x8]
+    cmp ebp, 0xff
+    je rr_rel_next
     mov eax, [r13 + 0xc]
     mov ecx, [r13 + 0x10]
     mov rdx, [rbx + OBF_STRPTR]
@@ -167,7 +184,6 @@ rr_rel_loop:
     mov rdx, rcx
     call find_sym
     add rax, [r13 + 0x18]
-    mov ebp, [r13 + 0x8]
     cmp rbp, 5
     jb short rr_value_ready
     cmp rbp, 6
@@ -254,6 +270,7 @@ rr_store_loop:
     inc rdi
     dec rcx
     jne rr_store_loop
+rr_rel_next:
     add r13, RELOC_SIZE
     jmp rr_rel_loop
 rr_obj_next:

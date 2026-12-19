@@ -1,6 +1,6 @@
 // rld — ranlang 目标文件链接器
 // 模块划分：rld.rasm（入口、参数解析与流程编排）、io.rasm、util.rasm、object.rasm、
-//           symbols.rasm、reloc.rasm、layout.rasm、elf.rasm，共享定义为 defs.rasmh。
+//           symbols.rasm、reloc.rasm、layout.rasm、ranlib.rasm、elf.rasm，共享定义为 defs.rasmh。
 // 构建方式：各 .rasm 模块分别汇编为 ROBJ 对象，再由 rld elf 链接为 ELF64 可执行文件。
 // 对象内地址均为镜像区相对偏移；链接时按参数顺序拼接镜像并回填地址。
 // 目标文件格式见 ../OBJECT_FORMAT.md。
@@ -12,8 +12,8 @@
     .include "std/text.rasmh"
 
     .extern read_file, parse_object, check_dups, check_relocs
-    .extern layout_images, copy_images, resolve_relocs, resolve_entry
-    .extern write_elf_header
+    .extern mark_used_symbols, compact_images, resolve_relocs, resolve_entry
+    .extern write_ranlib, write_elf_header
 
 // ==== 程序入口与命令行处理 ====
     .export _start
@@ -44,8 +44,18 @@ mode_chk_raw:
     mov ecx, 0x3
     call std.text.equals
     test rax, rax
-    je usage_exit
+    je short mode_chk_ranlib
     mov qword [S_MODE], 0x0
+    jmp short mode_ok
+mode_chk_ranlib:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rel mode_ranlib_name]
+    mov ecx, 0x6
+    call std.text.equals
+    test rax, rax
+    je usage_exit
+    mov qword [S_MODE], 0x2
 mode_ok:
     mov qword [S_ARENA], INARENA
     mov qword [S_LINKBASE], 0x0
@@ -123,8 +133,8 @@ arg_done:
     je usage_exit
     cmp qword [S_ENTRY_SET], 0x0
     je short arg_entry_ok
-    cmp qword [S_MODE], 0x0
-    je usage_exit
+    cmp qword [S_MODE], 0x1
+    jne usage_exit
 arg_entry_ok:
 
 // ==== 读入、解析、布局并链接全部对象 ====
@@ -150,14 +160,20 @@ load_loop:
 load_done:
     call check_dups
     call check_relocs
-    call layout_images
-    call copy_images
+    cmp qword [S_MODE], 0x2
+    jne short link_mode
+    call write_ranlib
+    jmp short output_ready
+link_mode:
+    call mark_used_symbols
+    call compact_images
     call resolve_relocs
-    cmp qword [S_MODE], 0x0
-    je short skip_elf
+    cmp qword [S_MODE], 0x1
+    jne short skip_elf
     call resolve_entry
     call write_elf_header
 skip_elf:
+output_ready:
 
 // ==== 写出输出文件 ====
     mov rdi, [S_OUTPATH]
@@ -181,7 +197,7 @@ die:
 
 usage_exit:
     lea rdi, [rel rld_usage]
-    mov esi, 0x34
+    mov esi, 0x3b
     call std.io.write_stderr
     mov edi, 0x1
     jmp std.process.exit
@@ -192,12 +208,14 @@ default_entry_name:
 rld_errmsg:
     .str "rld: error\n"
 rld_usage:
-    .str "usage: rld <elf|raw> [--entry <sym>] <out> <obj>...\n"
+    .str "usage: rld <elf|raw|ranlib> [--entry <sym>] <out> <obj>...\n"
 
 mode_elf_name:
     .str "elf"
 mode_raw_name:
     .str "raw"
+mode_ranlib_name:
+    .str "ranlib"
 entry_opt:
     .str "--entry"
 

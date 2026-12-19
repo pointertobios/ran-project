@@ -1,64 +1,318 @@
-// rld 模块：输出布局计算与对象镜像拷贝
+// rld 模块：按已使用符号压缩镜像并重写地址
     .include "defs.rasmh"
     .include "std/mem/copy.rasmh"
 
     .extern die
 
-    .export layout_images
-layout_images:
+    .export compact_images
+compact_images:
     push rbx
+    push rbp
     push r12
+    push r13
+    push r14
+    push r15
+    mov qword [S_LINKBASE], 0x0
     mov rax, 0x0
-    cmp qword [S_MODE], 0x0
-    je short li_cur_ok
+    cmp qword [S_MODE], 1
+    jne short ci_imgstart_ok
     mov rax, 0x78
     mov qword [S_LINKBASE], 0x400000
-li_cur_ok:
-    mov [S_CURSOR], rax
-    xor r12, r12
-li_loop:
-    cmp r12, [S_OBJCOUNT]
-    jae li_done
-    mov rbx, r12
+ci_imgstart_ok:
+    mov [S_IMGSTART], rax
+// 第一阶段：计算每个保留块的偏移并记录对象新位置
+    mov qword [S_TMP1], 0x0
+    mov qword [S_TMP0], 0x0
+ci_pa_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae ci_pa_done
+    mov rbx, rax
     shl rbx, 7
     add rbx, OBJTAB
-    mov rax, [S_CURSOR]
+    mov rax, [S_TMP1]
+    add rax, [S_IMGSTART]
+    jb die
     mov [rbx + OBF_PLACE], rax
-    add rax, [rbx + OBF_IMAGESIZE]
+    xor r12, r12
+    xor r13, r13
+    mov r14, [rbx + OBF_EXPORTS]
+    mov rax, [rbx + OBF_EXPORTN]
+    mov r15, rax
+    shl r15, 5
+    add r15, r14
+ci_pa_exp:
+    cmp r14, r15
+    jae ci_pa_exp_done
+    mov r8, [r14 + 0x8]
+    mov r9, [r14 + 0x10]
+    cmp r8, r13
+    jb die
+    cmp r8, r13
+    je short ci_pa_no_gap
+    mov rax, r8
+    sub rax, r13
+    add r12, rax
+    mov r13, r8
+ci_pa_no_gap:
+    mov eax, [r14 + 0x1c]
+    test eax, 0x1
+    je short ci_pa_unused
+    mov rax, r12
+    inc rax
+    mov [r14 + 0x1c], eax
+    add r12, r9
+    add r13, r9
+    jmp ci_pa_exp_next
+ci_pa_unused:
+    mov dword [r14 + 0x1c], 0
+    add r13, r9
+ci_pa_exp_next:
+    add r14, EXPORT_SIZE
+    jmp ci_pa_exp
+ci_pa_exp_done:
+    mov rax, [rbx + OBF_IMAGESIZE]
+    cmp rax, r13
+    jb die
+    sub rax, r13
+    add r12, rax
+    mov [rbx + OBF_CSIZE], r12
+    add [S_TMP1], r12
+    jb die
+    mov rax, [S_TMP1]
+    add rax, [S_IMGSTART]
     jb die
     cmp rax, OUTBUF_LIMIT
     ja die
-    mov [S_CURSOR], rax
-    inc r12
-    jmp li_loop
-li_done:
-    mov rax, [S_CURSOR]
+    inc qword [S_TMP0]
+    jmp ci_pa_obj
+ci_pa_done:
+// 第二阶段：拷贝保留字节到输出缓冲
+    mov qword [S_TMP0], 0x0
+ci_cb_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae ci_cb_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov rax, OUTBUF
+    add rax, [rbx + OBF_PLACE]
+    mov [S_TMP2], rax
+    mov rax, [rbx + OBF_IMAGEPTR]
+    mov [S_TMP3], rax
+    mov rax, [rbx + OBF_IMAGESIZE]
+    mov [S_TMP4], rax
+    xor r12, r12
+    xor r13, r13
+    mov r14, [rbx + OBF_EXPORTS]
+    mov rax, [rbx + OBF_EXPORTN]
+    mov r15, rax
+    shl r15, 5
+    add r15, r14
+ci_cb_exp:
+    cmp r14, r15
+    jae ci_cb_exp_done
+    mov r8, [r14 + 0x8]
+    mov [S_TMP5], r8
+    mov r9, [r14 + 0x10]
+    mov [S_TMP6], r9
+    cmp r8, r13
+    je short ci_cb_no_gap
+    mov rax, r8
+    sub rax, r13
+    mov [S_TMP7], rax
+    mov rdi, [S_TMP2]
+    add rdi, r12
+    mov rsi, [S_TMP3]
+    add rsi, r13
+    mov rdx, rax
+    call std.mem.copy
+    add r12, [S_TMP7]
+    mov r13, [S_TMP5]
+ci_cb_no_gap:
+    mov rax, [S_TMP6]
+    test rax, rax
+    je ci_cb_exp_next
+    mov eax, [r14 + 0x1c]
+    test eax, eax
+    je ci_cb_unused
+    mov rdi, [S_TMP2]
+    add rdi, r12
+    mov rsi, [S_TMP3]
+    add rsi, r13
+    mov rdx, [S_TMP6]
+    call std.mem.copy
+    add r12, [S_TMP6]
+    add r13, [S_TMP6]
+    jmp ci_cb_exp_next
+ci_cb_unused:
+    add r13, [S_TMP6]
+ci_cb_exp_next:
+    add r14, EXPORT_SIZE
+    jmp ci_cb_exp
+ci_cb_exp_done:
+    mov rdx, [S_TMP4]
+    sub rdx, r13
+    test rdx, rdx
+    je ci_cb_trail_done
+    mov [S_TMP7], rdx
+    mov rdi, [S_TMP2]
+    add rdi, r12
+    mov rsi, [S_TMP3]
+    add rsi, r13
+    call std.mem.copy
+    add r12, [S_TMP7]
+ci_cb_trail_done:
+    cmp r12, [rbx + OBF_CSIZE]
+    jne die
+    inc qword [S_TMP0]
+    jmp ci_cb_obj
+ci_cb_done:
+// 第三阶段：重定位字段偏移映射到压缩后位置
+    mov qword [S_TMP0], 0x0
+ci_rel_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae ci_rel_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov r12, [rbx + OBF_RELOCS]
+    mov rax, [rbx + OBF_RELOCN]
+    shl rax, 5
+    mov rbp, r12
+    add rbp, rax
+ci_rel_loop:
+    cmp r12, rbp
+    jae ci_rel_obj_next
+    mov r13, [r12]
+    xor r8, r8
+    xor r9, r9
+    mov qword [S_TMP3], 0
+    mov r14, [rbx + OBF_EXPORTS]
+    mov rax, [rbx + OBF_EXPORTN]
+    mov r15, rax
+    shl r15, 5
+    add r15, r14
+ci_rel_map_exp:
+    cmp r14, r15
+    jae ci_rel_map_trailing
+    mov r11, [r14 + 0x8]
+    mov rcx, [r14 + 0x10]
+    cmp r11, r9
+    jbe ci_rel_map_gap_done
+    cmp r13, r9
+    jb ci_rel_map_gap_skip
+    cmp r13, r11
+    jae ci_rel_map_gap_skip
+    mov rax, r13
+    sub rax, r9
+    add rax, r8
+    mov [S_TMP4], rax
+    mov qword [S_TMP3], 1
+    jmp ci_rel_map_finish
+ci_rel_map_gap_skip:
+    mov rax, r11
+    sub rax, r9
+    add r8, rax
+    mov r9, r11
+ci_rel_map_gap_done:
+    test rcx, rcx
+    je ci_rel_map_exp_next
+    mov eax, [r14 + 0x1c]
+    test eax, eax
+    je ci_rel_map_unused
+    mov rax, r11
+    add rax, rcx
+    cmp r13, r11
+    jb ci_rel_map_used_adv
+    cmp r13, rax
+    jae ci_rel_map_used_adv
+    mov rdx, r13
+    sub rdx, r11
+    add rdx, r8
+    mov [S_TMP4], rdx
+    mov qword [S_TMP3], 1
+    jmp ci_rel_map_finish
+ci_rel_map_used_adv:
+    add r8, rcx
+    mov r9, rax
+    jmp ci_rel_map_exp_next
+ci_rel_map_unused:
+    mov rax, r11
+    add rax, rcx
+    mov r9, rax
+ci_rel_map_exp_next:
+    add r14, EXPORT_SIZE
+    jmp ci_rel_map_exp
+ci_rel_map_trailing:
+    mov rax, [rbx + OBF_IMAGESIZE]
+    cmp r13, r9
+    jb ci_rel_map_finish
+    cmp r13, rax
+    jae ci_rel_map_finish
+    mov rdx, r13
+    sub rdx, r9
+    add rdx, r8
+    mov [S_TMP4], rdx
+    mov qword [S_TMP3], 1
+ci_rel_map_finish:
+    cmp qword [S_TMP3], 0
+    je ci_rel_dropped
+    mov rax, [S_TMP4]
+    mov [r12], rax
+    jmp ci_rel_next
+ci_rel_dropped:
+    mov dword [r12 + 0x8], 0xff
+ci_rel_next:
+    add r12, RELOC_SIZE
+    jmp ci_rel_loop
+ci_rel_obj_next:
+    inc qword [S_TMP0]
+    jmp ci_rel_obj
+ci_rel_done:
+// 第四阶段：把导出符号值更新为压缩后偏移
+    mov qword [S_TMP0], 0x0
+ci_val_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae ci_val_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov r14, [rbx + OBF_EXPORTS]
+    mov rax, [rbx + OBF_EXPORTN]
+    mov r15, rax
+    shl r15, 5
+    add r15, r14
+ci_val_exp:
+    cmp r14, r15
+    jae ci_val_obj_done
+    mov eax, [r14 + 0x1c]
+    test eax, eax
+    je ci_val_next
+    dec eax
+    mov [r14 + 0x8], rax
+    mov dword [r14 + 0x1c], 0
+ci_val_next:
+    add r14, EXPORT_SIZE
+    jmp ci_val_exp
+ci_val_obj_done:
+    mov rax, [rbx + OBF_CSIZE]
+    mov [rbx + OBF_IMAGESIZE], rax
+    inc qword [S_TMP0]
+    jmp ci_val_obj
+ci_val_done:
+    mov rax, [S_TMP1]
+    add rax, [S_IMGSTART]
     mov [S_OUTSIZE], rax
     cmp rax, OUTBUF_LIMIT
     ja die
+    pop r15
+    pop r14
+    pop r13
     pop r12
-    pop rbx
-    ret
-
-    .export copy_images
-copy_images:
-    push rbx
-    push r12
-    xor r12, r12
-ci_loop:
-    cmp r12, [S_OBJCOUNT]
-    jae ci_done
-    mov rbx, r12
-    shl rbx, 7
-    add rbx, OBJTAB
-    mov rsi, [rbx + OBF_IMAGEPTR]
-    mov rdi, OUTBUF
-    add rdi, [rbx + OBF_PLACE]
-    mov rdx, [rbx + OBF_IMAGESIZE]
-    call std.mem.copy
-    inc r12
-    jmp ci_loop
-ci_done:
-    pop r12
+    pop rbp
     pop rbx
     ret

@@ -4,7 +4,7 @@
 alias STATE = 0x40f000
 alias S_ARGC = 0x40f000
 alias S_ARGV = 0x40f008
-alias S_MODE = 0x40f010          // 1 = ELF64，0 = raw
+alias S_MODE = 0x40f010          // 1 = ELF64，0 = raw，2 = ranlib
 alias S_OUTPATH = 0x40f018
 alias S_OBJCOUNT = 0x40f020
 alias S_LINKBASE = 0x40f028
@@ -26,6 +26,9 @@ alias S_TMP6 = 0x40f0a0
 alias S_TMP7 = 0x40f0a8
 alias S_TMP8 = 0x40f0b0
 alias S_TMP9 = 0x40f0b8
+alias S_GC_HEAD = 0x40f0c0
+alias S_GC_TAIL = 0x40f0c8
+alias S_IMGSTART = 0x40f0d0
 alias OBJPATHS = 0x40f200
 alias OBJLENS = 0x40f600      // 对象路径长度数组（与 OBJPATHS 对应）
 
@@ -42,11 +45,14 @@ alias OBF_RELOCN = 0x48
 alias OBF_STRPTR = 0x50
 alias OBF_STR_SIZE = 0x58
 alias OBF_PLACE = 0x60
+alias OBF_CSIZE = 0x68
 
 alias INARENA = 0x500000
 alias ARENA_LIMIT = 0x800000
 alias OUTBUF = 0x800000
 alias OUTBUF_LIMIT = 0x200000
+alias GC_QUEUE = 0x800000
+alias GC_QUEUE_LIMIT = 0xa00000
 
 // ==== ROBJ 常量 ====
 alias ROBJ_MAGIC = 0x4a424f52

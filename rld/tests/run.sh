@@ -43,12 +43,12 @@ expect_status() {
     fi
 }
 
-for name in expected_pair_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw \
+for name in expected_pair_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw expected_gc_raw \
             raw_bad_addr raw_dup_sym raw_overlap raw_bad_len raw_overlap_sym; do
     extract_raw "$name"
 done
 
-for name in obj_a obj_b obj_default_entry obj_entry obj_elf_abs obj_reloc; do
+for name in obj_a obj_b obj_default_entry obj_entry obj_elf_abs obj_reloc obj_gc_main obj_gc_lib; do
     assemble "$name"
 done
 
@@ -64,19 +64,40 @@ cmp "$TMP/elf_abs.raw" "$TMP/expected_elf_abs_raw.obj"
 "$RLD" raw "$TMP/reloc.raw" "$TMP/obj_reloc.obj"
 cmp "$TMP/reloc.raw" "$TMP/expected_reloc_raw.obj"
 
+"$RLD" raw "$TMP/gc.raw" "$TMP/obj_gc_main.obj" "$TMP/obj_gc_lib.obj"
+cmp "$TMP/gc.raw" "$TMP/expected_gc_raw.obj"
+
+"$RLD" ranlib "$TMP/pair.lib" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+"$RLD" raw "$TMP/pair_lib.raw" "$TMP/pair.lib"
+cmp "$TMP/pair_lib.raw" "$TMP/expected_pair_raw.obj"
+
+"$RLD" ranlib "$TMP/gc.lib" "$TMP/obj_gc_lib.obj"
+"$RLD" raw "$TMP/gc_lib.raw" "$TMP/obj_gc_main.obj" "$TMP/gc.lib"
+cmp "$TMP/gc_lib.raw" "$TMP/expected_gc_raw.obj"
+
 "$RLD" elf "$TMP/pair.elf" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
 "$RLD" elf "$TMP/default.elf" "$TMP/obj_default_entry.obj"
 "$RLD" elf "$TMP/elf_abs.elf" "$TMP/obj_elf_abs.obj"
 "$RLD" elf --entry my_entry "$TMP/entry.elf" "$TMP/obj_entry.obj"
-chmod +x "$TMP/pair.elf" "$TMP/default.elf" "$TMP/elf_abs.elf" "$TMP/entry.elf"
+"$RLD" elf "$TMP/gc.elf" "$TMP/obj_gc_main.obj" "$TMP/obj_gc_lib.obj"
+"$RLD" elf "$TMP/gc_lib.elf" "$TMP/obj_gc_main.obj" "$TMP/gc.lib"
+"$RLD" elf "$TMP/pair_lib.elf" "$TMP/pair.lib"
+chmod +x "$TMP/pair.elf" "$TMP/default.elf" "$TMP/elf_abs.elf" "$TMP/entry.elf" \
+    "$TMP/gc.elf" "$TMP/gc_lib.elf" "$TMP/pair_lib.elf"
 
 expect_status "pair elf" 42 "$TMP/pair.elf"
 expect_status "default entry elf" 7 "$TMP/default.elf"
 expect_status "elf base absolute reloc" 77 "$TMP/elf_abs.elf"
 expect_status "custom entry elf" 5 "$TMP/entry.elf"
+expect_status "gc elf" 42 "$TMP/gc.elf"
+expect_status "gc via ranlib elf" 42 "$TMP/gc_lib.elf"
+expect_status "pair via ranlib elf" 42 "$TMP/pair_lib.elf"
 
 expect_error "missing default entry" "$RLD" elf "$TMP/noentry.elf" "$TMP/obj_entry.obj"
 expect_error "raw with --entry" "$RLD" raw --entry my_entry "$TMP/noentry.bin" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+expect_error "ranlib with --entry" "$RLD" ranlib --entry my_entry "$TMP/noentry.lib" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+expect_error "ranlib duplicate global" "$RLD" ranlib "$TMP/dup.lib" "$TMP/obj_b.obj" "$TMP/obj_b.obj"
+expect_error "ranlib duplicate local" "$RLD" ranlib "$TMP/dup_local.lib" "$TMP/obj_reloc.obj" "$TMP/obj_reloc.obj"
 expect_error "undefined symbol" "$RLD" elf "$TMP/undef.elf" "$TMP/obj_a.obj"
 expect_error "duplicate global symbol" "$RLD" elf "$TMP/dup.elf" "$TMP/obj_b.obj" "$TMP/obj_b.obj"
 expect_error "address jump" "$RLD" raw "$TMP/bad_addr.bin" "$TMP/raw_bad_addr.obj"

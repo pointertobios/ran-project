@@ -102,7 +102,10 @@ cd_no_overlap:
 cd_same_done:
     mov eax, [r14 + 0x18]
     test eax, 0x1
-    je cd_e_next
+    jne cd_cross_start
+    cmp qword [S_MODE], 2
+    jne cd_e_next
+cd_cross_start:
     mov rax, [S_TMP0]
     inc rax
     mov [S_TMP3], rax
@@ -128,7 +131,10 @@ cd_f_loop:
     jae cd_k_next
     mov eax, [r15 + 0x18]
     test eax, 0x1
-    je cd_f_next
+    jne cd_f_name
+    cmp qword [S_MODE], 2
+    jne cd_f_next
+cd_f_name:
     mov eax, [r15]
     mov ecx, [r15 + 0x4]
     mov rbx, [S_TMP9]
@@ -180,14 +186,14 @@ cd_done:
 
 // ==== 符号解析 ====
     .export find_sym
-find_sym: // rdi=上下文对象索引, rsi=符号名指针, rdx=符号名长度 -> rax=绝对地址
+find_sym: // rdi=上下文对象索引, rsi=符号名指针, rdx=符号名长度 -> rax=绝对地址, rdx=导出项指针, rcx=对象表项指针
     push rbx
     push rbp
     push r12
     push r13
     push r14
     push r15
-    sub rsp, 0x28
+    sub rsp, 0x38
     mov rbp, rsi
     mov r12, rdx
     test r12, r12
@@ -232,11 +238,15 @@ fs_same_found:
     mov rax, [S_LINKBASE]
     add rax, [rbx + OBF_PLACE]
     add rax, [r14 + 0x8]
+    mov rdx, r14
+    mov rcx, rbx
     jmp fs_return
 fs_global_start:
     mov rax, 0x0
     mov [rsp + 0], rax
+    mov [rsp + 16], rax
     mov [rsp + 24], rax
+    mov [rsp + 32], rax
     xor rbx, rbx
 fs_obj_loop:
     cmp rbx, [S_OBJCOUNT]
@@ -280,6 +290,8 @@ fs_exp_loop:
     test rax, rax
     jne die
     mov qword [rsp + 0], 0x1
+    mov [rsp + 16], r14
+    mov [rsp + 32], r13
     mov rax, [S_LINKBASE]
     add rax, [r13 + OBF_PLACE]
     add rax, [r14 + 0x8]
@@ -295,8 +307,10 @@ fs_glob_done:
     test rax, rax
     je die
     mov rax, [rsp + 24]
+    mov rdx, [rsp + 16]
+    mov rcx, [rsp + 32]
 fs_return:
-    add rsp, 0x28
+    add rsp, 0x38
     pop r15
     pop r14
     pop r13
@@ -313,4 +327,251 @@ resolve_entry:
     mov rdx, [S_ENTRY_LEN]
     call find_sym
     mov [S_ENTRY_ADDR], rax
+    ret
+
+// ==== 未使用符号标记 ====
+gc_mark: // rdi=对象表项指针, rsi=导出项指针
+    mov eax, [rsi + 0x1c]
+    test eax, 0x1
+    jne gm_done
+    or eax, 0x1
+    mov [rsi + 0x1c], eax
+    mov rax, [S_GC_TAIL]
+    mov rcx, rax
+    add rcx, 0x10
+    cmp rcx, GC_QUEUE_LIMIT
+    ja die
+    mov [rax], rdi
+    mov [rax + 0x8], rsi
+    mov [S_GC_TAIL], rcx
+gm_done:
+    ret
+
+gc_resolve_reloc: // rdi=对象索引, rsi=重定位项指针 -> rdx=导出项指针, rcx=对象表项指针
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov rbx, rsi
+    mov r13, r12
+    shl r13, 7
+    add r13, OBJTAB
+    mov eax, [rbx + 0xc]
+    mov ecx, [rbx + 0x10]
+    mov rdx, [r13 + OBF_STRPTR]
+    mov r8, [r13 + OBF_STR_SIZE]
+    cmp rax, r8
+    ja die
+    mov r9, r8
+    sub r9, rax
+    cmp rcx, r9
+    ja die
+    test rcx, rcx
+    je die
+    add rdx, rax
+    mov rdi, r12
+    mov rsi, rdx
+    mov rdx, rcx
+    call find_sym
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+gc_chunk_terminates: // rdi=对象表项指针, rsi=起始偏移, rdx=结束偏移 -> rax=1 表示不会顺序落入
+    mov rcx, [rdi + OBF_IMAGEPTR]
+    mov r8, rdx
+    add r8, rcx
+    dec r8
+    movzx eax, byte [r8]
+    cmp eax, 0xc3
+    je gc_term_yes
+    mov r9, rdx
+    sub r9, rsi
+    cmp r9, 2
+    jb gc_term_no
+    mov r9, r8
+    dec r9
+    movzx eax, byte [r9]
+    cmp eax, 0x0f
+    jne gc_term_no
+    movzx eax, byte [r8]
+    cmp eax, 0x5
+    je gc_term_yes
+gc_term_no:
+    xor eax, eax
+    ret
+gc_term_yes:
+    mov eax, 0x1
+    ret
+
+gc_follow_reloc: // rdi=对象索引, rsi=重定位项指针
+    push rbx
+    call gc_resolve_reloc
+    mov rdi, rcx
+    mov rsi, rdx
+    call gc_mark
+    pop rbx
+    ret
+
+    .export mark_used_symbols
+mark_used_symbols:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov qword [S_GC_HEAD], GC_QUEUE
+    mov qword [S_GC_TAIL], GC_QUEUE
+    cmp qword [S_MODE], 1
+    jne mu_not_elf
+    mov rdi, 0xffffffffffffffff
+    mov rsi, [S_ENTRY_PTR]
+    mov rdx, [S_ENTRY_LEN]
+    call find_sym
+    mov rdi, rcx
+    mov rsi, rdx
+    call gc_mark
+    jmp mu_gap_roots
+mu_not_elf:
+    cmp qword [S_MODE], 0
+    jne mu_gap_roots
+    cmp qword [S_OBJCOUNT], 0
+    je mu_gap_roots
+    mov rbx, OBJTAB
+    mov r12, [rbx + OBF_EXPORTS]
+    mov rax, [rbx + OBF_EXPORTN]
+    test rax, rax
+    je mu_gap_roots
+    mov r13, rax
+    shl r13, 5
+    add r13, r12
+mu_raw_loop:
+    cmp r12, r13
+    jae mu_gap_roots
+    cmp qword [r12 + 0x8], 0
+    jne mu_raw_next
+    mov rdi, rbx
+    mov rsi, r12
+    call gc_mark
+mu_raw_next:
+    add r12, EXPORT_SIZE
+    jmp mu_raw_loop
+mu_gap_roots:
+    mov qword [S_TMP0], 0
+mu_gi_loop:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae mu_queue_loop
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov r12, [rbx + OBF_RELOCS]
+    mov rax, [rbx + OBF_RELOCN]
+    shl rax, 5
+    mov rbp, r12
+    add rbp, rax
+mu_gr_loop:
+    cmp r12, rbp
+    jae mu_gi_next
+    mov r15, [r12]
+    mov r8, [rbx + OBF_EXPORTS]
+    mov r9, [rbx + OBF_EXPORTN]
+mu_gcov:
+    test r9, r9
+    je mu_g_uncovered
+    mov rax, [r8 + 0x8]
+    mov rcx, [r8 + 0x10]
+    test rcx, rcx
+    je mu_gcov_next
+    cmp r15, rax
+    jb mu_gcov_next
+    add rcx, rax
+    cmp r15, rcx
+    jb mu_gr_next
+mu_gcov_next:
+    add r8, EXPORT_SIZE
+    dec r9
+    jmp mu_gcov
+mu_g_uncovered:
+    mov rdi, [S_TMP0]
+    mov rsi, r12
+    call gc_follow_reloc
+mu_gr_next:
+    add r12, RELOC_SIZE
+    jmp mu_gr_loop
+mu_gi_next:
+    mov rax, [S_TMP0]
+    inc rax
+    mov [S_TMP0], rax
+    jmp mu_gi_loop
+mu_queue_loop:
+    mov rax, [S_GC_HEAD]
+    cmp rax, [S_GC_TAIL]
+    jae mu_done
+    mov rbx, [rax]
+    mov r12, [rax + 0x8]
+    add rax, 0x10
+    mov [S_GC_HEAD], rax
+    mov [S_TMP1], r12
+    mov r15, [r12 + 0x8]
+    mov r13, [r12 + 0x10]
+    add r13, r15
+    mov r14, rbx
+    sub r14, OBJTAB
+    shr r14, 7
+    cmp r13, r15
+    je mu_after_rel
+    mov r12, [rbx + OBF_RELOCS]
+    mov rax, [rbx + OBF_RELOCN]
+    shl rax, 5
+    mov rbp, r12
+    add rbp, rax
+mu_qrel:
+    cmp r12, rbp
+    jae mu_after_rel
+    mov rax, [r12]
+    cmp rax, r15
+    jb mu_qrel_next
+    cmp rax, r13
+    jae mu_qrel_next
+    mov rdi, r14
+    mov rsi, r12
+    call gc_follow_reloc
+mu_qrel_next:
+    add r12, RELOC_SIZE
+    jmp mu_qrel
+mu_after_rel:
+    mov r12, [S_TMP1]
+    add r12, EXPORT_SIZE
+    mov rax, [rbx + OBF_EXPORTS]
+    mov rcx, [rbx + OBF_EXPORTN]
+    shl rcx, 5
+    add rax, rcx
+    cmp r12, rax
+    jae mu_queue_loop
+    mov rcx, [r12 + 0x8]
+    cmp rcx, r15
+    je mu_mark_next
+    cmp rcx, r13
+    jne mu_queue_loop
+    mov rdi, rbx
+    mov rsi, r15
+    mov rdx, r13
+    call gc_chunk_terminates
+    test rax, rax
+    jne mu_queue_loop
+mu_mark_next:
+    mov rdi, rbx
+    mov rsi, r12
+    call gc_mark
+    jmp mu_queue_loop
+mu_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
     ret

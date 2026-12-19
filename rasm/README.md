@@ -20,32 +20,16 @@
 - `tables.rasm`：词法/语法/编码数据表
 - `defs.rasmh`：被各模块 `.include` 的共享内存布局、结构与常量定义
 
-自举构建使用当前 `.install/rasm` 分别输出各模块的 ROBJ 目标文件到 `build/rasm/src/`，再由 `.install/rld elf` 链接为可执行文件 `build/rasm/rasm`，与 `.install/rasm` 比较后复制安装：
+标准库先按 [`../std/README.md`](../std/README.md) 构建并安装为 `.install/std.ranlib`。自举构建使用当前 `.install/rasm` 分别输出各模块的 ROBJ 目标文件到 `build/rasm/src/`，再由 `.install/rld elf` 直接链接 `.install/std.ranlib` 生成可执行文件 `build/rasm/rasm`，与 `.install/rasm` 比较后复制安装：
 
 ```sh
-mkdir -p build/rasm/src build/std/src/core build/std/src/io build/std/src/mem
+mkdir -p build/rasm/src
 for f in rasm preprocess front encode actions parser object directives instructions tables; do
     ./.install/rasm --include-dir std/include "rasm/src/$f.rasm" "build/rasm/src/$f.obj"
 done
-./.install/rasm std/src/io/file.rasm build/std/src/io/file.obj
-./.install/rasm std/src/io/stdio.rasm build/std/src/io/stdio.obj
-./.install/rasm std/src/core/mem.rasm build/std/src/core/mem.obj
-./.install/rasm std/src/mem/copy.rasm build/std/src/mem/copy.obj
-./.install/rasm std/src/mem/compare.rasm build/std/src/mem/compare.obj
-./.install/rasm std/src/mem/fill.rasm build/std/src/mem/fill.obj
-./.install/rasm std/src/core/text.rasm build/std/src/core/text.obj
-./.install/rasm std/src/text.rasm build/std/src/text.obj
-./.install/rasm std/src/core/parse.rasm build/std/src/core/parse.obj
-./.install/rasm std/src/parse.rasm build/std/src/parse.obj
-./.install/rasm std/src/core/unicode.rasm build/std/src/core/unicode.obj
-./.install/rasm std/src/unicode.rasm build/std/src/unicode.obj
-./.install/rasm std/src/process.rasm build/std/src/process.obj
 ./.install/rld elf build/rasm/rasm build/rasm/src/rasm.obj build/rasm/src/preprocess.obj build/rasm/src/front.obj build/rasm/src/encode.obj \
     build/rasm/src/actions.obj build/rasm/src/parser.obj build/rasm/src/object.obj build/rasm/src/directives.obj \
-    build/rasm/src/instructions.obj build/rasm/src/tables.obj build/std/src/io/file.obj build/std/src/io/stdio.obj \
-    build/std/src/core/mem.obj build/std/src/mem/copy.obj build/std/src/mem/compare.obj build/std/src/mem/fill.obj \
-    build/std/src/core/text.obj build/std/src/text.obj build/std/src/core/parse.obj build/std/src/parse.obj \
-    build/std/src/core/unicode.obj build/std/src/unicode.obj build/std/src/process.obj
+    build/rasm/src/instructions.obj build/rasm/src/tables.obj .install/std.ranlib
 chmod +x build/rasm/rasm
 cmp build/rasm/rasm .install/rasm
 cp build/rasm/rasm .install/rasm

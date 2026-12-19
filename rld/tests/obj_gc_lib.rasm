@@ -1,0 +1,11 @@
+// 测试对象：包含被引用的 used 与未被引用的 unused
+    .export used
+    .export unused
+
+used:
+    mov eax, 42
+    ret
+
+unused:
+    mov eax, 7
+    ret

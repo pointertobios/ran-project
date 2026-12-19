@@ -2,6 +2,45 @@
 
 `std` 是 ranlang 标准库，使用点分命名空间组织模块。
 
+## 构建标准库 ranlib
+
+标准库构建时会生成单个 `ROBJ` 库文件 `build/std/std.ranlib`，并复制安装为
+`.install/std.ranlib`。其它程序链接标准库时直接传入 `std.ranlib`，不需要逐个列出 std 对象；
+`rld elf`/`rld raw` 会按符号 `size` 剔除未使用的库符号。
+
+```sh
+mkdir -p build/std/src/core build/std/src/io build/std/src/mem
+./.install/rasm std/src/io/file.rasm build/std/src/io/file.obj
+./.install/rasm std/src/core/allocate.rasm build/std/src/core/allocate.obj
+./.install/rasm std/src/mem/allocate.rasm build/std/src/mem/allocate.obj
+./.install/rasm std/src/io/file_buf.rasm build/std/src/io/file_buf.obj
+./.install/rasm std/src/io/stdio.rasm build/std/src/io/stdio.obj
+./.install/rasm std/src/core/mem.rasm build/std/src/core/mem.obj
+./.install/rasm std/src/mem/copy.rasm build/std/src/mem/copy.obj
+./.install/rasm std/src/mem/compare.rasm build/std/src/mem/compare.obj
+./.install/rasm std/src/mem/fill.rasm build/std/src/mem/fill.obj
+./.install/rasm std/src/core/buf.rasm build/std/src/core/buf.obj
+./.install/rasm std/src/buf.rasm build/std/src/buf.obj
+./.install/rasm std/src/core/parse.rasm build/std/src/core/parse.obj
+./.install/rasm std/src/parse.rasm build/std/src/parse.obj
+./.install/rasm std/src/core/text.rasm build/std/src/core/text.obj
+./.install/rasm std/src/text.rasm build/std/src/text.obj
+./.install/rasm std/src/core/unicode.rasm build/std/src/core/unicode.obj
+./.install/rasm std/src/unicode.rasm build/std/src/unicode.obj
+./.install/rasm std/src/process.rasm build/std/src/process.obj
+./.install/rld ranlib build/std/std.ranlib \
+    build/std/src/io/file.obj build/std/src/core/allocate.obj build/std/src/mem/allocate.obj \
+    build/std/src/io/file_buf.obj build/std/src/io/stdio.obj build/std/src/core/mem.obj \
+    build/std/src/mem/copy.obj build/std/src/mem/compare.obj build/std/src/mem/fill.obj \
+    build/std/src/core/buf.obj build/std/src/buf.obj build/std/src/core/parse.obj \
+    build/std/src/parse.obj build/std/src/core/text.obj build/std/src/text.obj \
+    build/std/src/core/unicode.obj build/std/src/unicode.obj build/std/src/process.obj
+cp build/std/std.ranlib .install/std.ranlib
+```
+
+`std.ranlib` 是单个 `ROBJ` 对象，因此各 std 模块的导出符号名（包括本地符号）必须跨模块唯一；
+内部标签需带模块前缀，避免 `rld ranlib` 因同名符号拒绝合并。
+
 ## 命名空间与平台约定
 
 - `core`（`std.core`）：实现不依赖任何平台和操作系统的库与共享定义。
@@ -38,7 +77,7 @@
 
 ### std.io.file
 
-跨平台文件读写库；程序只汇编和链接 `src/io/file.rasm`（动态 `std.buf` 版本另需链接 `src/io/file_buf.rasm`），不得直接使用 `src/io/file.linux.rasmh`。
+跨平台文件读写库；模块 `src/io/file.rasm` 汇编后进入 `std.ranlib`（动态 `std.buf` 版本另由 `src/io/file_buf.rasm` 提供），其它程序链接标准库时直接链接 `.install/std.ranlib`，不得直接使用 `src/io/file.linux.rasmh`。
 
 - `src/io/file.rasm`：跨平台接口与通用读写封装
 - `src/io/file.linux.rasmh`：Linux 系统调用实现，仅由 `file.rasm` include
@@ -62,7 +101,7 @@
 - `std.io.file.read_all_buf(rdi=path, rsi=path_len, rdx=buf)` -> `rax=字节数` 或 `STD_ERR`：读取整个文件并按需扩展 `std.buf`，成功时覆盖 `buf` 内容
 - `std.io.file.read_all_fd_buf(rdi=fd, rsi=buf)` -> 同上，不关闭 fd
 - `std.io.file.read_line_buf(rdi=fd, rsi=buf)` -> `rax=字节数` / `STD_EOF` / `STD_ERR`：读取一行到 `std.buf`，去掉行尾 LF 及紧邻 CR
-- 使用 `_buf` 版本需同时汇编并链接 `src/io/file.rasm`、`src/io/file_buf.rasm`、`src/buf.rasm`、`src/core/buf.rasm`、`src/core/allocate.rasm`、`src/core/mem.rasm`、`src/mem/allocate.rasm`
+- `_buf` 接口由 `src/io/file_buf.rasm` 提供（构建 `std.ranlib` 时需同时汇编其依赖 `src/io/file.rasm`、`src/buf.rasm`、`src/core/buf.rasm`、`src/core/allocate.rasm`、`src/core/mem.rasm`、`src/mem/allocate.rasm`）；其它程序链接 `.install/std.ranlib` 即可
 
 ### std.core.allocate
 
@@ -77,14 +116,7 @@
 
 ### std.mem
 
-操作系统页分配及对 `std.core.allocate` 的跨平台包装；程序只汇编和链接 `src/mem/allocate.rasm`，由它 include `src/mem/allocate.linux.rasmh`。
-
-使用分配器时同时汇编并链接：
-
-```sh
-./.install/rasm std/src/core/allocate.rasm build/std/src/core/allocate.obj
-./.install/rasm std/src/mem/allocate.rasm build/std/src/mem/allocate.obj
-```
+操作系统页分配及对 `std.core.allocate` 的跨平台包装；`src/mem/allocate.rasm` include `src/mem/allocate.linux.rasmh`，与 `src/core/allocate.rasm` 一起汇编进入 `std.ranlib`；其它程序链接 `.install/std.ranlib` 即可使用这些接口。
 
 - `src/mem/allocate.rasm`：跨平台页分配与堆包装
 - `src/mem/allocate.linux.rasmh`：Linux `mmap` / `munmap` 页分配实现
@@ -96,7 +128,7 @@
 
 ### std.io
 
-标准输入输出包装，依赖 `std.io.file` 与系统调用实现；程序汇编并链接 `src/io/stdio.rasm` 与 `src/io/file.rasm`。
+标准输入输出包装，依赖 `std.io.file` 与系统调用实现；`src/io/stdio.rasm` 与 `src/io/file.rasm` 汇编进入 `std.ranlib`，其它程序链接 `.install/std.ranlib` 即可。
 
 - `include/std/io/stdio.rasmh`：描述符常量 `STDIN_FD = 0`、`STDOUT_FD = 1`、`STDERR_FD = 2`
 - `src/io/stdio.rasm`：标准输入输出包装
@@ -133,7 +165,7 @@
 - `std.core.buf.next_capacity(rdi=buf, rsi=required)` -> 新容量或 `0`
 - `std.core.buf.install(rdi=buf, rsi=newptr, rdx=newcap)` -> `rax=0` 或 `STD_ERR`：安装新存储并迁移旧内容
 - `src` 指向外部内存；`offset` 必须在 `[0, len]` 内，删除范围不得越界
-- 使用 `std.buf` 时需同时汇编并链接 `src/core/allocate.rasm`、`src/core/mem.rasm`、`src/core/buf.rasm`、`src/mem/allocate.rasm`、`src/buf.rasm`
+- `std.buf` 的依赖模块 `src/core/allocate.rasm`、`src/core/mem.rasm`、`src/core/buf.rasm`、`src/mem/allocate.rasm`、`src/buf.rasm` 均汇编进入 `std.ranlib`；其它程序链接 `.install/std.ranlib` 即可
 
 ### std.core.parse / std.parse
 

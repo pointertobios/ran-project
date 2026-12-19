@@ -1,0 +1,13 @@
+// 测试对象：入口调用外部 used，并带有一段未使用本地代码
+    .export _start
+    .extern used
+
+_start:
+    call used
+    mov edi, eax
+    mov eax, 60
+    syscall
+
+dead_local:
+    mov eax, 99
+    ret
