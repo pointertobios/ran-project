@@ -5,7 +5,7 @@
 // 支持语法：
 //   .u8/.u16/.u32/.u64 数据定义；程序符号 label:；alias 纯文本替换；
 //   .str "..." 转义字符串；.rstr #"..."# 原始字符串（两侧 # 数量相同，可为 0）；
-//   mov/movabs/movzx/movsx/movsxd/lea；push/pop；jmp/jcc/call/ret/syscall/sysret；
+//   mov/movabs/movzx/movsx/movsxd/lea；push/pop；cmp/test；jmp/jcc/call/ret/syscall/sysret；
 //   数字常量 0x/0b/0o/十进制；编译期表达式 + - * /、括号、一元 +/-、符号；
 //   完整 x86-64 内存寻址（64/32 位 base/index/scale/disp、绝对 disp32、[rip]/[rel]）。
 //
@@ -155,7 +155,7 @@ phdr:
     .u64 0x0000000000000000  // p_offset = 0
     .u64 0x0000000000400000  // p_vaddr = 0x400000
     .u64 0x0000000000400000  // p_paddr = 0x400000
-    .u64 0x0000000000004642  // p_filesz = 17986（当前完整文件大小）
+    .u64 0x0000000000005106  // p_filesz = 20742（当前完整文件大小）
     .u64 0x0000000000720000  // p_memsz = 工作区大小（映射到 0xb20000）
     .u64 0x0000000000001000  // p_align = 0x1000
 
@@ -163,7 +163,7 @@ phdr:
 _start: // 程序入口：读入源文件、预处理、两趟解析、写出 ELF
     mov rbx, rsp
     mov rax, [rbx]
-    .u8 0x48, 0x83, 0xf8, 0x03  // cmp rax, 0x3
+    cmp rax, 0x3
     jb short usage_exit
     mov rdi, [rbx + 0x10]
     mov rsi, [rbx + 0x18]
@@ -212,7 +212,7 @@ write_out: // 创建/截断输出文件并写入 OUTBUF 中的二进制
     mov rdx, 0x1a4
     mov rax, 0x2
     syscall
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     js short die
     mov rbx, rax
     mov rdi, rbx
@@ -226,11 +226,11 @@ write_out: // 创建/截断输出文件并写入 OUTBUF 中的二进制
     pop rbx
     ret
 write_all: // 循环 write 直到写完全部字节
-    .u8 0x48, 0x85, 0xd2  // test rdx, rdx
+    test rdx, rdx
     je short wa_done
     mov rax, 0x1
     syscall
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     js die
     .u8 0x48, 0x01, 0xc6  // add rsi, rax
     .u8 0x48, 0x29, 0xc2  // sub rdx, rax
@@ -243,7 +243,7 @@ read_all: // 打开输入文件并循环读入 INBUF
     .u8 0x48, 0x31, 0xf6  // xor rsi, rsi
     mov rax, 0x2
     syscall
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     js die
     mov rbx, rax
     .u8 0x4d, 0x31, 0xe4  // xor r12, r12
@@ -253,11 +253,11 @@ ra_loop:
     .u8 0x4c, 0x01, 0xe6  // add rsi, r12
     mov rdx, 0x100000
     .u8 0x4c, 0x29, 0xe2  // sub rdx, r12
-    .u8 0x48, 0x85, 0xd2  // test rdx, rdx
+    test rdx, rdx
     jle die
     .u8 0x48, 0x31, 0xc0  // xor rax, rax
     syscall
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     js die
     je short ra_done
     .u8 0x49, 0x01, 0xc4  // add r12, rax
@@ -285,46 +285,46 @@ preprocess: // alias 预处理：展开到 EXPBUF
     mov qword [0x610028], 0x612000
     mov qword [0x6100e0], 0x0
 pp_line:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae pp_done
     mov rdi, r12
     mov rsi, r13
     call pp_try_alias
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short pp_copy_line
     mov r12, rax
     jmp short pp_line
 pp_copy_line:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae pp_done
     movzx eax, byte [r12]
-    .u8 0x3c, 0x0a  // cmp al, 0xa
+    cmp al, 0xa
     je pp_copy_nl
-    .u8 0x3c, 0x2f  // cmp al, 0x2f
+    cmp al, 0x2f
     jne short pp_not_slash
     lea rcx, [r12 + 0x1]
-    .u8 0x4c, 0x39, 0xe9  // cmp rcx, r13
+    cmp rcx, r13
     jae short pp_not_slash
-    .u8 0x80, 0x39, 0x2f  // cmp byte [rcx], 0x2f
+    cmp byte [rcx], 0x2f
     jne short pp_not_slash
 pp_comment_loop:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae pp_done
     movzx eax, byte [r12]
     mov [r14], al
     .u8 0x49, 0xff, 0xc6  // inc r14
     .u8 0x49, 0xff, 0xc4  // inc r12
-    .u8 0x3c, 0x0a  // cmp al, 0xa
+    cmp al, 0xa
     je short pp_line
     jmp short pp_comment_loop
 pp_not_slash:
-    .u8 0x3c, 0x22  // cmp al, 0x22
+    cmp al, 0x22
     je pp_copy_string
-    .u8 0x3c, 0x23  // cmp al, 0x23
+    cmp al, 0x23
     je pp_try_raw_hash
-    .u8 0x3c, 0x30  // cmp al, 0x30
+    cmp al, 0x30
     jb short pp_not_digit
-    .u8 0x3c, 0x39  // cmp al, 0x39
+    cmp al, 0x39
     ja short pp_not_digit
     mov rdi, r12
     mov rsi, r13
@@ -338,7 +338,7 @@ pp_not_slash:
     jmp pp_copy_line
 pp_not_digit:
     call pp_is_ident_start
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je pp_copy_char
     mov rdi, r12
     mov rsi, r13
@@ -347,7 +347,7 @@ pp_not_digit:
     mov rdi, r12
     mov rsi, r15
     call pp_lookup_macro
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short pp_copy_ident_raw
     mov qword [0x6100e0], 0x0
     mov rdi, [rax + 0x10]
@@ -359,22 +359,22 @@ pp_copy_ident_raw:
     mov qword [0x6100e0], 0x0
     mov rcx, r15
     .u8 0x4c, 0x29, 0xe1  // sub rcx, r12
-    .u8 0x48, 0x83, 0xf9, 0x05  // cmp rcx, 5
+    cmp rcx, 5
     jne pp_cir_go
     movzx eax, byte [r12]
-    .u8 0x3c, 0x2e  // cmp al, '.'
+    cmp al, 0x2e
     jne pp_cir_go
     movzx eax, byte [r12 + 0x1]
-    .u8 0x3c, 0x72  // cmp al, 'r'
+    cmp al, 0x72
     jne pp_cir_go
     movzx eax, byte [r12 + 0x2]
-    .u8 0x3c, 0x73  // cmp al, 's'
+    cmp al, 0x73
     jne pp_cir_go
     movzx eax, byte [r12 + 0x3]
-    .u8 0x3c, 0x74  // cmp al, 't'
+    cmp al, 0x74
     jne pp_cir_go
     movzx eax, byte [r12 + 0x4]
-    .u8 0x3c, 0x72  // cmp al, 'r'
+    cmp al, 0x72
     jne pp_cir_go
     mov qword [0x6100e0], 0x1
 pp_cir_go:
@@ -386,11 +386,11 @@ pp_cir_go:
     jmp pp_copy_line
 pp_copy_char:
     movzx eax, byte [r12]
-    .u8 0x3c, 0x20  // cmp al, 0x20
+    cmp al, 0x20
     je short pp_cc_keep
-    .u8 0x3c, 0x09  // cmp al, 0x9
+    cmp al, 0x9
     je short pp_cc_keep
-    .u8 0x3c, 0x0d  // cmp al, 0xd
+    cmp al, 0xd
     je short pp_cc_keep
     mov qword [0x6100e0], 0x0
 pp_cc_keep:
@@ -406,24 +406,24 @@ pp_copy_nl:
     jmp pp_line
 // 复制转义字符串字面量到 EXPBUF（字符串内不展开别名）
 pp_copy_string:
-    .u8 0x48, 0x83, 0x3c, 0x25, 0xe0, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x6100e0], 0x0
+    cmp qword [0x6100e0], 0x0
     jne pp_copy_raw0
     movzx eax, byte [r12]
     mov [r14], al
     .u8 0x49, 0xff, 0xc6  // inc r14
     .u8 0x49, 0xff, 0xc4  // inc r12
 pp_cs_loop:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae pp_done
     movzx eax, byte [r12]
     mov [r14], al
     .u8 0x49, 0xff, 0xc6  // inc r14
     .u8 0x49, 0xff, 0xc4  // inc r12
-    .u8 0x3c, 0x0a  // cmp al, 0xa
+    cmp al, 0xa
     je pp_cs_nl
-    .u8 0x3c, 0x5c  // cmp al, 0x5c
+    cmp al, 0x5c
     jne short pp_cs_chkq
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae pp_done
     movzx eax, byte [r12]
     mov [r14], al
@@ -431,7 +431,7 @@ pp_cs_loop:
     .u8 0x49, 0xff, 0xc4  // inc r12
     jmp short pp_cs_loop
 pp_cs_chkq:
-    .u8 0x3c, 0x22  // cmp al, 0x22
+    cmp al, 0x22
     jne pp_cs_loop
     mov qword [0x6100e0], 0x0
     jmp pp_copy_line
@@ -445,13 +445,13 @@ pp_copy_raw0:
     .u8 0x49, 0xff, 0xc6  // inc r14
     .u8 0x49, 0xff, 0xc4  // inc r12
 pp_cr0_loop:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae pp_done
     movzx eax, byte [r12]
     mov [r14], al
     .u8 0x49, 0xff, 0xc6  // inc r14
     .u8 0x49, 0xff, 0xc4  // inc r12
-    .u8 0x3c, 0x22  // cmp al, 0x22
+    cmp al, 0x22
     jne short pp_cr0_loop
     mov qword [0x6100e0], 0x0
     jmp pp_copy_line
@@ -460,34 +460,34 @@ pp_try_raw_hash:
     mov rbx, r12
     mov rbp, r12
 pp_trh_cnt:
-    .u8 0x4c, 0x39, 0xed  // cmp rbp, r13
+    cmp rbp, r13
     jae pp_trh_fail
     movzx eax, byte [rbp]
-    .u8 0x3c, 0x23  // cmp al, 0x23
+    cmp al, 0x23
     jne short pp_trh_chk
     .u8 0x48, 0xff, 0xc5  // inc rbp
     jmp short pp_trh_cnt
 pp_trh_chk:
-    .u8 0x3c, 0x22  // cmp al, 0x22
+    cmp al, 0x22
     jne pp_trh_fail
     mov r15, rbp
     .u8 0x49, 0x29, 0xdf  // sub r15, rbx
     .u8 0x48, 0xff, 0xc5  // inc rbp
 pp_trh_find:
-    .u8 0x4c, 0x39, 0xed  // cmp rbp, r13
+    cmp rbp, r13
     jae pp_trh_fail
     movzx eax, byte [rbp]
-    .u8 0x3c, 0x22  // cmp al, 0x22
+    cmp al, 0x22
     jne short pp_trh_adv
     mov rcx, rbp
     .u8 0x48, 0xff, 0xc1  // inc rcx
     mov rdx, r15
 pp_trh_h2:
-    .u8 0x48, 0x85, 0xd2  // test rdx, rdx
+    test rdx, rdx
     je pp_trh_found
-    .u8 0x4c, 0x39, 0xe9  // cmp rcx, r13
+    cmp rcx, r13
     jae short pp_trh_adv
-    .u8 0x80, 0x39, 0x23  // cmp byte [rcx], 0x23
+    cmp byte [rcx], 0x23
     jne short pp_trh_adv
     .u8 0x48, 0xff, 0xc1  // inc rcx
     .u8 0x48, 0xff, 0xca  // dec rdx
@@ -521,26 +521,26 @@ pp_done:
 pp_scan_ident:
     mov rax, rdi
 psi_loop:
-    .u8 0x48, 0x39, 0xf0  // cmp rax, rsi
+    cmp rax, rsi
     jae short psi_done
     movzx rcx, byte [rax]
-    .u8 0x80, 0xf9, 0x30  // cmp cl, 0x30
+    cmp cl, 0x30
     jb short psi_chk_letter
-    .u8 0x80, 0xf9, 0x39  // cmp cl, 0x39
+    cmp cl, 0x39
     jbe short psi_inc
 psi_chk_letter:
-    .u8 0x80, 0xf9, 0x41  // cmp cl, 0x41
+    cmp cl, 0x41
     jb short psi_chk_us
-    .u8 0x80, 0xf9, 0x5a  // cmp cl, 0x5a
+    cmp cl, 0x5a
     jbe short psi_inc
-    .u8 0x80, 0xf9, 0x61  // cmp cl, 0x61
+    cmp cl, 0x61
     jb short psi_chk_us
-    .u8 0x80, 0xf9, 0x7a  // cmp cl, 0x7a
+    cmp cl, 0x7a
     jbe short psi_inc
 psi_chk_us:
-    .u8 0x80, 0xf9, 0x5f  // cmp cl, 0x5f
+    cmp cl, 0x5f
     je short psi_inc
-    .u8 0x80, 0xf9, 0x2e  // cmp cl, 0x2e
+    cmp cl, 0x2e
     je short psi_inc
     jmp short psi_done
 psi_inc:
@@ -550,18 +550,18 @@ psi_done:
     ret
 // 判断 al 是否为标识符首字符（字母、下划线或点）
 pp_is_ident_start:
-    .u8 0x3c, 0x41  // cmp al, 0x41
+    cmp al, 0x41
     jb short ppis_chk_us
-    .u8 0x3c, 0x5a  // cmp al, 0x5a
+    cmp al, 0x5a
     jbe short ppis_yes
-    .u8 0x3c, 0x61  // cmp al, 0x61
+    cmp al, 0x61
     jb short ppis_chk_us
-    .u8 0x3c, 0x7a  // cmp al, 0x7a
+    cmp al, 0x7a
     jbe short ppis_yes
 ppis_chk_us:
-    .u8 0x3c, 0x5f  // cmp al, 0x5f
+    cmp al, 0x5f
     je short ppis_yes
-    .u8 0x3c, 0x2e  // cmp al, 0x2e
+    cmp al, 0x2e
     je short ppis_yes
     .u8 0x48, 0x31, 0xc0  // xor rax, rax
     ret
@@ -570,11 +570,11 @@ ppis_yes:
     ret
 // 将从 rdi 开始的 rcx 字节复制到展开缓冲区 r14，并检查上限
 pp_copy_bytes:
-    .u8 0x48, 0x85, 0xc9  // test rcx, rcx
+    test rcx, rcx
     je short ppcb_done
     lea rax, [r14 + rcx]
     mov rdx, 0x920000
-    .u8 0x48, 0x39, 0xd0  // cmp rax, rdx
+    cmp rax, rdx
     ja die
     mov rsi, rdi
 ppcb_loop:
@@ -597,18 +597,18 @@ pp_lookup_macro:
     mov r8, [0x610028]
     mov r9, 0x612000
 plm_loop:
-    .u8 0x4d, 0x39, 0xc1  // cmp r9, r8
+    cmp r9, r8
     jae short plm_none
-    .u8 0x49, 0x39, 0x49, 0x08  // cmp [r9 + 0x8], rcx
+    cmp [r9 + 0x8], rcx
     jne short plm_next
     mov r10, [r9]
     mov r11, rdi
     mov rdx, rcx
 plm_cmp:
-    .u8 0x48, 0x85, 0xd2  // test rdx, rdx
+    test rdx, rdx
     je short plm_found
     movzx eax, byte [r11]
-    .u8 0x41, 0x3a, 0x02  // cmp al, [r10]
+    cmp al, [r10]
     jne short plm_next
     .u8 0x49, 0xff, 0xc3  // inc r11
     .u8 0x49, 0xff, 0xc2  // inc r10
@@ -634,14 +634,14 @@ pp_try_alias:
     mov r12, rdi
     mov r13, rsi
 pta_ws1:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae pta_fail
     movzx eax, byte [r12]
-    .u8 0x3c, 0x20  // cmp al, 0x20
+    cmp al, 0x20
     je short pta_ws1_inc
-    .u8 0x3c, 0x09  // cmp al, 0x9
+    cmp al, 0x9
     je short pta_ws1_inc
-    .u8 0x3c, 0x0d  // cmp al, 0xd
+    cmp al, 0xd
     je short pta_ws1_inc
     jmp short pta_chk_alias
 pta_ws1_inc:
@@ -650,36 +650,36 @@ pta_ws1_inc:
 // 已跳过前导空白：逐字节检查 "alias" 关键字及其后空白
 pta_chk_alias:
     lea rcx, [r12 + 0x5]
-    .u8 0x4c, 0x39, 0xe9  // cmp rcx, r13
+    cmp rcx, r13
     jae pta_fail
-    .u8 0x41, 0x80, 0x3c, 0x24, 0x61  // cmp byte [r12], 0x61
+    cmp byte [r12], 0x61
     jne pta_fail
-    .u8 0x41, 0x80, 0x7c, 0x24, 0x01, 0x6c  // cmp byte [r12 + 0x1], 0x6c
+    cmp byte [r12 + 0x1], 0x6c
     jne pta_fail
-    .u8 0x41, 0x80, 0x7c, 0x24, 0x02, 0x69  // cmp byte [r12 + 0x2], 0x69
+    cmp byte [r12 + 0x2], 0x69
     jne pta_fail
-    .u8 0x41, 0x80, 0x7c, 0x24, 0x03, 0x61  // cmp byte [r12 + 0x3], 0x61
+    cmp byte [r12 + 0x3], 0x61
     jne pta_fail
-    .u8 0x41, 0x80, 0x7c, 0x24, 0x04, 0x73  // cmp byte [r12 + 0x4], 0x73
+    cmp byte [r12 + 0x4], 0x73
     jne pta_fail
     movzx eax, byte [r12 + 0x5]
-    .u8 0x3c, 0x20  // cmp al, 0x20
+    cmp al, 0x20
     je short pta_after_kw
-    .u8 0x3c, 0x09  // cmp al, 0x9
+    cmp al, 0x9
     je short pta_after_kw
-    .u8 0x3c, 0x0d  // cmp al, 0xd
+    cmp al, 0xd
     jne pta_fail
 pta_after_kw:
     .u8 0x49, 0x83, 0xc4, 0x05  // add r12, 0x5
 pta_ws2:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae die
     movzx eax, byte [r12]
-    .u8 0x3c, 0x20  // cmp al, 0x20
+    cmp al, 0x20
     je short pta_ws2_inc
-    .u8 0x3c, 0x09  // cmp al, 0x9
+    cmp al, 0x9
     je short pta_ws2_inc
-    .u8 0x3c, 0x0d  // cmp al, 0xd
+    cmp al, 0xd
     je short pta_ws2_inc
     jmp short pta_name
 pta_ws2_inc:
@@ -688,7 +688,7 @@ pta_ws2_inc:
 // 解析宏名标识符并记录起止范围
 pta_name:
     call pp_is_ident_start
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je die
     mov r14, r12
     mov rdi, r12
@@ -696,21 +696,21 @@ pta_name:
     call pp_scan_ident
     mov r15, rax
     mov [0x6100d8], r15
-    .u8 0x4d, 0x39, 0xf7  // cmp r15, r14
+    cmp r15, r14
     je die
 // 宏名后允许空白，随后必须出现 "="
 pta_ws3:
     mov r12, r15
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae die
     movzx eax, byte [r12]
-    .u8 0x3c, 0x20  // cmp al, 0x20
+    cmp al, 0x20
     je short pta_ws3_inc
-    .u8 0x3c, 0x09  // cmp al, 0x9
+    cmp al, 0x9
     je short pta_ws3_inc
-    .u8 0x3c, 0x0d  // cmp al, 0xd
+    cmp al, 0xd
     je short pta_ws3_inc
-    .u8 0x3c, 0x3d  // cmp al, 0x3d
+    cmp al, 0x3d
     jne die
     .u8 0x49, 0xff, 0xc4  // inc r12
     jmp short pta_val_ws
@@ -718,14 +718,14 @@ pta_ws3_inc:
     .u8 0x49, 0xff, 0xc7  // inc r15
     jmp short pta_ws3
 pta_val_ws:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae die
     movzx eax, byte [r12]
-    .u8 0x3c, 0x20  // cmp al, 0x20
+    cmp al, 0x20
     je short pta_val_ws_inc
-    .u8 0x3c, 0x09  // cmp al, 0x9
+    cmp al, 0x9
     je short pta_val_ws_inc
-    .u8 0x3c, 0x0d  // cmp al, 0xd
+    cmp al, 0xd
     jne short pta_val_start
 pta_val_ws_inc:
     .u8 0x49, 0xff, 0xc4  // inc r12
@@ -734,17 +734,17 @@ pta_val_ws_inc:
 pta_val_start:
     mov rbx, r12
 pta_val_loop:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae short pta_val_end
     movzx eax, byte [r12]
-    .u8 0x3c, 0x0a  // cmp al, 0xa
+    cmp al, 0xa
     je short pta_val_end
-    .u8 0x3c, 0x2f  // cmp al, 0x2f
+    cmp al, 0x2f
     jne short pta_val_adv
     lea rcx, [r12 + 0x1]
-    .u8 0x4c, 0x39, 0xe9  // cmp rcx, r13
+    cmp rcx, r13
     jae short pta_val_adv
-    .u8 0x80, 0x39, 0x2f  // cmp byte [rcx], 0x2f
+    cmp byte [rcx], 0x2f
     je short pta_val_end
 pta_val_adv:
     .u8 0x49, 0xff, 0xc4  // inc r12
@@ -753,14 +753,14 @@ pta_val_end:
     mov rbp, r12
 // 去掉宏值末尾空白（空格/Tab/CR）
 pta_trim:
-    .u8 0x48, 0x39, 0xdd  // cmp rbp, rbx
+    cmp rbp, rbx
     jbe short pta_trim_done
     movzx eax, byte [rbp - 0x1]
-    .u8 0x3c, 0x20  // cmp al, 0x20
+    cmp al, 0x20
     je short pta_trim_dec
-    .u8 0x3c, 0x09  // cmp al, 0x9
+    cmp al, 0x9
     je short pta_trim_dec
-    .u8 0x3c, 0x0d  // cmp al, 0xd
+    cmp al, 0xd
     je short pta_trim_dec
     jmp short pta_trim_done
 pta_trim_dec:
@@ -771,7 +771,7 @@ pta_trim_done:
     mov rdi, [0x610028]
     lea rax, [rdi + 0x20]
     mov rdx, 0x620000
-    .u8 0x48, 0x39, 0xd0  // cmp rax, rdx
+    cmp rax, rdx
     ja die
     mov [rdi], r14
     mov rax, [0x6100d8]
@@ -785,11 +785,11 @@ pta_trim_done:
     mov [0x610028], rdi
 // 消费当前 alias 行剩余字符（含换行），返回下一行起点
 pta_skip_nl:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae short pta_ret
     movzx eax, byte [r12]
     .u8 0x49, 0xff, 0xc4  // inc r12
-    .u8 0x3c, 0x0a  // cmp al, 0xa
+    cmp al, 0xa
     jne short pta_skip_nl
 pta_ret:
     mov rax, r12
@@ -830,7 +830,7 @@ lex_loop:
     .u8 0x48, 0xc1, 0xe0, 0x06  // shl rax, 0x6
     lea rcx, [rel lex_trans]
     .u8 0x48, 0x01, 0xc1  // add rcx, rax
-    .u8 0x4d, 0x39, 0xd1  // cmp r9, r10
+    cmp r9, r10
     jae short lex_eof_class
     movzx rax, byte [r9]
     lea rdx, [rel char_class]
@@ -846,37 +846,37 @@ lex_have_class:
     mov [0x610350], rdx
     movzx r11, byte [rcx + 0x1]
     movzx rdx, byte [rcx + 0x2]
-    .u8 0x49, 0x83, 0xfb, 0x00  // cmp r11, 0x0
+    cmp r11, 0x0
     je lex_act_cont
-    .u8 0x49, 0x83, 0xfb, 0x01  // cmp r11, 0x1
+    cmp r11, 0x1
     je short lex_loop
-    .u8 0x49, 0x83, 0xfb, 0x02  // cmp r11, 0x2
+    cmp r11, 0x2
     je lex_act_nl
-    .u8 0x49, 0x83, 0xfb, 0x03  // cmp r11, 0x3
+    cmp r11, 0x3
     je lex_act_punct
-    .u8 0x49, 0x83, 0xfb, 0x04  // cmp r11, 0x4
+    cmp r11, 0x4
     je lex_act_start_word
-    .u8 0x49, 0x83, 0xfb, 0x05  // cmp r11, 0x5
+    cmp r11, 0x5
     je lex_act_word_cont
-    .u8 0x49, 0x83, 0xfb, 0x06  // cmp r11, 0x6
+    cmp r11, 0x6
     je lex_act_word_emit
-    .u8 0x49, 0x83, 0xfb, 0x07  // cmp r11, 0x7
+    cmp r11, 0x7
     je lex_act_start_num
-    .u8 0x49, 0x83, 0xfb, 0x08  // cmp r11, 0x8
+    cmp r11, 0x8
     je lex_act_set_prefix
-    .u8 0x49, 0x83, 0xfb, 0x09  // cmp r11, 0x9
+    cmp r11, 0x9
     je lex_act_num_append
-    .u8 0x49, 0x83, 0xfb, 0x0a  // cmp r11, 0xa
+    cmp r11, 0xa
     je lex_act_num_emit
-    .u8 0x49, 0x83, 0xfb, 0x0b  // cmp r11, 0xb
+    cmp r11, 0xb
     je lex_act_slash_start
-    .u8 0x49, 0x83, 0xfb, 0x0c  // cmp r11, 0xc
+    cmp r11, 0xc
     je lex_act_slash_emit
-    .u8 0x49, 0x83, 0xfb, 0x0d  // cmp r11, 0xd
+    cmp r11, 0xd
     je lex_act_eof
-    .u8 0x49, 0x83, 0xfb, 0x0f  // cmp r11, 0xf
+    cmp r11, 0xf
     je lex_act_string_start
-    .u8 0x49, 0x83, 0xfb, 0x10  // cmp r11, 0x10
+    cmp r11, 0x10
     je lex_act_raw_start
     jmp die
 // 普通字符：消费并保持当前状态
@@ -899,7 +899,7 @@ lex_act_punct:
     movzx rax, byte [r9]
     lea rcx, [rel punct_kind]
     movzx rdx, byte [rcx + rax]
-    .u8 0x48, 0x85, 0xd2  // test rdx, rdx
+    test rdx, rdx
     je die
     mov rax, r9
     .u8 0x49, 0xff, 0xc1  // inc r9
@@ -930,17 +930,17 @@ lex_act_word_emit:
     mov qword [0x6100e0], 0x0
     mov rcx, r9
     .u8 0x48, 0x29, 0xc1  // sub rcx, rax
-    .u8 0x48, 0x83, 0xf9, 0x05  // cmp rcx, 0x5
+    cmp rcx, 0x5
     jne short lwe_done
-    .u8 0x80, 0x38, 0x2e  // cmp byte [rax], 0x2e
+    cmp byte [rax], 0x2e
     jne short lwe_done
-    .u8 0x80, 0x78, 0x01, 0x72  // cmp byte [rax + 0x1], 0x72
+    cmp byte [rax + 0x1], 0x72
     jne short lwe_done
-    .u8 0x80, 0x78, 0x02, 0x73  // cmp byte [rax + 0x2], 0x73
+    cmp byte [rax + 0x2], 0x73
     jne short lwe_done
-    .u8 0x80, 0x78, 0x03, 0x74  // cmp byte [rax + 0x3], 0x74
+    cmp byte [rax + 0x3], 0x74
     jne short lwe_done
-    .u8 0x80, 0x78, 0x04, 0x72  // cmp byte [rax + 0x4], 0x72
+    cmp byte [rax + 0x4], 0x72
     jne short lwe_done
     mov qword [0x6100e0], 0x1
 lwe_done:
@@ -962,9 +962,9 @@ lex_act_set_prefix:
     mov qword [0x610360], 0x0
     mov qword [0x610368], 0x0
     mov [0x610370], rdx
-    .u8 0x48, 0x83, 0xfa, 0x10  // cmp rdx, 0x10
+    cmp rdx, 0x10
     je short lex_sp_hex
-    .u8 0x48, 0x83, 0xfa, 0x02  // cmp rdx, 0x2
+    cmp rdx, 0x2
     je short lex_sp_bin
     mov rax, 0x16
     jmp short lex_sp_set
@@ -982,18 +982,18 @@ lex_act_num_append:
     movzx rax, byte [r9]
     lea rcx, [rel digit_val]
     movzx r11, byte [rcx + rax]
-    .u8 0x49, 0x81, 0xfb, 0xff, 0x00, 0x00, 0x00  // cmp r11, 0xff
+    cmp r11, 0xff
     je short lex_act_num_emit
     mov rax, [0x610370]
-    .u8 0x49, 0x39, 0xc3  // cmp r11, rax
+    cmp r11, rax
     jae short lex_act_num_emit
     mov rax, [0x610368]
-    .u8 0x48, 0x3b, 0x04, 0x25, 0x78, 0x03, 0x61, 0x00  // cmp rax, [0x610378]
+    cmp rax, [0x610378]
     jae die
     mov rax, [0x610360]
     mov rcx, [0x610370]
     .u8 0x48, 0xf7, 0xe1  // mul rcx
-    .u8 0x48, 0x85, 0xd2  // test rdx, rdx
+    test rdx, rdx
     jne die
     .u8 0x4c, 0x01, 0xd8  // add rax, r11
     jb die
@@ -1003,7 +1003,7 @@ lex_act_num_append:
     jmp lex_loop
 // 数字结束：产出 T_NUM，值写入 TK_VAL
 lex_act_num_emit:
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x68, 0x03, 0x61, 0x00, 0x00  // cmp qword [0x610368], 0x0
+    cmp qword [0x610368], 0x0
     je die
     mov rax, [0x610358]
     mov [r8 + 0x10], rax
@@ -1040,25 +1040,25 @@ lex_act_eof:
     ret
 // 字符串字面量词法：转义字符串（T_STR）与原始字符串（T_RSTR）
 lex_act_string_start:
-    .u8 0x48, 0x83, 0x3c, 0x25, 0xe0, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x6100e0], 0x0
+    cmp qword [0x6100e0], 0x0
     jne lex_act_rstr_zero
     mov rax, r9
     .u8 0x49, 0xff, 0xc1  // inc r9
 las_scan:
-    .u8 0x4d, 0x39, 0xd1  // cmp r9, r10
+    cmp r9, r10
     jae die
     movzx rcx, byte [r9]
-    .u8 0x48, 0x83, 0xf9, 0x22  // cmp rcx, 0x22
+    cmp rcx, 0x22
     je short las_close
-    .u8 0x48, 0x83, 0xf9, 0x0a  // cmp rcx, 0xa
+    cmp rcx, 0xa
     je die
-    .u8 0x48, 0x83, 0xf9, 0x5c  // cmp rcx, 0x5c
+    cmp rcx, 0x5c
     jne short las_next
     .u8 0x49, 0xff, 0xc1  // inc r9
-    .u8 0x4d, 0x39, 0xd1  // cmp r9, r10
+    cmp r9, r10
     jae die
     movzx rcx, byte [r9]
-    .u8 0x48, 0x83, 0xf9, 0x0a  // cmp rcx, 0xa
+    cmp rcx, 0xa
     je die
 las_next:
     .u8 0x49, 0xff, 0xc1  // inc r9
@@ -1077,9 +1077,9 @@ lex_act_rstr_zero:
     mov rax, r9
     .u8 0x49, 0xff, 0xc1  // inc r9
 lrz_scan:
-    .u8 0x4d, 0x39, 0xd1  // cmp r9, r10
+    cmp r9, r10
     jae die
-    .u8 0x41, 0x80, 0x39, 0x22  // cmp byte [r9], 0x22
+    cmp byte [r9], 0x22
     je short lrz_close
     .u8 0x49, 0xff, 0xc1  // inc r9
     jmp short lrz_scan
@@ -1097,31 +1097,31 @@ lex_act_raw_start:
     mov rax, r9
     .u8 0x4d, 0x31, 0xdb  // xor r11, r11
 lar_hash:
-    .u8 0x4d, 0x39, 0xd1  // cmp r9, r10
+    cmp r9, r10
     jae die
-    .u8 0x41, 0x80, 0x39, 0x23  // cmp byte [r9], 0x23
+    cmp byte [r9], 0x23
     jne short lar_quote
     .u8 0x49, 0xff, 0xc1  // inc r9
     .u8 0x49, 0xff, 0xc3  // inc r11
     jmp short lar_hash
 lar_quote:
-    .u8 0x41, 0x80, 0x39, 0x22  // cmp byte [r9], 0x22
+    cmp byte [r9], 0x22
     jne die
     .u8 0x49, 0xff, 0xc1  // inc r9
 lar_scan:
-    .u8 0x4d, 0x39, 0xd1  // cmp r9, r10
+    cmp r9, r10
     jae die
-    .u8 0x41, 0x80, 0x39, 0x22  // cmp byte [r9], 0x22
+    cmp byte [r9], 0x22
     jne short lar_adv
     mov rcx, r9
     .u8 0x48, 0xff, 0xc1  // inc rcx
     mov rdx, r11
 lar_chk:
-    .u8 0x48, 0x85, 0xd2  // test rdx, rdx
+    test rdx, rdx
     je short lar_closed
-    .u8 0x4c, 0x39, 0xd1  // cmp rcx, r10
+    cmp rcx, r10
     jae short lar_adv
-    .u8 0x80, 0x39, 0x23  // cmp byte [rcx], 0x23
+    cmp byte [rcx], 0x23
     jne short lar_adv
     .u8 0x48, 0xff, 0xc1  // inc rcx
     .u8 0x48, 0xff, 0xca  // dec rdx
@@ -1153,21 +1153,21 @@ tok_advance: // 当前 token 结束位置入 LAST_TOK_END，推进到下一 toke
     call lex_fill
     ret
 slot_reg_lookup: // 查 token 槽对应寄存器（TOKBUF/TOKLEN）
-    .u8 0x48, 0x83, 0x3f, 0x02  // cmp qword [rdi], 0x2
+    cmp qword [rdi], 0x2
     jne short srl_no
     mov rcx, [rdi + 0x10]
     mov rdx, [rdi + 0x18]
     .u8 0x48, 0x29, 0xca  // sub rdx, rcx
-    .u8 0x48, 0x85, 0xd2  // test rdx, rdx
+    test rdx, rdx
     je short srl_no
-    .u8 0x48, 0x81, 0xfa, 0xff, 0x00, 0x00, 0x00  // cmp rdx, 0xff
+    cmp rdx, 0xff
     ja short srl_no
     mov [0x610038], rdx
     mov rsi, rcx
     mov rdi, 0x611000
     mov rcx, rdx
 srl_copy:
-    .u8 0x48, 0x85, 0xc9  // test rcx, rcx
+    test rcx, rcx
     je short srl_copied
     movzx rax, byte [rsi]
     mov [rdi], al
@@ -1189,14 +1189,14 @@ next_reg_lookup: // 查下一个 token 是否为寄存器
     mov rdi, 0x610320
     jmp short slot_reg_lookup
 slot_to_tokbuf: // 把 WORD token 复制到 TOKBUF/TOKLEN
-    .u8 0x48, 0x83, 0x3f, 0x02  // cmp qword [rdi], 0x2
+    cmp qword [rdi], 0x2
     jne die
     mov rcx, [rdi + 0x10]
     mov rdx, [rdi + 0x18]
     .u8 0x48, 0x29, 0xca  // sub rdx, rcx
-    .u8 0x48, 0x85, 0xd2  // test rdx, rdx
+    test rdx, rdx
     je die
-    .u8 0x48, 0x81, 0xfa, 0xff, 0x00, 0x00, 0x00  // cmp rdx, 0xff
+    cmp rdx, 0xff
     ja die
     mov [0x610038], rdx
     mov rsi, rcx
@@ -1204,7 +1204,7 @@ slot_to_tokbuf: // 把 WORD token 复制到 TOKBUF/TOKLEN
     mov rcx, rdx
 // 将 WORD token 文本复制到 TOKBUF
 stb_copy:
-    .u8 0x48, 0x85, 0xc9  // test rcx, rcx
+    test rcx, rcx
     je short stb_done
     movzx rax, byte [rsi]
     mov [rdi], al
@@ -1218,7 +1218,7 @@ tok_to_tokbuf: // 把当前 token 转为 TOKBUF/TOKLEN
     mov rdi, 0x610300
     jmp short slot_to_tokbuf
 lookup_cur_table: // 用当前 WORD token 线性查找 32 字节项表
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x02  // cmp qword [0x610300], 0x2
+    cmp qword [0x610300], 0x2
     jne short lct_fail
     mov rax, [0x610310]
     mov [0x610078], rax
@@ -1228,19 +1228,19 @@ lookup_cur_table: // 用当前 WORD token 线性查找 32 字节项表
 // 每项 32 字节：{name_ptr, name_len, value, param}
 lct_loop:
     mov rax, [rdi + 0x8]
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short lct_fail
-    .u8 0x48, 0x3b, 0x04, 0x25, 0x80, 0x00, 0x61, 0x00  // cmp rax, [0x610080]
+    cmp rax, [0x610080]
     jne short lct_next
     mov rsi, [0x610078]
     mov rdx, rdi
     mov rcx, rax
 lct_cmp:
-    .u8 0x48, 0x85, 0xc9  // test rcx, rcx
+    test rcx, rcx
     je short lct_found
     movzx r8, byte [rsi]
     movzx r9, byte [rdx]
-    .u8 0x4d, 0x39, 0xc8  // cmp r8, r9
+    cmp r8, r9
     jne short lct_next
     .u8 0x48, 0xff, 0xc6  // inc rsi
     .u8 0x48, 0xff, 0xc2  // inc rdx
@@ -1257,17 +1257,17 @@ lct_fail:
     ret
 cur_prefix_value: // 查带空白后继的前缀词并返回 param
     call lookup_cur_table
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short cpv_none
     mov rcx, [0x610318]
-    .u8 0x48, 0x3b, 0x0c, 0x25, 0x48, 0x03, 0x61, 0x00  // cmp rcx, [0x610348]
+    cmp rcx, [0x610348]
     jae short cpv_none
     movzx rdx, byte [rcx]
-    .u8 0x48, 0x83, 0xfa, 0x20  // cmp rdx, 0x20
+    cmp rdx, 0x20
     je short cpv_ok
-    .u8 0x48, 0x83, 0xfa, 0x09  // cmp rdx, 0x9
+    cmp rdx, 0x9
     je short cpv_ok
-    .u8 0x48, 0x83, 0xfa, 0x0d  // cmp rdx, 0xd
+    cmp rdx, 0xd
     je short cpv_ok
     jmp short cpv_none
 // 命中前缀词且其后是空白，返回表中 param 字段
@@ -1281,12 +1281,12 @@ define_symbol_cur: // 定义符号（名字与相对文件偏移）
     mov r8, [0x610310]
     mov r9, [0x610318]
     .u8 0x4d, 0x29, 0xc1  // sub r9, r8
-    .u8 0x4d, 0x85, 0xc9  // test r9, r9
+    test r9, r9
     je die
-    .u8 0x49, 0x81, 0xf9, 0xff, 0x00, 0x00, 0x00  // cmp r9, 0xff
+    cmp r9, 0xff
     ja die
     mov r10, [0x610018]
-    .u8 0x4d, 0x85, 0xd2  // test r10, r10
+    test r10, r10
     jne short ds_have
     mov r10, 0x620000
 // 符号表项格式：[name_len:1][name:n][offset:8]
@@ -1295,7 +1295,7 @@ ds_have:
     .u8 0x4d, 0x01, 0xcb  // add r11, r9
     .u8 0x49, 0x83, 0xc3, 0x09  // add r11, 0x9
     mov rax, 0x820000
-    .u8 0x49, 0x39, 0xc3  // cmp r11, rax
+    cmp r11, rax
     ja die
     mov rax, r9
     mov [r10], al
@@ -1303,7 +1303,7 @@ ds_have:
     mov rsi, r8
     mov rcx, r9
 ds_copy:
-    .u8 0x48, 0x85, 0xc9  // test rcx, rcx
+    test rcx, rcx
     je short ds_copied
     movzx rax, byte [rsi]
     mov [rdi], al
@@ -1325,20 +1325,20 @@ lookup_symbol: // 第二趟按符号表查找符号；未定义报错
     mov r8, [0x610038]
 // 按 [len][name][value] 变长格式遍历符号表
 ls_loop:
-    .u8 0x48, 0x39, 0xd7  // cmp rdi, rdx
+    cmp rdi, rdx
     jae short ls_fail
     movzx rax, byte [rdi]
-    .u8 0x4c, 0x39, 0xc0  // cmp rax, r8
+    cmp rax, r8
     jne short ls_next
     lea r9, [rdi + 0x1]
     mov rsi, 0x611000
     mov r10, r8
 ls_cmp:
-    .u8 0x4d, 0x85, 0xd2  // test r10, r10
+    test r10, r10
     je short ls_found
     movzx rax, byte [rsi]
     movzx rcx, byte [r9]
-    .u8 0x48, 0x39, 0xc8  // cmp rax, rcx
+    cmp rax, rcx
     jne short ls_next
     .u8 0x48, 0xff, 0xc6  // inc rsi
     .u8 0x49, 0xff, 0xc1  // inc r9
@@ -1357,14 +1357,14 @@ ls_fail:
     jmp die
 record_fixup: // 记录待回填表达式（位置、源文本、类型、额外长度）
     mov r9, [0x610020]
-    .u8 0x4d, 0x85, 0xc9  // test r9, r9
+    test r9, r9
     jne short rf_have
     mov r9, 0x920000
 // 修复表项 48 字节：patch_ptr, expr_ptr, expr_len, kind, extra, reserved
 rf_have:
     lea r10, [r9 + 0x30]
     mov rax, 0xa20000
-    .u8 0x49, 0x39, 0xc2  // cmp r10, rax
+    cmp r10, rax
     ja die
     mov [r9], rdi
     mov [r9 + 0x8], rsi
@@ -1375,111 +1375,111 @@ rf_have:
     mov [0x610020], r10
     ret
 validate_patch: // 按修复类型检查值范围
-    .u8 0x48, 0x83, 0xfe, 0x00  // cmp rsi, 0x0
+    cmp rsi, 0x0
     je short vp_u8
-    .u8 0x48, 0x83, 0xfe, 0x01  // cmp rsi, 0x1
+    cmp rsi, 0x1
     je vp_u16
-    .u8 0x48, 0x83, 0xfe, 0x02  // cmp rsi, 0x2
+    cmp rsi, 0x2
     je vp_u32
-    .u8 0x48, 0x83, 0xfe, 0x03  // cmp rsi, 0x3
+    cmp rsi, 0x3
     je vp_ok
-    .u8 0x48, 0x83, 0xfe, 0x04  // cmp rsi, 0x4
+    cmp rsi, 0x4
     je vp_imm8
-    .u8 0x48, 0x83, 0xfe, 0x05  // cmp rsi, 0x5
+    cmp rsi, 0x5
     je vp_imm16
-    .u8 0x48, 0x83, 0xfe, 0x06  // cmp rsi, 0x6
+    cmp rsi, 0x6
     je vp_imm32
-    .u8 0x48, 0x83, 0xfe, 0x07  // cmp rsi, 0x7
+    cmp rsi, 0x7
     je vp_ok
-    .u8 0x48, 0x83, 0xfe, 0x08  // cmp rsi, 0x8
+    cmp rsi, 0x8
     je vp_s8
-    .u8 0x48, 0x83, 0xfe, 0x09  // cmp rsi, 0x9
+    cmp rsi, 0x9
     je vp_s32
-    .u8 0x48, 0x83, 0xfe, 0x0a  // cmp rsi, 0xa
+    cmp rsi, 0xa
     je vp_s8
-    .u8 0x48, 0x83, 0xfe, 0x0b  // cmp rsi, 0xb
+    cmp rsi, 0xb
     je vp_s32
-    .u8 0x48, 0x83, 0xfe, 0x0c  // cmp rsi, 0xc
+    cmp rsi, 0xc
     je short vp_u16
     jmp die
 // 无符号 8 位范围检查
 vp_u8:
     mov rax, 0xff
-    .u8 0x48, 0x39, 0xc7  // cmp rdi, rax
+    cmp rdi, rax
     ja die
     ret
 vp_u16:
     mov rax, 0xffff
-    .u8 0x48, 0x39, 0xc7  // cmp rdi, rax
+    cmp rdi, rax
     ja die
     ret
 vp_u32:
     movabs rax, 0xffffffff
-    .u8 0x48, 0x39, 0xc7  // cmp rdi, rax
+    cmp rdi, rax
     ja die
     ret
 // 符号扩展立即数：允许无符号 8 位或 -128..-1
 vp_imm8:
     mov rax, 0xff
-    .u8 0x48, 0x39, 0xc7  // cmp rdi, rax
+    cmp rdi, rax
     jbe short vp_ok
     mov rax, 0xffffffffffffff80
-    .u8 0x48, 0x39, 0xc7  // cmp rdi, rax
+    cmp rdi, rax
     jae short vp_ok
     jmp die
 vp_imm16:
     mov rax, 0xffff
-    .u8 0x48, 0x39, 0xc7  // cmp rdi, rax
+    cmp rdi, rax
     jbe short vp_ok
     mov rax, 0xffffffffffff8000
-    .u8 0x48, 0x39, 0xc7  // cmp rdi, rax
+    cmp rdi, rax
     jae short vp_ok
     jmp die
 vp_imm32:
     movabs rax, 0xffffffff
-    .u8 0x48, 0x39, 0xc7  // cmp rdi, rax
+    cmp rdi, rax
     jbe short vp_ok
     mov rax, 0xffffffff80000000
-    .u8 0x48, 0x39, 0xc7  // cmp rdi, rax
+    cmp rdi, rax
     jae short vp_ok
     jmp die
 vp_s8:
-    .u8 0x48, 0x83, 0xff, 0x7f  // cmp rdi, 0x7f
+    cmp rdi, 0x7f
     jg die
-    .u8 0x48, 0x83, 0xff, 0x80  // cmp rdi, 0xffffffffffffff80
+    cmp rdi, 0xffffffffffffff80
     jl die
     ret
 vp_s32:
-    .u8 0x48, 0x81, 0xff, 0xff, 0xff, 0xff, 0x7f  // cmp rdi, 0x7fffffff
+    cmp rdi, 0x7fffffff
     jg die
-    .u8 0x48, 0x81, 0xff, 0x00, 0x00, 0x00, 0x80  // cmp rdi, 0xffffffff80000000
+    cmp rdi, 0xffffffff80000000
     jl die
     ret
 // 范围合法
 vp_ok:
     ret
 kind_width: // 返回修复类型对应写入字节数
-    .u8 0x48, 0x83, 0xff, 0x00  // cmp rdi, 0x0
+    cmp rdi, 0x0
     je short kw1
-    .u8 0x48, 0x83, 0xff, 0x04  // cmp rdi, 0x4
+    cmp rdi, 0x4
     je short kw1
-    .u8 0x48, 0x83, 0xff, 0x08  // cmp rdi, 0x8
+    cmp rdi, 0x8
     je short kw1
-    .u8 0x48, 0x83, 0xff, 0x0a  // cmp rdi, 0xa
+    cmp rdi, 0xa
     je short kw1
-    .u8 0x48, 0x83, 0xff, 0x01  // cmp rdi, 0x1
+    cmp rdi, 0x1
     je short kw2
-    .u8 0x48, 0x83, 0xff, 0x05  // cmp rdi, 0x5
+    cmp rdi, 0x5
     je short kw2
-    .u8 0x48, 0x83, 0xff, 0x0c  // cmp rdi, 0xc
+    cmp rdi, 0xc
     je short kw2
-    .u8 0x48, 0x83, 0xff, 0x02  // cmp rdi, 0x2
+    cmp rdi, 0x2
     je short kw4
-    .u8 0x48, 0x83, 0xff, 0x06  // cmp rdi, 0x6
+    cmp rdi, 0x6
     je short kw4
-    .u8 0x48, 0x83, 0xff, 0x09  // cmp rdi, 0x9
+    cmp rdi, 0x9
     je short kw4
-    .u8 0x48, 0x83, 0xff, 0x0b  // cmp rdi, 0xb
+    cmp rdi, 0xb
     je short kw4
     mov rax, 0x8
     ret
@@ -1498,7 +1498,7 @@ fixexpr_append_range: // 把表达式源文本复制到 FIXEXPR 缓冲区
     mov rax, [0x610050]
     lea rdx, [rax + rcx]
     mov r8, 0xb20000
-    .u8 0x4c, 0x39, 0xc2  // cmp rdx, r8
+    cmp rdx, r8
     ja die
     mov [0x610050], rdx
     mov rsi, rdi
@@ -1506,7 +1506,7 @@ fixexpr_append_range: // 把表达式源文本复制到 FIXEXPR 缓冲区
     mov rdx, rcx
 // 追加复制表达式文本到 FIXEXPR 区
 fe_copy:
-    .u8 0x48, 0x85, 0xd2  // test rdx, rdx
+    test rdx, rdx
     je short fe_done
     movzx r8d, byte [rsi]
     mov [rdi], r8b
@@ -1521,7 +1521,7 @@ fixexpr_append_char: // 向修复表达式区追加一个字符
     mov rax, [0x610050]
     lea rcx, [rax + 0x1]
     mov r8, 0xb20000
-    .u8 0x4c, 0x39, 0xc1  // cmp rcx, r8
+    cmp rcx, r8
     ja die
     mov [rax], dil
     mov [0x610050], rcx
@@ -1530,20 +1530,20 @@ expr_parse: // 编译期表达式：加减
     call expr_term
 ep_loop:
     mov rcx, [0x610300]
-    .u8 0x48, 0x83, 0xf9, 0x08  // cmp rcx, 0x8
+    cmp rcx, 0x8
     je short ep_plus
-    .u8 0x48, 0x83, 0xf9, 0x09  // cmp rcx, 0x9
+    cmp rcx, 0x9
     je short ep_minus
     ret
 ep_plus:
     push rax
     call next_reg_lookup
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     jne short ep_stop_pop
     call tok_advance
     call expr_term
     pop rdx
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x98, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x610098], 0x0
+    cmp qword [0x610098], 0x0
     jne short ep_zero
     .u8 0x48, 0x01, 0xc2  // add rdx, rax
     mov rax, rdx
@@ -1554,12 +1554,12 @@ ep_zero:
 ep_minus:
     push rax
     call next_reg_lookup
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     jne short ep_stop_pop
     call tok_advance
     call expr_term
     pop rdx
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x98, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x610098], 0x0
+    cmp qword [0x610098], 0x0
     jne short ep_zero
     .u8 0x48, 0x29, 0xc2  // sub rdx, rax
     mov rax, rdx
@@ -1572,9 +1572,9 @@ expr_term: // 编译期表达式：乘除
     call expr_factor
 et_loop:
     mov rcx, [0x610300]
-    .u8 0x48, 0x83, 0xf9, 0x0a  // cmp rcx, 0xa
+    cmp rcx, 0xa
     je short et_mul
-    .u8 0x48, 0x83, 0xf9, 0x0b  // cmp rcx, 0xb
+    cmp rcx, 0xb
     je short et_div
     ret
 et_mul:
@@ -1582,7 +1582,7 @@ et_mul:
     call tok_advance
     call expr_factor
     pop rdx
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x98, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x610098], 0x0
+    cmp qword [0x610098], 0x0
     jne short et_zero
     .u8 0x48, 0x0f, 0xaf, 0xd0  // imul rdx, rax
     mov rax, rdx
@@ -1595,9 +1595,9 @@ et_div:
     call tok_advance
     call expr_factor
     pop rdx
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x98, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x610098], 0x0
+    cmp qword [0x610098], 0x0
     jne short et_zero
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je die
     mov r9, rax
     mov rax, rdx
@@ -1607,15 +1607,15 @@ et_div:
 // 编译期表达式：因子（一元 +/-、括号、数字、符号）
 expr_factor: // 编译期表达式：因子/符号/括号
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x08  // cmp rax, 0x8
+    cmp rax, 0x8
     je short ef_plus
-    .u8 0x48, 0x83, 0xf8, 0x09  // cmp rax, 0x9
+    cmp rax, 0x9
     je short ef_minus
-    .u8 0x48, 0x83, 0xf8, 0x0c  // cmp rax, 0xc
+    cmp rax, 0xc
     je short ef_paren
-    .u8 0x48, 0x83, 0xf8, 0x03  // cmp rax, 0x3
+    cmp rax, 0x3
     je short ef_num
-    .u8 0x48, 0x83, 0xf8, 0x02  // cmp rax, 0x2
+    cmp rax, 0x2
     je short ef_word
     jmp die
 ef_plus:
@@ -1624,7 +1624,7 @@ ef_plus:
 ef_minus:
     call tok_advance
     call expr_factor
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x98, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x610098], 0x0
+    cmp qword [0x610098], 0x0
     jne short ef_minus_sym
     .u8 0x48, 0xf7, 0xd8  // neg rax
     ret
@@ -1635,7 +1635,7 @@ ef_paren:
     call tok_advance
     call expr_parse
     mov [0x610058], rax
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x0d  // cmp qword [0x610300], 0xd
+    cmp qword [0x610300], 0xd
     jne die
     call tok_advance
     mov rax, [0x610058]
@@ -1647,7 +1647,7 @@ ef_num:
     mov rax, [0x610058]
     ret
 ef_word:
-    .u8 0x48, 0x83, 0x3c, 0x25, 0xa8, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x6100a8], 0x0
+    cmp qword [0x6100a8], 0x0
     jne short ef_word_resolve
     mov qword [0x610098], 0x1
     call tok_advance
@@ -1665,7 +1665,7 @@ ef_word_resolve:
 emit_byte: // 输出单字节
     mov rdi, [0x610000]
     mov rcx, [0x610008]
-    .u8 0x48, 0x39, 0xcf  // cmp rdi, rcx
+    cmp rdi, rcx
     jae die
     mov [rdi], al
     .u8 0x48, 0xff, 0xc7  // inc rdi
@@ -1675,7 +1675,7 @@ emit_bytes: // 输出多字节小端值
     mov rdi, [0x610000]
 eb_loop:
     mov rax, [0x610008]
-    .u8 0x48, 0x39, 0xc7  // cmp rdi, rax
+    cmp rdi, rax
     jae die
     mov rax, rdx
     mov [rdi], al
@@ -1688,7 +1688,7 @@ eb_loop:
 emit_rex: // 按 W/reg/index/base/force 输出 REX 前缀
     push rdi
     mov rax, 0x40
-    .u8 0x48, 0x85, 0xff  // test rdi, rdi
+    test rdi, rdi
     je short er_no_w
     .u8 0x48, 0x83, 0xc8, 0x08  // or rax, 0x8
 // 按需设置 REX.W
@@ -1698,7 +1698,7 @@ er_no_w:
     .u8 0x49, 0x83, 0xe1, 0x01  // and r9, 0x1
     .u8 0x49, 0xc1, 0xe1, 0x02  // shl r9, 0x2
     .u8 0x4c, 0x09, 0xc8  // or rax, r9
-    .u8 0x48, 0x83, 0xfa, 0x10  // cmp rdx, 0x10
+    cmp rdx, 0x10
     je short er_no_x
     mov r9, rdx
     .u8 0x49, 0xc1, 0xe9, 0x03  // shr r9, 0x3
@@ -1706,16 +1706,16 @@ er_no_w:
     .u8 0x49, 0xd1, 0xe1  // shl r9, 1
     .u8 0x4c, 0x09, 0xc8  // or rax, r9
 er_no_x:
-    .u8 0x48, 0x83, 0xf9, 0x10  // cmp rcx, 0x10
+    cmp rcx, 0x10
     je short er_no_b
     mov r9, rcx
     .u8 0x49, 0xc1, 0xe9, 0x03  // shr r9, 0x3
     .u8 0x49, 0x83, 0xe1, 0x01  // and r9, 0x1
     .u8 0x4c, 0x09, 0xc8  // or rax, r9
 er_no_b:
-    .u8 0x48, 0x83, 0xf8, 0x40  // cmp rax, 0x40
+    cmp rax, 0x40
     jne short er_emit
-    .u8 0x4d, 0x85, 0xc0  // test r8, r8
+    test r8, r8
     je short er_done
 er_emit:
     call emit_byte
@@ -1723,14 +1723,14 @@ er_done:
     pop rdi
     ret
 emit_mem_prefix: // 32 位地址模式时输出 0x67 前缀
-    .u8 0x48, 0x83, 0x7f, 0x50, 0x02  // cmp qword [rdi + 0x50], 0x2
+    cmp qword [rdi + 0x50], 0x2
     jne short emp_done
     mov rax, 0x67
     call emit_byte
 emp_done:
     ret
 emit_disp32_op: // 输出 disp32 或符号位移修复占位
-    .u8 0x49, 0x83, 0x7c, 0x24, 0x58, 0x00  // cmp qword [r12 + 0x58], 0x0
+    cmp qword [r12 + 0x58], 0x0
     jne short edo_sym
     mov rdi, [r12 + 0x28]
     mov rsi, 0x9
@@ -1763,20 +1763,20 @@ emit_mem_operand: // 编码 ModRM/SIB/disp，支持 RIP/rel 与符号位移修�
     mov r14, [r12 + 0x18]
     mov r15, [r12 + 0x20]
     mov rbx, [r12 + 0x28]
-    .u8 0x49, 0x83, 0x7c, 0x24, 0x38, 0x00  // cmp qword [r12 + 0x38], 0x0
+    cmp qword [r12 + 0x38], 0x0
     jne emo_rip
-    .u8 0x49, 0x83, 0xfd, 0x10  // cmp r13, 0x10
+    cmp r13, 0x10
     je emo_nobase
-    .u8 0x49, 0x83, 0x7c, 0x24, 0x58, 0x00  // cmp qword [r12 + 0x58], 0x0
+    cmp qword [r12 + 0x58], 0x0
     jne short emo_base_sym
     mov rdi, rbx
     mov rsi, 0x9
     call validate_patch
-    .u8 0x48, 0x83, 0xfb, 0x00  // cmp rbx, 0x0
+    cmp rbx, 0x0
     jne short emo_base_nz
     mov rax, r13
     .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
-    .u8 0x48, 0x83, 0xf8, 0x05  // cmp rax, 0x5
+    cmp rax, 0x5
     je short emo_base_mod1
     .u8 0x48, 0x31, 0xed  // xor rbp, rbp
     jmp short emo_base_mod_set
@@ -1785,9 +1785,9 @@ emo_base_mod1:
     mov rbp, 0x1
     jmp short emo_base_mod_set
 emo_base_nz:
-    .u8 0x48, 0x83, 0xfb, 0x7f  // cmp rbx, 0x7f
+    cmp rbx, 0x7f
     jg short emo_base_mod2
-    .u8 0x48, 0x83, 0xfb, 0x80  // cmp rbx, 0xffffffffffffff80
+    cmp rbx, 0xffffffffffffff80
     jl short emo_base_mod2
     mov rbp, 0x1
     jmp short emo_base_mod_set
@@ -1800,21 +1800,21 @@ emo_base_sym:
     mov rbp, 0x4
 emo_base_mod_set:
     .u8 0x31, 0xc0  // xor eax, eax
-    .u8 0x48, 0x83, 0xfd, 0x01  // cmp rbp, 0x1
+    cmp rbp, 0x1
     jne short emo_bs_chk4
     mov rax, 0x1
     jmp short emo_bs_mod
 emo_bs_chk4:
-    .u8 0x48, 0x83, 0xfd, 0x04  // cmp rbp, 0x4
+    cmp rbp, 0x4
     jne short emo_bs_mod
     mov rax, 0x2
 emo_bs_mod:
     mov r9, rax
     mov rax, r13
     .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
-    .u8 0x48, 0x83, 0xf8, 0x04  // cmp rax, 0x4
+    cmp rax, 0x4
     je short emo_sib
-    .u8 0x49, 0x83, 0xfe, 0x10  // cmp r14, 0x10
+    cmp r14, 0x10
     jne short emo_sib
     mov rax, r9
     .u8 0x48, 0xc1, 0xe0, 0x06  // shl rax, 0x6
@@ -1839,7 +1839,7 @@ emo_sib:
     call emit_byte
     mov rax, r15
     .u8 0x48, 0xc1, 0xe0, 0x06  // shl rax, 0x6
-    .u8 0x49, 0x83, 0xfe, 0x10  // cmp r14, 0x10
+    cmp r14, 0x10
     je short emo_sib_noidx
     mov rcx, r14
     .u8 0x48, 0x83, 0xe1, 0x07  // and rcx, 0x7
@@ -1857,9 +1857,9 @@ emo_sib_base:
     .u8 0x48, 0x09, 0xc8  // or rax, rcx
     call emit_byte
 emo_base_disp:
-    .u8 0x48, 0x83, 0xfd, 0x01  // cmp rbp, 0x1
+    cmp rbp, 0x1
     je short emo_disp8
-    .u8 0x48, 0x83, 0xfd, 0x04  // cmp rbp, 0x4
+    cmp rbp, 0x4
     je short emo_disp32
     jmp emo_done
 emo_disp8:
@@ -1878,7 +1878,7 @@ emo_nobase:
     call emit_byte
     mov rax, r15
     .u8 0x48, 0xc1, 0xe0, 0x06  // shl rax, 0x6
-    .u8 0x49, 0x83, 0xfe, 0x10  // cmp r14, 0x10
+    cmp r14, 0x10
     je short emo_nb_noidx
     mov rcx, r14
     .u8 0x48, 0x83, 0xe1, 0x07  // and rcx, 0x7
@@ -1901,7 +1901,7 @@ emo_rip:
     .u8 0x48, 0xc1, 0xe0, 0x03  // shl rax, 0x3
     .u8 0x48, 0x83, 0xc8, 0x05  // or rax, 0x5
     call emit_byte
-    .u8 0x49, 0x83, 0x7c, 0x24, 0x38, 0x02  // cmp qword [r12 + 0x38], 0x2
+    cmp qword [r12 + 0x38], 0x2
     je short emo_rip_target
     mov rdi, [r12 + 0x28]
     mov rsi, 0x9
@@ -1945,7 +1945,7 @@ emit_imm_or_fix:
     mov r12, rdi
     mov r13, rsi
     mov rbx, rdx
-    .u8 0x49, 0x83, 0x7c, 0x24, 0x58, 0x00  // cmp qword [r12 + 0x58], 0x0
+    cmp qword [r12 + 0x58], 0x0
     jne short eif_defer
     mov rdi, [r12 + 0x30]
     mov rsi, rbx
@@ -1974,15 +1974,15 @@ eif_done:
     ret
 reg_need_force8:
     .u8 0x48, 0x31, 0xc0  // xor rax, rax
-    .u8 0x48, 0x83, 0xff, 0x04  // cmp rdi, 0x4
+    cmp rdi, 0x4
     jl short rnf_done
-    .u8 0x48, 0x83, 0xff, 0x08  // cmp rdi, 0x8
+    cmp rdi, 0x8
     jge short rnf_done
     mov rax, 0x1
 rnf_done:
     ret
 emit_prefix66_if_word:
-    .u8 0x48, 0x83, 0xff, 0x02  // cmp rdi, 0x2
+    cmp rdi, 0x2
     jne short ep66_done
     mov rax, 0x66
     call emit_byte
@@ -1998,26 +1998,26 @@ encode_mov: // mov 编码
     mov r12, 0x610180
     mov r13, 0x610200
     mov rax, [r12]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je em_dst_reg
-    .u8 0x48, 0x83, 0xf8, 0x03  // cmp rax, 0x3
+    cmp rax, 0x3
     je short em_dst_mem
     jmp die
 // 目标为内存：寄存器写入内存 / 立即数写入内存
 em_dst_mem:
     mov rax, [r13]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short em_mem_reg
-    .u8 0x48, 0x83, 0xf8, 0x02  // cmp rax, 0x2
+    cmp rax, 0x2
     je em_mem_imm
     jmp die
 // mov [mem], reg
 em_mem_reg:
     mov r14, [r13 + 0x8]
     mov rax, [r12 + 0x8]
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short em_mr_szok
-    .u8 0x4c, 0x39, 0xf0  // cmp rax, r14
+    cmp rax, r14
     jne die
 em_mr_szok:
     mov rdi, r12
@@ -2025,14 +2025,14 @@ em_mr_szok:
     mov rdi, r14
     call emit_prefix66_if_word
     .u8 0x4d, 0x31, 0xff  // xor r15, r15
-    .u8 0x49, 0x83, 0xfe, 0x01  // cmp r14, 0x1
+    cmp r14, 0x1
     jne short em_mr_force_done
     mov rdi, [r13 + 0x10]
     call reg_need_force8
     mov r15, rax
 em_mr_force_done:
     .u8 0x48, 0x31, 0xff  // xor rdi, rdi
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     jne short em_mr_w0
     mov rdi, 0x1
 em_mr_w0:
@@ -2041,7 +2041,7 @@ em_mr_w0:
     mov rcx, r15
     call emit_rex_mem
     mov rax, 0x89
-    .u8 0x49, 0x83, 0xfe, 0x01  // cmp r14, 0x1
+    cmp r14, 0x1
     jne short em_mr_op
     mov rax, 0x88
 em_mr_op:
@@ -2055,35 +2055,35 @@ em_mr_op:
 // mov [mem], imm
 em_mem_imm:
     mov r14, [r12 + 0x8]
-    .u8 0x4d, 0x85, 0xf6  // test r14, r14
+    test r14, r14
     je die
-    .u8 0x49, 0x83, 0xfe, 0x01  // cmp r14, 0x1
+    cmp r14, 0x1
     je short em_mi_szok
-    .u8 0x49, 0x83, 0xfe, 0x02  // cmp r14, 0x2
+    cmp r14, 0x2
     je short em_mi_szok
-    .u8 0x49, 0x83, 0xfe, 0x04  // cmp r14, 0x4
+    cmp r14, 0x4
     je short em_mi_szok
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     je short em_mi_szok
     jmp die
 em_mi_szok:
     mov r15, 0x4
-    .u8 0x49, 0x83, 0xfe, 0x02  // cmp r14, 0x2
+    cmp r14, 0x2
     jne short em_mi_k4
     mov r15, 0x5
     jmp short em_mi_kdone
 em_mi_k4:
-    .u8 0x49, 0x83, 0xfe, 0x04  // cmp r14, 0x4
+    cmp r14, 0x4
     jne short em_mi_k8
     mov r15, 0x6
     jmp short em_mi_kdone
 em_mi_k8:
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     jne short em_mi_kdone
     mov r15, 0x9
 em_mi_kdone:
     mov rbp, r14
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     jne short em_mi_wdone
     mov rbp, 0x4
 em_mi_wdone:
@@ -2092,7 +2092,7 @@ em_mi_wdone:
     mov rdi, r14
     call emit_prefix66_if_word
     .u8 0x48, 0x31, 0xff  // xor rdi, rdi
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     jne short em_mi_w0
     mov rdi, 0x1
 em_mi_w0:
@@ -2101,7 +2101,7 @@ em_mi_w0:
     .u8 0x48, 0x31, 0xc9  // xor rcx, rcx
     call emit_rex_mem
     mov rax, 0xc7
-    .u8 0x49, 0x83, 0xfe, 0x01  // cmp r14, 0x1
+    cmp r14, 0x1
     jne short em_mi_op
     mov rax, 0xc6
 em_mi_op:
@@ -2120,27 +2120,27 @@ em_mi_op:
 // 目标为寄存器：reg<-reg、reg<-mem、reg<-imm
 em_dst_reg:
     mov rax, [r13]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short em_reg_reg
-    .u8 0x48, 0x83, 0xf8, 0x02  // cmp rax, 0x2
+    cmp rax, 0x2
     je em_reg_imm
-    .u8 0x48, 0x83, 0xf8, 0x03  // cmp rax, 0x3
+    cmp rax, 0x3
     je em_reg_mem
     jmp die
 // mov reg, reg
 em_reg_reg:
     mov r14, [r12 + 0x8]
     mov rax, [r13 + 0x8]
-    .u8 0x4c, 0x39, 0xf0  // cmp rax, r14
+    cmp rax, r14
     jne die
     mov rdi, r14
     call emit_prefix66_if_word
     .u8 0x4d, 0x31, 0xff  // xor r15, r15
-    .u8 0x49, 0x83, 0xfe, 0x01  // cmp r14, 0x1
+    cmp r14, 0x1
     jne short em_rr_force_done
     mov rdi, [r13 + 0x10]
     call reg_need_force8
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     jne short em_rr_force_set
     mov rdi, [r12 + 0x10]
     call reg_need_force8
@@ -2150,7 +2150,7 @@ em_rr_force_set:
     mov r15, 0x1
 em_rr_force_done:
     .u8 0x48, 0x31, 0xff  // xor rdi, rdi
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     jne short em_rr_w0
     mov rdi, 0x1
 em_rr_w0:
@@ -2160,7 +2160,7 @@ em_rr_w0:
     mov r8, r15
     call emit_rex
     mov rax, 0x89
-    .u8 0x49, 0x83, 0xfe, 0x01  // cmp r14, 0x1
+    cmp r14, 0x1
     jne short em_rr_op
     mov rax, 0x88
 em_rr_op:
@@ -2178,9 +2178,9 @@ em_rr_op:
 em_reg_mem:
     mov r14, [r12 + 0x8]
     mov rax, [r13 + 0x8]
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short em_rm_szok
-    .u8 0x4c, 0x39, 0xf0  // cmp rax, r14
+    cmp rax, r14
     jne die
 em_rm_szok:
     mov rdi, r13
@@ -2188,14 +2188,14 @@ em_rm_szok:
     mov rdi, r14
     call emit_prefix66_if_word
     .u8 0x4d, 0x31, 0xff  // xor r15, r15
-    .u8 0x49, 0x83, 0xfe, 0x01  // cmp r14, 0x1
+    cmp r14, 0x1
     jne short em_rm_force_done
     mov rdi, [r12 + 0x10]
     call reg_need_force8
     mov r15, rax
 em_rm_force_done:
     .u8 0x48, 0x31, 0xff  // xor rdi, rdi
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     jne short em_rm_w0
     mov rdi, 0x1
 em_rm_w0:
@@ -2204,7 +2204,7 @@ em_rm_w0:
     mov rcx, r15
     call emit_rex_mem
     mov rax, 0x8b
-    .u8 0x49, 0x83, 0xfe, 0x01  // cmp r14, 0x1
+    cmp r14, 0x1
     jne short em_rm_op
     mov rax, 0x8a
 em_rm_op:
@@ -2219,12 +2219,12 @@ em_rm_op:
 em_reg_imm:
     mov r14, [r12 + 0x8]
     mov rax, [r13 + 0x58]
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     je em_ri_size8
     mov rdi, r14
     call emit_prefix66_if_word
     .u8 0x4d, 0x31, 0xff  // xor r15, r15
-    .u8 0x49, 0x83, 0xfe, 0x01  // cmp r14, 0x1
+    cmp r14, 0x1
     jne short em_ri_nf_done
     mov rdi, [r12 + 0x10]
     call reg_need_force8
@@ -2237,7 +2237,7 @@ em_ri_nf_done:
     mov r8, r15
     call emit_rex
     mov rax, 0xb8
-    .u8 0x49, 0x83, 0xfe, 0x01  // cmp r14, 0x1
+    cmp r14, 0x1
     jne short em_ri_b8op
     mov rax, 0xb0
 em_ri_b8op:
@@ -2247,12 +2247,12 @@ em_ri_b8op:
     call emit_byte
     mov rsi, r14
     mov rdx, 0x4
-    .u8 0x49, 0x83, 0xfe, 0x02  // cmp r14, 0x2
+    cmp r14, 0x2
     jne short em_ri_nk4
     mov rdx, 0x5
     jmp short em_ri_nk_done
 em_ri_nk4:
-    .u8 0x49, 0x83, 0xfe, 0x04  // cmp r14, 0x4
+    cmp r14, 0x4
     jne short em_ri_nk_done
     mov rdx, 0x6
 em_ri_nk_done:
@@ -2260,14 +2260,14 @@ em_ri_nk_done:
     call emit_imm_or_fix
     jmp em_done
 em_ri_size8:
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     jne short em_ri_sym8
     mov rbx, [r13 + 0x30]
     mov rax, 0x7fffffff
-    .u8 0x48, 0x39, 0xc3  // cmp rbx, rax
+    cmp rbx, rax
     jle short em_ri_c7
     mov rax, 0xffffffff80000000
-    .u8 0x48, 0x39, 0xc3  // cmp rbx, rax
+    cmp rbx, rax
     jae short em_ri_c7
     jmp short em_ri_b8_64
 em_ri_sym8:
@@ -2325,50 +2325,50 @@ encode_movzx: // movzx/movsx 编码
     push r15
     mov r12, 0x610180
     mov r13, 0x610200
-    .u8 0x49, 0x83, 0x3c, 0x24, 0x01  // cmp qword [r12], 0x1
+    cmp qword [r12], 0x1
     jne die
     mov rax, [r13]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short zx_src_ok
-    .u8 0x48, 0x83, 0xf8, 0x03  // cmp rax, 0x3
+    cmp rax, 0x3
     je short zx_src_ok
     jmp die
 zx_src_ok:
     mov r14, [r12 + 0x8]
     mov r15, [r13 + 0x8]
-    .u8 0x49, 0x83, 0x7d, 0x00, 0x03  // cmp qword [r13], 0x3
+    cmp qword [r13], 0x3
     jne short zx_srcmem_szok
-    .u8 0x4d, 0x85, 0xff  // test r15, r15
+    test r15, r15
     je die
 zx_srcmem_szok:
-    .u8 0x49, 0x83, 0xff, 0x01  // cmp r15, 0x1
+    cmp r15, 0x1
     je short zx_srcsz_ok
-    .u8 0x49, 0x83, 0xff, 0x02  // cmp r15, 0x2
+    cmp r15, 0x2
     je short zx_srcsz_ok
     jmp die
 zx_srcsz_ok:
-    .u8 0x49, 0x83, 0xfe, 0x02  // cmp r14, 0x2
+    cmp r14, 0x2
     je short zx_dsz_ok
-    .u8 0x49, 0x83, 0xfe, 0x04  // cmp r14, 0x4
+    cmp r14, 0x4
     je short zx_dsz_ok
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     je short zx_dsz_ok
     jmp die
 zx_dsz_ok:
-    .u8 0x4d, 0x39, 0xfe  // cmp r14, r15
+    cmp r14, r15
     jle die
     mov rax, 0xb6
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x30, 0x00, 0x61, 0x00, 0x02  // cmp qword [0x610030], 0x2
+    cmp qword [0x610030], 0x2
     je short zx_op_choice
     mov rax, 0xbe
 // 根据源/目的宽度选择 movzx 或 movsx 操作码
 zx_op_choice:
-    .u8 0x49, 0x83, 0xff, 0x02  // cmp r15, 0x2
+    cmp r15, 0x2
     jne short zx_op2_byte
     .u8 0x48, 0xff, 0xc0  // inc rax
 zx_op2_byte:
     mov rbp, rax
-    .u8 0x49, 0x83, 0x7d, 0x00, 0x03  // cmp qword [r13], 0x3
+    cmp qword [r13], 0x3
     jne short zx_no_pref
     mov rdi, r13
     call emit_mem_prefix
@@ -2376,15 +2376,15 @@ zx_no_pref:
     mov rdi, r14
     call emit_prefix66_if_word
     .u8 0x48, 0x31, 0xff  // xor rdi, rdi
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     jne short zx_w0
     mov rdi, 0x1
 zx_w0:
     mov rsi, [r12 + 0x10]
-    .u8 0x49, 0x83, 0x7d, 0x00, 0x03  // cmp qword [r13], 0x3
+    cmp qword [r13], 0x3
     je short zx_mem_rex
     .u8 0x4d, 0x31, 0xff  // xor r15, r15
-    .u8 0x49, 0x83, 0x7d, 0x08, 0x01  // cmp qword [r13 + 0x8], 0x1
+    cmp qword [r13 + 0x8], 0x1
     jne short zx_reg_force_done
     mov rdi, [r13 + 0x10]
     call reg_need_force8
@@ -2392,7 +2392,7 @@ zx_w0:
 zx_reg_force_done:
     mov rdi, r14
     .u8 0x48, 0x31, 0xff  // xor rdi, rdi
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     jne short zx_w0b
     mov rdi, 0x1
 zx_w0b:
@@ -2411,7 +2411,7 @@ zx_rex_done:
     call emit_byte
     mov rax, rbp
     call emit_byte
-    .u8 0x49, 0x83, 0x7d, 0x00, 0x03  // cmp qword [r13], 0x3
+    cmp qword [r13], 0x3
     je short zx_mem_out
     mov rax, [r12 + 0x10]
     .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
@@ -2446,27 +2446,27 @@ encode_movsxd: // movsxd 编码
     push r15
     mov r12, 0x610180
     mov r13, 0x610200
-    .u8 0x49, 0x83, 0x3c, 0x24, 0x01  // cmp qword [r12], 0x1
+    cmp qword [r12], 0x1
     jne die
-    .u8 0x49, 0x83, 0x7c, 0x24, 0x08, 0x08  // cmp qword [r12 + 0x8], 0x8
+    cmp qword [r12 + 0x8], 0x8
     jne die
     mov rax, [r13]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short sxd_src_ok
-    .u8 0x48, 0x83, 0xf8, 0x03  // cmp rax, 0x3
+    cmp rax, 0x3
     je short sxd_src_ok
     jmp die
 sxd_src_ok:
-    .u8 0x49, 0x83, 0x7d, 0x08, 0x04  // cmp qword [r13 + 0x8], 0x4
+    cmp qword [r13 + 0x8], 0x4
     jne die
-    .u8 0x49, 0x83, 0x7d, 0x00, 0x03  // cmp qword [r13], 0x3
+    cmp qword [r13], 0x3
     jne short sxd_no_pref
     mov rdi, r13
     call emit_mem_prefix
 sxd_no_pref:
     mov rdi, 0x1
     mov rsi, [r12 + 0x10]
-    .u8 0x49, 0x83, 0x7d, 0x00, 0x03  // cmp qword [r13], 0x3
+    cmp qword [r13], 0x3
     je short sxd_mem_rex
     mov rdx, 0x10
     mov rcx, [r13 + 0x10]
@@ -2480,7 +2480,7 @@ sxd_mem_rex:
 sxd_rex_done:
     mov rax, 0x63
     call emit_byte
-    .u8 0x49, 0x83, 0x7d, 0x00, 0x03  // cmp qword [r13], 0x3
+    cmp qword [r13], 0x3
     je short sxd_mem_out
     mov rax, [r12 + 0x10]
     .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
@@ -2513,11 +2513,11 @@ encode_movabs: // movabs 编码
     push r13
     mov r12, 0x610180
     mov r13, 0x610200
-    .u8 0x49, 0x83, 0x3c, 0x24, 0x01  // cmp qword [r12], 0x1
+    cmp qword [r12], 0x1
     jne die
-    .u8 0x49, 0x83, 0x7c, 0x24, 0x08, 0x08  // cmp qword [r12 + 0x8], 0x8
+    cmp qword [r12 + 0x8], 0x8
     jne die
-    .u8 0x49, 0x83, 0x7d, 0x00, 0x02  // cmp qword [r13], 0x2
+    cmp qword [r13], 0x2
     jne die
     mov rdi, 0x1
     .u8 0x48, 0x31, 0xf6  // xor rsi, rsi
@@ -2548,16 +2548,16 @@ encode_lea: // lea 编码
     push r15
     mov r12, 0x610180
     mov r13, 0x610200
-    .u8 0x49, 0x83, 0x3c, 0x24, 0x01  // cmp qword [r12], 0x1
+    cmp qword [r12], 0x1
     jne die
-    .u8 0x49, 0x83, 0x7d, 0x00, 0x03  // cmp qword [r13], 0x3
+    cmp qword [r13], 0x3
     jne die
     mov r14, [r12 + 0x8]
-    .u8 0x49, 0x83, 0xfe, 0x02  // cmp r14, 0x2
+    cmp r14, 0x2
     je short lea_ok_size
-    .u8 0x49, 0x83, 0xfe, 0x04  // cmp r14, 0x4
+    cmp r14, 0x4
     je short lea_ok_size
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     je short lea_ok_size
     jmp die
 // 校验目的寄存器为 64/32 位后编码 LEA r, [mem]
@@ -2567,7 +2567,7 @@ lea_ok_size:
     mov rdi, r14
     call emit_prefix66_if_word
     .u8 0x48, 0x31, 0xff  // xor rdi, rdi
-    .u8 0x49, 0x83, 0xfe, 0x08  // cmp r14, 0x8
+    cmp r14, 0x8
     jne short lea_w0
     mov rdi, 0x1
 lea_w0:
@@ -2603,7 +2603,7 @@ parse_expr_imm_op:
     mov [0x610090], rax
     mov qword [r12], 0x2
     mov qword [r12 + 0x58], 0x0
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x98, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x610098], 0x0
+    cmp qword [0x610098], 0x0
     jne short pei_sym
     mov rax, [0x610058]
     mov [r12 + 0x30], rax
@@ -2639,17 +2639,17 @@ parse_operand: // 解析一个操作数（寄存器/内存/表达式）
     mov qword [r12 + 0x50], 0x0
     mov qword [r12 + 0x58], 0x0
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x06  // cmp rax, 0x6
+    cmp rax, 0x6
     je short po_mem_direct
-    .u8 0x48, 0x83, 0xf8, 0x02  // cmp rax, 0x2
+    cmp rax, 0x2
     je short po_word
-    .u8 0x48, 0x83, 0xf8, 0x03  // cmp rax, 0x3
+    cmp rax, 0x3
     je short po_expr
-    .u8 0x48, 0x83, 0xf8, 0x08  // cmp rax, 0x8
+    cmp rax, 0x8
     je short po_expr
-    .u8 0x48, 0x83, 0xf8, 0x09  // cmp rax, 0x9
+    cmp rax, 0x9
     je short po_expr
-    .u8 0x48, 0x83, 0xf8, 0x0c  // cmp rax, 0xc
+    cmp rax, 0xc
     je short po_expr
     jmp die
 po_expr:
@@ -2668,11 +2668,11 @@ po_mem_direct:
 po_word:
     lea rdi, [rel size_prefix_table]
     call lookup_cur_table
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short po_word_not_size
     mov r13, [rax + 0x18]
     call tok_advance
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x06  // cmp qword [0x610300], 0x6
+    cmp qword [0x610300], 0x6
     jne die
     call tok_advance
     mov rdi, r12
@@ -2682,7 +2682,7 @@ po_word:
 // 非大小前缀：尝试寄存器，否则按符号表达式处理
 po_word_not_size:
     call cur_reg_lookup
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short po_expr
     mov [r12 + 0x8], rax
     mov [r12 + 0x10], rdx
@@ -2720,20 +2720,20 @@ parse_mem: // 解析内存寻址（含符号位移、rip/rel）
     mov qword [0x6100b0], 0x0
     mov qword [0x6100b8], 0x0
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x07  // cmp rax, 0x7
+    cmp rax, 0x7
     je die
-    .u8 0x48, 0x83, 0xf8, 0x02  // cmp rax, 0x2
+    cmp rax, 0x2
     jne mem_term
     lea rdi, [rel special_mem_table]
     call lookup_cur_table
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je mem_term
     mov rax, [rax + 0x18]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je mem_rel
     call tok_advance
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x07  // cmp rax, 0x7
+    cmp rax, 0x7
     jne short mem_rip_sign
     call tok_advance
     mov qword [r12 + 0x38], 0x1
@@ -2741,9 +2741,9 @@ parse_mem: // 解析内存寻址（含符号位移、rip/rel）
     jmp mem_done_pop
 // [rip] 或 [rip +/- expr]：检查符号
 mem_rip_sign:
-    .u8 0x48, 0x83, 0xf8, 0x08  // cmp rax, 0x8
+    cmp rax, 0x8
     je short mem_rip_expr
-    .u8 0x48, 0x83, 0xf8, 0x09  // cmp rax, 0x9
+    cmp rax, 0x9
     je short mem_rip_expr
     jmp die
 // 解析 [rip +/- expr] 中的相对表达式
@@ -2755,9 +2755,9 @@ mem_rip_expr:
     mov [0x610058], rax
     mov rax, [0x6100a0]
     mov [0x610090], rax
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x07  // cmp qword [0x610300], 0x7
+    cmp qword [0x610300], 0x7
     jne die
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x98, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x610098], 0x0
+    cmp qword [0x610098], 0x0
     jne short mem_rip_defer
     mov rax, [0x610058]
     mov [r12 + 0x28], rax
@@ -2782,7 +2782,7 @@ mem_rel:
     call expr_parse
     mov rax, [0x6100a0]
     mov [0x610090], rax
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x07  // cmp qword [0x610300], 0x7
+    cmp qword [0x610300], 0x7
     jne die
     mov rdi, [0x610088]
     mov rsi, [0x610090]
@@ -2795,16 +2795,16 @@ mem_rel:
 // 地址项：寄存器项或常量表达式项，以 +/- 连接
 mem_term:
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x07  // cmp rax, 0x7
+    cmp rax, 0x7
     je die
-    .u8 0x48, 0x83, 0xf8, 0x08  // cmp rax, 0x8
+    cmp rax, 0x8
     je short mem_plus
-    .u8 0x48, 0x83, 0xf8, 0x09  // cmp rax, 0x9
+    cmp rax, 0x9
     je short mem_minus
-    .u8 0x48, 0x83, 0xf8, 0x02  // cmp rax, 0x2
+    cmp rax, 0x2
     jne short mem_const_term
     call cur_reg_lookup
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short mem_const_term
     mov [0x610060], rax
     mov [0x610068], rdx
@@ -2812,7 +2812,7 @@ mem_term:
     jmp mem_after_term
 mem_plus:
     call next_reg_lookup
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short mem_const_term
     mov [0x610060], rax
     mov [0x610068], rdx
@@ -2821,7 +2821,7 @@ mem_plus:
     jmp mem_after_term
 mem_minus:
     call next_reg_lookup
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     jne die
 // 常量项：求值并在需要时追加到修复表达式
 mem_const_term:
@@ -2832,7 +2832,7 @@ mem_const_term:
     mov [0x610058], rax
     mov rax, [0x6100a0]
     mov [0x610090], rax
-    .u8 0x48, 0x83, 0x3c, 0x25, 0xb8, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x6100b8], 0x0
+    cmp qword [0x6100b8], 0x0
     jne short mem_ct_more
     mov rax, [0x610050]
     mov [0x6100c0], rax
@@ -2849,7 +2849,7 @@ mem_ct_append:
     call fixexpr_append_range
     mov rdi, 0x29
     call fixexpr_append_char
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x98, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x610098], 0x0
+    cmp qword [0x610098], 0x0
     je short mem_ct_const
     mov qword [0x6100b0], 0x1
     jmp short mem_after_term
@@ -2858,31 +2858,31 @@ mem_ct_const:
     .u8 0x48, 0x01, 0xc5  // add rbp, rax
 mem_after_term:
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x07  // cmp rax, 0x7
+    cmp rax, 0x7
     je mem_finish
-    .u8 0x48, 0x83, 0xf8, 0x08  // cmp rax, 0x8
+    cmp rax, 0x8
     je mem_term
-    .u8 0x48, 0x83, 0xf8, 0x09  // cmp rax, 0x9
+    cmp rax, 0x9
     je mem_term
     jmp die
 // 把寄存器填入 base/index，并处理 *1/*2/*4/*8 比例
 mem_reg_apply:
     call tok_advance
     .u8 0x4d, 0x31, 0xd2  // xor r10, r10
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x0a  // cmp qword [0x610300], 0xa
+    cmp qword [0x610300], 0xa
     jne short mem_ras_noscale
     call tok_advance
     mov qword [0x610098], 0x0
     call expr_term
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x98, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x610098], 0x0
+    cmp qword [0x610098], 0x0
     jne die
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short mem_ras_sc1
-    .u8 0x48, 0x83, 0xf8, 0x02  // cmp rax, 0x2
+    cmp rax, 0x2
     je short mem_ras_sc2
-    .u8 0x48, 0x83, 0xf8, 0x04  // cmp rax, 0x4
+    cmp rax, 0x4
     je short mem_ras_sc4
-    .u8 0x48, 0x83, 0xf8, 0x08  // cmp rax, 0x8
+    cmp rax, 0x8
     je short mem_ras_sc8
     jmp die
 mem_ras_sc1:
@@ -2901,9 +2901,9 @@ mem_ras_noscale:
     .u8 0x4d, 0x31, 0xd2  // xor r10, r10
 mem_ras_scale_ok:
     mov rax, [0x610060]
-    .u8 0x48, 0x83, 0xf8, 0x08  // cmp rax, 0x8
+    cmp rax, 0x8
     je short mem_ras_mode1
-    .u8 0x48, 0x83, 0xf8, 0x04  // cmp rax, 0x4
+    cmp rax, 0x4
     je short mem_ras_mode2
     jmp die
 // 64 位地址模式
@@ -2915,24 +2915,24 @@ mem_ras_mode2:
     mov rcx, 0x2
 mem_ras_mode_set:
     mov rax, [r12 + 0x50]
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     jne short mem_ras_mode_chk
     mov [r12 + 0x50], rcx
     jmp short mem_ras_mode_ok
 mem_ras_mode_chk:
-    .u8 0x48, 0x39, 0xc8  // cmp rax, rcx
+    cmp rax, rcx
     jne die
 mem_ras_mode_ok:
     mov r11, [0x610068]
-    .u8 0x4d, 0x85, 0xd2  // test r10, r10
+    test r10, r10
     jne short mem_ras_scaled
-    .u8 0x49, 0x83, 0xfe, 0x10  // cmp r14, 0x10
+    cmp r14, 0x10
     je short mem_ras_set_base
-    .u8 0x49, 0x83, 0xff, 0x10  // cmp r15, 0x10
+    cmp r15, 0x10
     jne die
     mov rax, r11
     .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
-    .u8 0x48, 0x83, 0xf8, 0x04  // cmp rax, 0x4
+    cmp rax, 0x4
     je die
     mov r15, r11
     mov rbx, r10
@@ -2941,11 +2941,11 @@ mem_ras_set_base:
     mov r14, r11
     ret
 mem_ras_scaled:
-    .u8 0x49, 0x83, 0xff, 0x10  // cmp r15, 0x10
+    cmp r15, 0x10
     jne die
     mov rax, r11
     .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
-    .u8 0x48, 0x83, 0xf8, 0x04  // cmp rax, 0x4
+    cmp rax, 0x4
     je die
     mov r15, r11
     mov rbx, r10
@@ -2956,7 +2956,7 @@ mem_finish:
     mov [r12 + 0x10], r14
     mov [r12 + 0x18], r15
     mov [r12 + 0x20], rbx
-    .u8 0x48, 0x83, 0x3c, 0x25, 0xb0, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x6100b0], 0x0
+    cmp qword [0x6100b0], 0x0
     je short mem_fin_const
     mov qword [r12 + 0x58], 0x1
     mov rax, [0x6100c0]
@@ -2967,7 +2967,7 @@ mem_finish:
     mov qword [r12 + 0x28], 0x0
     jmp short mem_done_pop
 mem_fin_const:
-    .u8 0x48, 0x83, 0x3c, 0x25, 0xb8, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x6100b8], 0x0
+    cmp qword [0x6100b8], 0x0
     je short mem_fin_no_expr
     mov rax, [0x6100c0]
     mov [0x610050], rax
@@ -2988,18 +2988,18 @@ lookup_reg: // 寄存器表查找
     lea rsi, [rel reg_table]
 lr_loop:
     movzx rax, byte [rsi]
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short lr_fail
-    .u8 0x48, 0x3b, 0x04, 0x25, 0x38, 0x00, 0x61, 0x00  // cmp rax, [0x610038]
+    cmp rax, [0x610038]
     jne short lr_next
     lea r9, [rsi + 0x1]
     mov rdi, 0x611000
     mov rcx, rax
 lr_cmp:
-    .u8 0x48, 0x85, 0xc9  // test rcx, rcx
+    test rcx, rcx
     je short lr_match
     movzx rax, byte [rdi]
-    .u8 0x41, 0x3a, 0x01  // cmp al, [r9]
+    cmp al, [r9]
     jne short lr_next
     .u8 0x48, 0xff, 0xc7  // inc rdi
     .u8 0x49, 0xff, 0xc1  // inc r9
@@ -3018,7 +3018,7 @@ lr_fail:
 parse_two_operands: // 解析逗号分隔的两个操作数到 OP1/OP2
     mov rdi, 0x610180
     call parse_operand
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x05  // cmp qword [0x610300], 0x5
+    cmp qword [0x610300], 0x5
     jne die
     call tok_advance
     mov rdi, 0x610200
@@ -3032,9 +3032,9 @@ parse_directive_values: // 解析逗号分隔的数据表达式并按宽度输�
     mov r12, r14
 pdv_loop:
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je pdv_done
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     je pdv_done
     mov rax, [0x610310]
     mov [0x610088], rax
@@ -3044,29 +3044,29 @@ pdv_loop:
     mov rax, [0x6100a0]
     mov [0x610090], rax
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x05  // cmp rax, 0x5
+    cmp rax, 0x5
     je short pdv_after_ok
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short pdv_after_ok
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     jne die
 pdv_after_ok:
     mov r13, 0x0
-    .u8 0x49, 0x83, 0xfc, 0x02  // cmp r12, 0x2
+    cmp r12, 0x2
     jne short pdv_k4
     mov r13, 0x1
     jmp short pdv_kdone
 pdv_k4:
-    .u8 0x49, 0x83, 0xfc, 0x04  // cmp r12, 0x4
+    cmp r12, 0x4
     jne short pdv_k8
     mov r13, 0x2
     jmp short pdv_kdone
 pdv_k8:
-    .u8 0x49, 0x83, 0xfc, 0x08  // cmp r12, 0x8
+    cmp r12, 0x8
     jne short pdv_kdone
     mov r13, 0x3
 pdv_kdone:
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x98, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x610098], 0x0
+    cmp qword [0x610098], 0x0
     jne short pdv_sym
     mov rdi, [0x610058]
     mov rsi, r13
@@ -3090,17 +3090,17 @@ pdv_sym:
     mov rsi, rbp
     mov rdx, rbx
     mov rcx, 0x0
-    .u8 0x49, 0x83, 0xfc, 0x02  // cmp r12, 0x2
+    cmp r12, 0x2
     jne short pdv_sk4
     mov rcx, 0x1
     jmp short pdv_skdone
 pdv_sk4:
-    .u8 0x49, 0x83, 0xfc, 0x04  // cmp r12, 0x4
+    cmp r12, 0x4
     jne short pdv_sk8
     mov rcx, 0x2
     jmp short pdv_skdone
 pdv_sk8:
-    .u8 0x49, 0x83, 0xfc, 0x08  // cmp r12, 0x8
+    cmp r12, 0x8
     jne short pdv_skdone
     mov rcx, 0x3
 pdv_skdone:
@@ -3108,13 +3108,13 @@ pdv_skdone:
     call record_fixup
 pdv_sep:
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x05  // cmp rax, 0x5
+    cmp rax, 0x5
     jne short pdv_done
     call tok_advance
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je die
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     je die
     jmp pdv_loop
 pdv_done:
@@ -3129,17 +3129,17 @@ act_twoop: // 双操作数指令编码入口
     call parse_two_operands
     pop r14
     mov [0x610030], r14
-    .u8 0x49, 0x83, 0xfe, 0x01  // cmp r14, 0x1
+    cmp r14, 0x1
     je short at_mov
-    .u8 0x49, 0x83, 0xfe, 0x02  // cmp r14, 0x2
+    cmp r14, 0x2
     je short at_movzx
-    .u8 0x49, 0x83, 0xfe, 0x03  // cmp r14, 0x3
+    cmp r14, 0x3
     je short at_movsx
-    .u8 0x49, 0x83, 0xfe, 0x04  // cmp r14, 0x4
+    cmp r14, 0x4
     je short at_movsxd
-    .u8 0x49, 0x83, 0xfe, 0x05  // cmp r14, 0x5
+    cmp r14, 0x5
     je short at_movabs
-    .u8 0x49, 0x83, 0xfe, 0x06  // cmp r14, 0x6
+    cmp r14, 0x6
     je short at_lea
     jmp die
 at_mov:
@@ -3169,9 +3169,9 @@ capture_target_expr: // 捕获分支/调用目标表达式文本到 FIXEXPR
     mov qword [0x610098], 0x0
     call expr_parse
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short cte_ok
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     jne die
 cte_ok:
     mov rdi, [0x610088]
@@ -3190,7 +3190,7 @@ act_branch: // 编码 jmp/jcc，支持 near/short 与修复表
     mov r13, 0x4
     lea rdi, [rel branch_prefix_table]
     call cur_prefix_value
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short ab_no_prefix
     mov r13, rax
     call tok_advance
@@ -3198,9 +3198,9 @@ ab_no_prefix:
     call capture_target_expr
     mov r14, rax
     mov r15, rdx
-    .u8 0x49, 0x83, 0xfc, 0x10  // cmp r12, 0x10
+    cmp r12, 0x10
     je short ab_jmp
-    .u8 0x49, 0x83, 0xfd, 0x01  // cmp r13, 0x1
+    cmp r13, 0x1
     je short ab_jcc_short
     mov rax, 0xf
     call emit_byte
@@ -3214,7 +3214,7 @@ ab_jcc_short:
     call emit_byte
     jmp short ab_opcode_done
 ab_jmp:
-    .u8 0x49, 0x83, 0xfd, 0x01  // cmp r13, 0x1
+    cmp r13, 0x1
     jne short ab_jmp_near
     mov rax, 0xeb
     call emit_byte
@@ -3232,7 +3232,7 @@ ab_opcode_done:
     mov rsi, r14
     mov rdx, r15
     mov rcx, 0xb
-    .u8 0x49, 0x83, 0xfd, 0x01  // cmp r13, 0x1
+    cmp r13, 0x1
     jne short ab_kind_ok
     mov rcx, 0xa
 ab_kind_ok:
@@ -3250,9 +3250,9 @@ act_call: // 编码 call rel32 并记录修复项
     push r13
     lea rdi, [rel branch_prefix_table]
     call cur_prefix_value
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je short ac_no_prefix
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je die
     call tok_advance
 // call 无前缀：解析目标表达式并编码 E8 rel32
@@ -3283,9 +3283,9 @@ act_ret: // 编码 ret 或 ret imm16（符号延后回填）
     push r12
     push r13
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je ar_plain
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     je ar_plain
     mov rax, [0x610310]
     mov [0x610088], rax
@@ -3295,12 +3295,12 @@ act_ret: // 编码 ret 或 ret imm16（符号延后回填）
     mov rax, [0x6100a0]
     mov [0x610090], rax
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short ar_after_expr
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     jne die
 ar_after_expr:
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x98, 0x00, 0x61, 0x00, 0x00  // cmp qword [0x610098], 0x0
+    cmp qword [0x610098], 0x0
     jne short ar_sym
     mov rdi, [0x610058]
     mov rsi, 0xc
@@ -3342,9 +3342,9 @@ ar_done:
     ret
 act_syscall: // 编码 syscall（0F 05）
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short as_emit
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     jne die
 as_emit:
     mov rax, 0xf
@@ -3354,9 +3354,9 @@ as_emit:
     ret
 act_sysret: // 编码 sysret（0F 07）
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short asr_emit
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     jne die
 asr_emit:
     mov rax, 0xf
@@ -3366,34 +3366,38 @@ asr_emit:
     ret
 // ---- 语句、行与两趟主循环 ----
 parse_statement: // 按表分派数据指令与汇编指令
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x02  // cmp qword [0x610300], 0x2
+    cmp qword [0x610300], 0x2
     jne die
     lea rdi, [rel directive_table]
     call lookup_cur_table
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     jne ps_directive
     lea rdi, [rel instr_table]
     call lookup_cur_table
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je die
     mov r14, [rax + 0x18]
     mov rax, [rax + 0x10]
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     je short ps_two
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short ps_branch
-    .u8 0x48, 0x83, 0xf8, 0x02  // cmp rax, 0x2
+    cmp rax, 0x2
     je short ps_call
-    .u8 0x48, 0x83, 0xf8, 0x03  // cmp rax, 0x3
+    cmp rax, 0x3
     je short ps_ret
-    .u8 0x48, 0x83, 0xf8, 0x04  // cmp rax, 0x4
+    cmp rax, 0x4
     je short ps_syscall
-    .u8 0x48, 0x83, 0xf8, 0x05  // cmp rax, 0x5
+    cmp rax, 0x5
     je short ps_sysret
-    .u8 0x48, 0x83, 0xf8, 0x06  // cmp rax, 0x6
+    cmp rax, 0x6
     je short ps_push
-    .u8 0x48, 0x83, 0xf8, 0x07  // cmp rax, 0x7
+    cmp rax, 0x7
     je short ps_pop
+    cmp rax, 0x8
+    je short ps_cmp
+    cmp rax, 0x9
+    je short ps_test
     jmp die
 // 双操作数指令
 ps_two:
@@ -3420,28 +3424,34 @@ ps_push:
 ps_pop:
     call tok_advance
     jmp act_pop
+ps_cmp:
+    call tok_advance
+    jmp act_cmp
+ps_test:
+    call tok_advance
+    jmp act_test
 ps_directive:
     mov r14, [rax + 0x18]
     call tok_advance
     jmp parse_directive_entry
 parse_line: // 解析一行（严格 . 开头走汇编器指令）
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x02  // cmp qword [0x610300], 0x2
+    cmp qword [0x610300], 0x2
     jne short pl_stmt
     mov rax, [0x610310]
-    .u8 0x80, 0x38, 0x2e  // cmp byte [rax], 0x2e
+    cmp byte [rax], 0x2e
     je short pl_directive
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x20, 0x03, 0x61, 0x00, 0x04  // cmp qword [0x610320], 0x4
+    cmp qword [0x610320], 0x4
     jne short pl_stmt
     mov rax, [0x610318]
-    .u8 0x48, 0x3b, 0x04, 0x25, 0x30, 0x03, 0x61, 0x00  // cmp rax, [0x610330]
+    cmp rax, [0x610330]
     jne short pl_stmt
     call define_symbol_cur
     call tok_advance
     call tok_advance
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short pl_done
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     je short pl_done
 // 非点开头：标签定义或汇编语句
 pl_stmt:
@@ -3450,7 +3460,7 @@ pl_stmt:
 pl_directive:
     lea rdi, [rel directive_table]
     call lookup_cur_table
-    .u8 0x48, 0x85, 0xc0  // test rax, rax
+    test rax, rax
     je die
     mov r14, [rax + 0x18]
     call tok_advance
@@ -3469,18 +3479,18 @@ pass1: // 第一趟：词法/语法解析、输出与修复记录
 // 逐 token 解析；换行结束当前行，EOF 结束第一趟
 p1_loop:
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     jne short p1_chk_eof
     call tok_advance
     jmp short p1_loop
 p1_chk_eof:
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     je short p1_done
     call parse_line
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short p1_nl
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     je short p1_done
     jmp die
 p1_nl:
@@ -3498,7 +3508,7 @@ store_patch: // 将值按小端写入指定宽度到目标地址
     mov rcx, rdx
 // 按宽度循环写入值的小端字节
 sp_loop:
-    .u8 0x48, 0x85, 0xc9  // test rcx, rcx
+    test rcx, rcx
     je short sp_done
     mov [rdi], sil
     .u8 0x48, 0xff, 0xc7  // inc rdi
@@ -3517,11 +3527,11 @@ resolve_fixups2: // 第二趟：求值修复表表达式并回填
     mov qword [0x6100a8], 0x1
     mov rbx, 0x920000
     mov r12, [0x610020]
-    .u8 0x4d, 0x85, 0xe4  // test r12, r12
+    test r12, r12
     je rf2_done
 // 遍历修复表，直到 FIXPTR
 rf2_loop:
-    .u8 0x4c, 0x39, 0xe3  // cmp rbx, r12
+    cmp rbx, r12
     jae rf2_done
     mov r13, [rbx]
     mov rdi, [rbx + 0x8]
@@ -3531,12 +3541,12 @@ rf2_loop:
     mov qword [0x610098], 0x0
     call expr_parse
     mov r14, rax
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x00  // cmp qword [0x610300], 0x0
+    cmp qword [0x610300], 0x0
     jne die
     mov r15, [rbx + 0x18]
-    .u8 0x49, 0x83, 0xff, 0x0a  // cmp r15, 0xa
+    cmp r15, 0xa
     je short rf2_relative
-    .u8 0x49, 0x83, 0xff, 0x0b  // cmp r15, 0xb
+    cmp r15, 0xb
     je short rf2_relative
     mov rdi, r14
     mov rsi, r15
@@ -3572,9 +3582,9 @@ rf2_done:
     ret
 
 parse_directive_entry: // .str/.rstr 与数据指令分派
-    .u8 0x49, 0x83, 0xfe, 0x10  // cmp r14, 0x10
+    cmp r14, 0x10
     je parse_str_directive
-    .u8 0x49, 0x83, 0xfe, 0x11  // cmp r14, 0x11
+    cmp r14, 0x11
     je parse_rstr_directive
     jmp parse_directive_values
 
@@ -3586,40 +3596,40 @@ parse_str_directive:
     push rbp
     push r14
     push r15
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x0f  // cmp qword [0x610300], 0xf
+    cmp qword [0x610300], 0xf
     jne die
     mov r12, [0x610310]
     mov r13, [0x610318]
     .u8 0x49, 0xff, 0xc4  // inc r12
     .u8 0x49, 0xff, 0xcd  // dec r13
 psd_loop:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae psd_done
     movzx eax, byte [r12]
-    .u8 0x3c, 0x5c  // cmp al, 0x5c
+    cmp al, 0x5c
     je psd_escape
     call emit_byte
     .u8 0x49, 0xff, 0xc4  // inc r12
     jmp psd_loop
 psd_escape:
     .u8 0x49, 0xff, 0xc4  // inc r12
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae die
     movzx eax, byte [r12]
     lea rcx, [rel simple_escape_table]
     movzx eax, byte [rcx + rax]
-    .u8 0x85, 0xc0  // test eax, eax
+    test eax, eax
     jne psd_emit_byte
     movzx eax, byte [r12]
-    .u8 0x3c, 0x30  // cmp al, 0x30
+    cmp al, 0x30
     jb die
-    .u8 0x3c, 0x37  // cmp al, 0x37
+    cmp al, 0x37
     jbe psd_octal
-    .u8 0x3c, 0x55  // cmp al, 0x55
+    cmp al, 0x55
     je psd_ucn_u8
-    .u8 0x3c, 0x75  // cmp al, 0x75
+    cmp al, 0x75
     je psd_ucn_u4
-    .u8 0x3c, 0x78  // cmp al, 0x78
+    cmp al, 0x78
     je psd_hex
     jmp die
 psd_emit_byte:
@@ -3630,11 +3640,11 @@ psd_octal:
     .u8 0x31, 0xed  // xor ebp, ebp
     mov ebx, 3
 psd_oct_loop:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae psd_oct_end
     movzx eax, byte [r12]
     .u8 0x83, 0xe8, 0x30  // sub eax, 0x30
-    .u8 0x83, 0xf8, 0x07  // cmp eax, 0x7
+    cmp eax, 0x7
     ja psd_oct_end
     .u8 0xc1, 0xe5, 0x03  // shl ebp, 3
     .u8 0x01, 0xc5  // add ebp, eax
@@ -3642,7 +3652,7 @@ psd_oct_loop:
     .u8 0xff, 0xcb  // dec ebx
     jne psd_oct_loop
 psd_oct_end:
-    .u8 0x81, 0xfd, 0x00, 0x01, 0x00, 0x00  // cmp ebp, 0x100
+    cmp ebp, 0x100
     jae die
     mov eax, ebp
     call emit_byte
@@ -3652,21 +3662,21 @@ psd_hex:
     .u8 0x31, 0xed  // xor ebp, ebp
     .u8 0x31, 0xdb  // xor ebx, ebx
 psd_hex_loop:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae psd_hex_end
     movzx eax, byte [r12]
     call hex_val
-    .u8 0x83, 0xf8, 0x10  // cmp eax, 0x10
+    cmp eax, 0x10
     jae psd_hex_end
     .u8 0xc1, 0xe5, 0x04  // shl ebp, 4
     .u8 0x09, 0xc5  // or ebp, eax
-    .u8 0x81, 0xfd, 0x00, 0x01, 0x00, 0x00  // cmp ebp, 0x100
+    cmp ebp, 0x100
     jae die
     .u8 0xff, 0xc3  // inc ebx
     .u8 0x49, 0xff, 0xc4  // inc r12
     jmp psd_hex_loop
 psd_hex_end:
-    .u8 0x85, 0xdb  // test ebx, ebx
+    test ebx, ebx
     je die
     mov eax, ebp
     call emit_byte
@@ -3680,13 +3690,13 @@ psd_ucn_start:
     .u8 0x31, 0xed  // xor ebp, ebp
     .u8 0x49, 0xff, 0xc4  // inc r12
 psd_ucn_loop:
-    .u8 0x85, 0xdb  // test ebx, ebx
+    test ebx, ebx
     je psd_ucn_done
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae die
     movzx eax, byte [r12]
     call hex_val
-    .u8 0x83, 0xf8, 0x10  // cmp eax, 0x10
+    cmp eax, 0x10
     jae die
     .u8 0x48, 0xc1, 0xe5, 0x04  // shl rbp, 4
     .u8 0x48, 0x09, 0xc5  // or rbp, rax
@@ -3694,11 +3704,11 @@ psd_ucn_loop:
     .u8 0xff, 0xcb  // dec ebx
     jmp psd_ucn_loop
 psd_ucn_done:
-    .u8 0x48, 0x81, 0xfd, 0xff, 0xff, 0x10, 0x00  // cmp rbp, 0x10ffff
+    cmp rbp, 0x10ffff
     ja die
-    .u8 0x48, 0x81, 0xfd, 0x00, 0xd8, 0x00, 0x00  // cmp rbp, 0xd800
+    cmp rbp, 0xd800
     jb short psd_ucn_ok
-    .u8 0x48, 0x81, 0xfd, 0xff, 0xdf, 0x00, 0x00  // cmp rbp, 0xdfff
+    cmp rbp, 0xdfff
     jbe die
 psd_ucn_ok:
     mov rax, rbp
@@ -3707,9 +3717,9 @@ psd_ucn_ok:
 psd_done:
     call tok_advance
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short psd_ret
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     jne die
 psd_ret:
     pop r15
@@ -3720,17 +3730,17 @@ psd_ret:
     pop r12
     ret
 hex_val: // eax 字符 -> 0..15，非法返回 0x10
-    .u8 0x83, 0xf8, 0x30  // cmp eax, 0x30
+    cmp eax, 0x30
     jb short hv_bad
-    .u8 0x83, 0xf8, 0x39  // cmp eax, 0x39
+    cmp eax, 0x39
     jbe short hv_digit
-    .u8 0x83, 0xf8, 0x41  // cmp eax, 0x41
+    cmp eax, 0x41
     jb short hv_bad
-    .u8 0x83, 0xf8, 0x46  // cmp eax, 0x46
+    cmp eax, 0x46
     jbe short hv_upper
-    .u8 0x83, 0xf8, 0x61  // cmp eax, 0x61
+    cmp eax, 0x61
     jb short hv_bad
-    .u8 0x83, 0xf8, 0x66  // cmp eax, 0x66
+    cmp eax, 0x66
     ja short hv_bad
     .u8 0x83, 0xe8, 0x57  // sub eax, 0x57
     ret
@@ -3744,12 +3754,12 @@ hv_bad:
     mov eax, 0x10
     ret
 emit_utf8: // 将 rax 码点编码为 UTF-8 字节
-    .u8 0x48, 0x83, 0xf8, 0x7f  // cmp rax, 0x7f
+    cmp rax, 0x7f
     ja short eu2
     call emit_byte
     ret
 eu2:
-    .u8 0x48, 0x81, 0xf8, 0xff, 0x07, 0x00, 0x00  // cmp rax, 0x7ff
+    cmp rax, 0x7ff
     ja short eu3
     mov r9, rax
     mov r8, rax
@@ -3764,7 +3774,7 @@ eu2:
     call emit_byte
     ret
 eu3:
-    .u8 0x48, 0x81, 0xf8, 0xff, 0xff, 0x00, 0x00  // cmp rax, 0xffff
+    cmp rax, 0xffff
     ja short eu4
     mov r9, rax
     mov r8, rax
@@ -3818,25 +3828,25 @@ parse_rstr_directive:
     push rbp
     push r14
     push r15
-    .u8 0x48, 0x83, 0x3c, 0x25, 0x00, 0x03, 0x61, 0x00, 0x10  // cmp qword [0x610300], 0x10
+    cmp qword [0x610300], 0x10
     jne die
     mov r12, [0x610310]
     mov r13, [0x610318]
     .u8 0x31, 0xdb  // xor ebx, ebx
     movzx eax, byte [r12]
-    .u8 0x3c, 0x22  // cmp al, 0x22
+    cmp al, 0x22
     je short prs_n0
 prs_hash:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae die
     movzx eax, byte [r12]
-    .u8 0x3c, 0x23  // cmp al, 0x23
+    cmp al, 0x23
     jne short prs_after
     .u8 0x49, 0xff, 0xc4  // inc r12
     .u8 0x48, 0xff, 0xc3  // inc rbx
     jmp short prs_hash
 prs_after:
-    .u8 0x3c, 0x22  // cmp al, 0x22
+    cmp al, 0x22
     jne die
     .u8 0x49, 0xff, 0xc4  // inc r12
     mov rdx, r13
@@ -3849,11 +3859,11 @@ prs_n0:
     .u8 0x48, 0xff, 0xca  // dec rdx
 prs_check:
     movzx eax, byte [rdx]
-    .u8 0x3c, 0x22  // cmp al, 0x22
+    cmp al, 0x22
     jne die
     mov r13, rdx
 prs_emit:
-    .u8 0x4d, 0x39, 0xec  // cmp r12, r13
+    cmp r12, r13
     jae prs_done
     movzx eax, byte [r12]
     call emit_byte
@@ -3862,9 +3872,9 @@ prs_emit:
 prs_done:
     call tok_advance
     mov rax, [0x610300]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short prs_ret
-    .u8 0x48, 0x83, 0xf8, 0x00  // cmp rax, 0x0
+    cmp rax, 0x0
     jne die
 prs_ret:
     pop r15
@@ -3882,19 +3892,19 @@ act_push: // 编码 push（寄存器/立即数/内存）
     mov rdi, r12
     call parse_operand
     mov rax, [r12]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short push_reg
-    .u8 0x48, 0x83, 0xf8, 0x02  // cmp rax, 0x2
+    cmp rax, 0x2
     je push_imm
-    .u8 0x48, 0x83, 0xf8, 0x03  // cmp rax, 0x3
+    cmp rax, 0x3
     je push_mem
     jmp die
 // push 寄存器：50+rd，16 位加 0x66
 push_reg:
     mov r13, [r12 + 0x8]
-    .u8 0x49, 0x83, 0xfd, 0x08  // cmp r13, 0x8
+    cmp r13, 0x8
     je short push_reg_ok
-    .u8 0x49, 0x83, 0xfd, 0x02  // cmp r13, 0x2
+    cmp r13, 0x2
     jne die
 push_reg_ok:
     mov rdi, r13
@@ -3913,12 +3923,12 @@ push_reg_ok:
     jmp push_done
 // push 立即数：有符号 8 位内用 6A，否则 68 imm32
 push_imm:
-    .u8 0x49, 0x83, 0x7c, 0x24, 0x58, 0x00  // cmp qword [r12 + 0x58], 0x0
+    cmp qword [r12 + 0x58], 0x0
     jne push_imm32
     mov rdi, [r12 + 0x30]
-    .u8 0x48, 0x83, 0xff, 0x7f  // cmp rdi, 0x7f
+    cmp rdi, 0x7f
     jg push_imm32
-    .u8 0x48, 0x83, 0xff, 0x80  // cmp rdi, 0xffffffffffffff80
+    cmp rdi, 0xffffffffffffff80
     jl push_imm32
     mov rax, 0x6a
     call emit_byte
@@ -3938,11 +3948,11 @@ push_imm32:
 // push 内存：FF /6，支持 qword/word
 push_mem:
     mov r13, [r12 + 0x8]
-    .u8 0x49, 0x83, 0xfd, 0x08  // cmp r13, 0x8
+    cmp r13, 0x8
     je short push_mem_ok
-    .u8 0x49, 0x83, 0xfd, 0x02  // cmp r13, 0x2
+    cmp r13, 0x2
     je short push_mem_ok
-    .u8 0x49, 0x83, 0xfd, 0x00  // cmp r13, 0x0
+    cmp r13, 0x0
     jne die
     mov r13, 0x8
 push_mem_ok:
@@ -3973,17 +3983,17 @@ act_pop: // 编码 pop（寄存器/内存）
     mov rdi, r12
     call parse_operand
     mov rax, [r12]
-    .u8 0x48, 0x83, 0xf8, 0x01  // cmp rax, 0x1
+    cmp rax, 0x1
     je short pop_reg
-    .u8 0x48, 0x83, 0xf8, 0x03  // cmp rax, 0x3
+    cmp rax, 0x3
     je pop_mem
     jmp die
 // pop 寄存器：58+rd，16 位加 0x66
 pop_reg:
     mov r13, [r12 + 0x8]
-    .u8 0x49, 0x83, 0xfd, 0x08  // cmp r13, 0x8
+    cmp r13, 0x8
     je short pop_reg_ok
-    .u8 0x49, 0x83, 0xfd, 0x02  // cmp r13, 0x2
+    cmp r13, 0x2
     jne die
 pop_reg_ok:
     mov rdi, r13
@@ -4003,11 +4013,11 @@ pop_reg_ok:
 // pop 内存：8F /0，支持 qword/word
 pop_mem:
     mov r13, [r12 + 0x8]
-    .u8 0x49, 0x83, 0xfd, 0x08  // cmp r13, 0x8
+    cmp r13, 0x8
     je short pop_mem_ok
-    .u8 0x49, 0x83, 0xfd, 0x02  // cmp r13, 0x2
+    cmp r13, 0x2
     je short pop_mem_ok
-    .u8 0x49, 0x83, 0xfd, 0x00  // cmp r13, 0x0
+    cmp r13, 0x0
     jne die
     mov r13, 0x8
 pop_mem_ok:
@@ -4031,6 +4041,658 @@ pop_done:
     pop r12
     ret
 
+act_cmp: // 编码 cmp（寄存器/内存/立即数）
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, 0x610180
+    mov r13, 0x610200
+    call parse_two_operands
+    mov rax, [r12]
+    cmp rax, 0x1
+    je cmp_op1_reg
+    cmp rax, 0x3
+    je cmp_op1_mem
+    jmp die
+cmp_op1_reg:
+    mov rax, [r13]
+    cmp rax, 0x1
+    je cmp_reg_reg
+    cmp rax, 0x2
+    je cmp_reg_imm
+    cmp rax, 0x3
+    je cmp_reg_mem
+    jmp die
+cmp_op1_mem:
+    mov rax, [r13]
+    cmp rax, 0x1
+    je cmp_mem_reg
+    cmp rax, 0x2
+    je cmp_mem_imm
+    jmp die
+// cmp reg, reg：38/39 /r（op1 为 r/m，op2 为 reg）
+cmp_reg_reg:
+    mov r14, [r12 + 0x8]
+    mov rax, [r13 + 0x8]
+    cmp rax, r14
+    jne die
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x4d, 0x31, 0xff  // xor r15, r15
+    cmp r14, 0x1
+    jne short cmp_rr_force_done
+    mov rdi, [r12 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+    test r15, r15
+    jne short cmp_rr_force_done
+    mov rdi, [r13 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+cmp_rr_force_done:
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short cmp_rr_w0
+    mov rdi, 0x1
+cmp_rr_w0:
+    mov rsi, [r13 + 0x10]
+    mov rdx, 0x10
+    mov rcx, [r12 + 0x10]
+    mov r8, r15
+    call emit_rex
+    mov rax, 0x39
+    cmp r14, 0x1
+    jne short cmp_rr_op
+    mov rax, 0x38
+cmp_rr_op:
+    call emit_byte
+    mov rax, [r13 + 0x10]
+    .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
+    .u8 0x48, 0xc1, 0xe0, 0x03  // shl rax, 0x3
+    mov rcx, [r12 + 0x10]
+    .u8 0x48, 0x83, 0xe1, 0x07  // and rcx, 0x7
+    .u8 0x48, 0x09, 0xc8  // or rax, rcx
+    .u8 0x48, 0x0d, 0xc0, 0x00, 0x00, 0x00  // or rax, 0xc0
+    call emit_byte
+    jmp binop_done
+// cmp reg, mem：3A/3B /r（op1 为 reg，op2 为内存）
+cmp_reg_mem:
+    mov r14, [r12 + 0x8]
+    mov rax, [r13 + 0x8]
+    test rax, rax
+    je short cmp_rm_szok
+    cmp rax, r14
+    jne die
+cmp_rm_szok:
+    mov rdi, r13
+    call emit_mem_prefix
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x4d, 0x31, 0xff  // xor r15, r15
+    cmp r14, 0x1
+    jne short cmp_rm_force_done
+    mov rdi, [r12 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+cmp_rm_force_done:
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short cmp_rm_w0
+    mov rdi, 0x1
+cmp_rm_w0:
+    mov rsi, [r12 + 0x10]
+    mov rdx, r13
+    mov rcx, r15
+    call emit_rex_mem
+    mov rax, 0x3b
+    cmp r14, 0x1
+    jne short cmp_rm_op
+    mov rax, 0x3a
+cmp_rm_op:
+    call emit_byte
+    mov rax, [r12 + 0x10]
+    mov [0x610040], rax
+    mov qword [0x610048], 0x0
+    mov rdi, r13
+    call emit_mem_operand
+    jmp binop_done
+// cmp mem, reg：38/39 /r（op1 为内存，op2 为 reg）
+cmp_mem_reg:
+    mov r14, [r13 + 0x8]
+    mov rax, [r12 + 0x8]
+    test rax, rax
+    je short cmp_mr_szok
+    cmp rax, r14
+    jne die
+cmp_mr_szok:
+    mov rdi, r12
+    call emit_mem_prefix
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x4d, 0x31, 0xff  // xor r15, r15
+    cmp r14, 0x1
+    jne short cmp_mr_force_done
+    mov rdi, [r13 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+cmp_mr_force_done:
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short cmp_mr_w0
+    mov rdi, 0x1
+cmp_mr_w0:
+    mov rsi, [r13 + 0x10]
+    mov rdx, r12
+    mov rcx, r15
+    call emit_rex_mem
+    mov rax, 0x39
+    cmp r14, 0x1
+    jne short cmp_mr_op
+    mov rax, 0x38
+cmp_mr_op:
+    call emit_byte
+    mov rax, [r13 + 0x10]
+    mov [0x610040], rax
+    mov qword [0x610048], 0x0
+    mov rdi, r12
+    call emit_mem_operand
+    jmp binop_done
+// cmp reg, imm：AL 用 3C，其余 8 位用 80 /7；16/32/64 位按符号 8 位选 83/81
+cmp_reg_imm:
+    mov r14, [r12 + 0x8]
+    cmp r14, 0x1
+    je cmp_ri_byte
+    cmp r14, 0x2
+    je cmp_ri_wide
+    cmp r14, 0x4
+    je cmp_ri_wide
+    cmp r14, 0x8
+    je cmp_ri_wide
+    jmp die
+cmp_ri_byte:
+    mov rax, [r12 + 0x10]
+    test rax, rax
+    jne short cmp_ri_byte_rm
+    mov rax, 0x3c
+    call emit_byte
+    mov rdi, r13
+    mov rsi, 0x1
+    mov rdx, 0x4
+    call emit_imm_or_fix
+    jmp binop_done
+cmp_ri_byte_rm:
+    mov rdi, [r12 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    mov rsi, 0x7
+    mov rdx, 0x10
+    mov rcx, [r12 + 0x10]
+    mov r8, r15
+    call emit_rex
+    mov rax, 0x80
+    call emit_byte
+    mov rax, [r12 + 0x10]
+    .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
+    .u8 0x48, 0x0d, 0xf8, 0x00, 0x00, 0x00  // or rax, 0xf8
+    call emit_byte
+    mov rdi, r13
+    mov rsi, 0x1
+    mov rdx, 0x4
+    call emit_imm_or_fix
+    jmp binop_done
+cmp_ri_wide:
+    cmp qword [r13 + 0x58], 0x0
+    jne cmp_ri_full
+    mov rdi, [r13 + 0x30]
+    cmp rdi, 0x7f
+    jg cmp_ri_full
+    cmp rdi, 0xffffffffffffff80
+    jl cmp_ri_full
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short cmp_ri8_w0
+    mov rdi, 0x1
+cmp_ri8_w0:
+    mov rsi, 0x7
+    mov rdx, 0x10
+    mov rcx, [r12 + 0x10]
+    .u8 0x4d, 0x31, 0xc0  // xor r8, r8
+    call emit_rex
+    mov rax, 0x83
+    call emit_byte
+    mov rax, [r12 + 0x10]
+    .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
+    .u8 0x48, 0x0d, 0xf8, 0x00, 0x00, 0x00  // or rax, 0xf8
+    call emit_byte
+    mov rdi, r13
+    mov rsi, 0x1
+    mov rdx, 0x4
+    call emit_imm_or_fix
+    jmp binop_done
+cmp_ri_full:
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short cmp_rif_w0
+    mov rdi, 0x1
+cmp_rif_w0:
+    mov rsi, 0x7
+    mov rdx, 0x10
+    mov rcx, [r12 + 0x10]
+    .u8 0x4d, 0x31, 0xc0  // xor r8, r8
+    call emit_rex
+    mov rax, 0x81
+    call emit_byte
+    mov rax, [r12 + 0x10]
+    .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
+    .u8 0x48, 0x0d, 0xf8, 0x00, 0x00, 0x00  // or rax, 0xf8
+    call emit_byte
+    mov rsi, 0x4
+    mov rdx, 0x6
+    cmp r14, 0x2
+    jne short cmp_rif_emit
+    mov rsi, 0x2
+    mov rdx, 0x5
+cmp_rif_emit:
+    mov rdi, r13
+    call emit_imm_or_fix
+    jmp binop_done
+// cmp mem, imm：需显式大小前缀；8 位用 80 /7，16/32/64 位按符号 8 位选 83/81
+cmp_mem_imm:
+    mov r14, [r12 + 0x8]
+    cmp r14, 0x1
+    je cmp_mi_byte
+    cmp r14, 0x2
+    je cmp_mi_wide
+    cmp r14, 0x4
+    je cmp_mi_wide
+    cmp r14, 0x8
+    je cmp_mi_wide
+    jmp die
+cmp_mi_byte:
+    mov rdi, r12
+    call emit_mem_prefix
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    mov rsi, 0x7
+    mov rdx, r12
+    .u8 0x48, 0x31, 0xc9  // xor rcx, rcx
+    call emit_rex_mem
+    mov rax, 0x80
+    call emit_byte
+    mov qword [0x610040], 0x7
+    mov qword [0x610048], 0x1
+    mov rdi, r12
+    call emit_mem_operand
+    mov qword [0x610048], 0x0
+    mov rdi, r13
+    mov rsi, 0x1
+    mov rdx, 0x4
+    call emit_imm_or_fix
+    jmp binop_done
+cmp_mi_wide:
+    cmp qword [r13 + 0x58], 0x0
+    jne cmp_mi_full
+    mov rdi, [r13 + 0x30]
+    cmp rdi, 0x7f
+    jg cmp_mi_full
+    cmp rdi, 0xffffffffffffff80
+    jl cmp_mi_full
+    mov rdi, r12
+    call emit_mem_prefix
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short cmp_mi8_w0
+    mov rdi, 0x1
+cmp_mi8_w0:
+    mov rsi, 0x7
+    mov rdx, r12
+    .u8 0x48, 0x31, 0xc9  // xor rcx, rcx
+    call emit_rex_mem
+    mov rax, 0x83
+    call emit_byte
+    mov qword [0x610040], 0x7
+    mov qword [0x610048], 0x1
+    mov rdi, r12
+    call emit_mem_operand
+    mov qword [0x610048], 0x0
+    mov rdi, r13
+    mov rsi, 0x1
+    mov rdx, 0x4
+    call emit_imm_or_fix
+    jmp binop_done
+cmp_mi_full:
+    mov rdi, r12
+    call emit_mem_prefix
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short cmp_mif_w0
+    mov rdi, 0x1
+cmp_mif_w0:
+    mov rsi, 0x7
+    mov rdx, r12
+    .u8 0x48, 0x31, 0xc9  // xor rcx, rcx
+    call emit_rex_mem
+    mov rax, 0x81
+    call emit_byte
+    mov qword [0x610040], 0x7
+    mov rsi, 0x4
+    cmp r14, 0x2
+    jne short cmp_mif_tail
+    mov rsi, 0x2
+cmp_mif_tail:
+    mov [0x610048], rsi
+    mov rdi, r12
+    call emit_mem_operand
+    mov qword [0x610048], 0x0
+    mov rsi, 0x4
+    mov rdx, 0x6
+    cmp r14, 0x2
+    jne short cmp_mif_emit
+    mov rsi, 0x2
+    mov rdx, 0x5
+cmp_mif_emit:
+    mov rdi, r13
+    call emit_imm_or_fix
+    jmp binop_done
+
+act_test: // 编码 test（寄存器/内存/立即数）
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, 0x610180
+    mov r13, 0x610200
+    call parse_two_operands
+    mov rax, [r12]
+    cmp rax, 0x1
+    je test_op1_reg
+    cmp rax, 0x3
+    je test_op1_mem
+    jmp die
+test_op1_reg:
+    mov rax, [r13]
+    cmp rax, 0x1
+    je test_reg_reg
+    cmp rax, 0x2
+    je test_reg_imm
+    cmp rax, 0x3
+    je test_reg_mem
+    jmp die
+test_op1_mem:
+    mov rax, [r13]
+    cmp rax, 0x1
+    je test_mem_reg
+    cmp rax, 0x2
+    je test_mem_imm
+    jmp die
+// test reg, reg：84/85 /r（op1 为 r/m，op2 为 reg）
+test_reg_reg:
+    mov r14, [r12 + 0x8]
+    mov rax, [r13 + 0x8]
+    cmp rax, r14
+    jne die
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x4d, 0x31, 0xff  // xor r15, r15
+    cmp r14, 0x1
+    jne short test_rr_force_done
+    mov rdi, [r12 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+    test r15, r15
+    jne short test_rr_force_done
+    mov rdi, [r13 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+test_rr_force_done:
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short test_rr_w0
+    mov rdi, 0x1
+test_rr_w0:
+    mov rsi, [r13 + 0x10]
+    mov rdx, 0x10
+    mov rcx, [r12 + 0x10]
+    mov r8, r15
+    call emit_rex
+    mov rax, 0x85
+    cmp r14, 0x1
+    jne short test_rr_op
+    mov rax, 0x84
+test_rr_op:
+    call emit_byte
+    mov rax, [r13 + 0x10]
+    .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
+    .u8 0x48, 0xc1, 0xe0, 0x03  // shl rax, 0x3
+    mov rcx, [r12 + 0x10]
+    .u8 0x48, 0x83, 0xe1, 0x07  // and rcx, 0x7
+    .u8 0x48, 0x09, 0xc8  // or rax, rcx
+    .u8 0x48, 0x0d, 0xc0, 0x00, 0x00, 0x00  // or rax, 0xc0
+    call emit_byte
+    jmp binop_done
+// test reg, mem：84/85 /r（op1 为 reg，op2 为内存）
+test_reg_mem:
+    mov r14, [r12 + 0x8]
+    mov rax, [r13 + 0x8]
+    test rax, rax
+    je short test_rm_szok
+    cmp rax, r14
+    jne die
+test_rm_szok:
+    mov rdi, r13
+    call emit_mem_prefix
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x4d, 0x31, 0xff  // xor r15, r15
+    cmp r14, 0x1
+    jne short test_rm_force_done
+    mov rdi, [r12 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+test_rm_force_done:
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short test_rm_w0
+    mov rdi, 0x1
+test_rm_w0:
+    mov rsi, [r12 + 0x10]
+    mov rdx, r13
+    mov rcx, r15
+    call emit_rex_mem
+    mov rax, 0x85
+    cmp r14, 0x1
+    jne short test_rm_op
+    mov rax, 0x84
+test_rm_op:
+    call emit_byte
+    mov rax, [r12 + 0x10]
+    mov [0x610040], rax
+    mov qword [0x610048], 0x0
+    mov rdi, r13
+    call emit_mem_operand
+    jmp binop_done
+// test mem, reg：84/85 /r（op1 为内存，op2 为 reg）
+test_mem_reg:
+    mov r14, [r13 + 0x8]
+    mov rax, [r12 + 0x8]
+    test rax, rax
+    je short test_mr_szok
+    cmp rax, r14
+    jne die
+test_mr_szok:
+    mov rdi, r12
+    call emit_mem_prefix
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x4d, 0x31, 0xff  // xor r15, r15
+    cmp r14, 0x1
+    jne short test_mr_force_done
+    mov rdi, [r13 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+test_mr_force_done:
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short test_mr_w0
+    mov rdi, 0x1
+test_mr_w0:
+    mov rsi, [r13 + 0x10]
+    mov rdx, r12
+    mov rcx, r15
+    call emit_rex_mem
+    mov rax, 0x85
+    cmp r14, 0x1
+    jne short test_mr_op
+    mov rax, 0x84
+test_mr_op:
+    call emit_byte
+    mov rax, [r13 + 0x10]
+    mov [0x610040], rax
+    mov qword [0x610048], 0x0
+    mov rdi, r12
+    call emit_mem_operand
+    jmp binop_done
+// test reg, imm：8 位用 F6 /0，16/32/64 位用 F7 /0
+test_reg_imm:
+    mov r14, [r12 + 0x8]
+    cmp r14, 0x1
+    je short test_ri_szok
+    cmp r14, 0x2
+    je short test_ri_szok
+    cmp r14, 0x4
+    je short test_ri_szok
+    cmp r14, 0x8
+    jne die
+test_ri_szok:
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x4d, 0x31, 0xff  // xor r15, r15
+    cmp r14, 0x1
+    jne short test_ri_force_done
+    mov rdi, [r12 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+test_ri_force_done:
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short test_ri_w0
+    mov rdi, 0x1
+test_ri_w0:
+    .u8 0x48, 0x31, 0xf6  // xor rsi, rsi
+    mov rdx, 0x10
+    mov rcx, [r12 + 0x10]
+    mov r8, r15
+    call emit_rex
+    mov rax, 0xf7
+    cmp r14, 0x1
+    jne short test_ri_op
+    mov rax, 0xf6
+test_ri_op:
+    call emit_byte
+    mov rax, [r12 + 0x10]
+    .u8 0x48, 0x83, 0xe0, 0x07  // and rax, 0x7
+    .u8 0x48, 0x0d, 0xc0, 0x00, 0x00, 0x00  // or rax, 0xc0
+    call emit_byte
+    mov rsi, 0x4
+    mov rdx, 0x6
+    cmp r14, 0x1
+    jne short test_ri_k2
+    mov rsi, 0x1
+    mov rdx, 0x4
+    jmp short test_ri_emit
+test_ri_k2:
+    cmp r14, 0x2
+    jne short test_ri_emit
+    mov rsi, 0x2
+    mov rdx, 0x5
+test_ri_emit:
+    mov rdi, r13
+    call emit_imm_or_fix
+    jmp binop_done
+// test mem, imm：需显式大小前缀
+test_mem_imm:
+    mov r14, [r12 + 0x8]
+    cmp r14, 0x1
+    je short test_mi_szok
+    cmp r14, 0x2
+    je short test_mi_szok
+    cmp r14, 0x4
+    je short test_mi_szok
+    cmp r14, 0x8
+    jne die
+test_mi_szok:
+    mov rdi, r12
+    call emit_mem_prefix
+    mov rdi, r14
+    call emit_prefix66_if_word
+    .u8 0x48, 0x31, 0xff  // xor rdi, rdi
+    cmp r14, 0x8
+    jne short test_mi_w0
+    mov rdi, 0x1
+test_mi_w0:
+    .u8 0x48, 0x31, 0xf6  // xor rsi, rsi
+    mov rdx, r12
+    .u8 0x48, 0x31, 0xc9  // xor rcx, rcx
+    call emit_rex_mem
+    mov rax, 0xf7
+    cmp r14, 0x1
+    jne short test_mi_op
+    mov rax, 0xf6
+test_mi_op:
+    call emit_byte
+    mov qword [0x610040], 0x0
+    mov rsi, 0x4
+    cmp r14, 0x1
+    jne short test_mi_tail2
+    mov rsi, 0x1
+    jmp short test_mi_tail_set
+test_mi_tail2:
+    cmp r14, 0x2
+    jne short test_mi_tail_set
+    mov rsi, 0x2
+test_mi_tail_set:
+    mov [0x610048], rsi
+    mov rdi, r12
+    call emit_mem_operand
+    mov qword [0x610048], 0x0
+    mov rsi, 0x4
+    mov rdx, 0x6
+    cmp r14, 0x1
+    jne short test_mi_k2
+    mov rsi, 0x1
+    mov rdx, 0x4
+    jmp short test_mi_emit
+test_mi_k2:
+    cmp r14, 0x2
+    jne short test_mi_emit
+    mov rsi, 0x2
+    mov rdx, 0x5
+test_mi_emit:
+    mov rdi, r13
+    call emit_imm_or_fix
+    jmp binop_done
+
+binop_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
 // ---- 自动机数据表 ----
 char_class: // 词法字符分类表（256 字节）
     .u8 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00, 0x01, 0x00, 0x00
@@ -4234,6 +4896,10 @@ instr_table: // 指令表：名称8+长度+action+param
     .u64 4, 6, 0
     .u8 0x70, 0x6f, 0x70, 0x00, 0x00, 0x00, 0x00, 0x00
     .u64 3, 7, 0
+    .u8 0x63, 0x6d, 0x70, 0x00, 0x00, 0x00, 0x00, 0x00
+    .u64 3, 8, 0
+    .u8 0x74, 0x65, 0x73, 0x74, 0x00, 0x00, 0x00, 0x00
+    .u64 4, 9, 0
     .u8 0,0,0,0,0,0,0,0
     .u64 0,0,0
 
