@@ -38,9 +38,9 @@ main_loop:
     mov edx, 0x8
     call print_stdout
     call read_line
-    cmp rax, 0xffffffffffffffff
+    cmp rax, -1
     je short exit0
-    cmp rax, 0xfffffffffffffffe
+    cmp rax, -2
     je short main_loop
     mov rdi, rax
     call handle_line
@@ -66,7 +66,7 @@ L_write_all_ok:
     xor eax, eax
     ret
 L_write_all_fail:
-    mov rax, 0xffffffffffffffff
+    mov rax, -1
     ret
 
 print_stdout:
@@ -113,10 +113,10 @@ L_read_line_ret:
 L_read_line_eof:
     test r9, r9
     jne short L_read_line_ret
-    mov rax, 0xffffffffffffffff
+    mov rax, -1
     ret
 L_read_line_err:
-    mov rax, 0xfffffffffffffffe
+    mov rax, -2
     ret
 L_read_line_drain:
 L_read_line_toolong:
@@ -130,7 +130,7 @@ L_read_line_toolong:
     .u64 0x0a00520020253c80  // cmp BYTE PTR ds:0x520020,0xa
     jne short L_read_line_drain
 L_read_line_drain_done:
-    mov rax, 0xfffffffffffffffe
+    mov rax, -2
     ret
 
 skip_ws:
