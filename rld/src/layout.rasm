@@ -1,0 +1,62 @@
+// rld 模块：输出布局计算与对象镜像拷贝
+    .include "defs.rasmh"
+
+    .export layout_images, copy_images
+    .extern die, memcpy_rcx
+
+layout_images:
+    push rbx
+    push r12
+    mov rax, 0x0
+    cmp qword [S_MODE], 0x0
+    je short li_cur_ok
+    mov rax, 0x78
+    mov qword [S_LINKBASE], 0x400000
+li_cur_ok:
+    mov [S_CURSOR], rax
+    xor r12, r12
+li_loop:
+    cmp r12, [S_OBJCOUNT]
+    jae li_done
+    mov rbx, r12
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov rax, [S_CURSOR]
+    mov [rbx + OBF_PLACE], rax
+    add rax, [rbx + OBF_IMAGESIZE]
+    jb die
+    cmp rax, OUTBUF_LIMIT
+    ja die
+    mov [S_CURSOR], rax
+    inc r12
+    jmp li_loop
+li_done:
+    mov rax, [S_CURSOR]
+    mov [S_OUTSIZE], rax
+    cmp rax, OUTBUF_LIMIT
+    ja die
+    pop r12
+    pop rbx
+    ret
+
+copy_images:
+    push rbx
+    push r12
+    xor r12, r12
+ci_loop:
+    cmp r12, [S_OBJCOUNT]
+    jae ci_done
+    mov rbx, r12
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov rsi, [rbx + OBF_IMAGEPTR]
+    mov rdi, OUTBUF
+    add rdi, [rbx + OBF_PLACE]
+    mov rcx, [rbx + OBF_IMAGESIZE]
+    call memcpy_rcx
+    inc r12
+    jmp ci_loop
+ci_done:
+    pop r12
+    pop rbx
+    ret

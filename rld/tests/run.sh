@@ -1,0 +1,85 @@
+#!/bin/sh
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+TMP=${TMPDIR:-/tmp}/rld-tests-$$
+mkdir -p "$TMP"
+trap 'rm -rf "$TMP"' EXIT
+
+RASM="$ROOT/rasm/rasm"
+RLD="$ROOT/rld/rld"
+TESTS="$ROOT/rld/tests"
+
+assemble() {
+    "$RASM" "$TESTS/$1.rasm" "$TMP/$1.obj"
+}
+
+extract_raw() {
+    "$RASM" "$TESTS/$1.rasm" "$TMP/$1_wrap.obj"
+    "$RLD" raw "$TMP/$1.obj" "$TMP/$1_wrap.obj"
+}
+
+expect_error() {
+    label=$1
+    shift
+    if "$@" >"$TMP/error.out" 2>&1; then
+        echo "FAIL: $label" >&2
+        exit 1
+    fi
+}
+
+expect_status() {
+    label=$1
+    want=$2
+    bin=$3
+    set +e
+    "$bin"
+    got=$?
+    set -e
+    if [ "$got" -ne "$want" ]; then
+        echo "FAIL: $label (got $got, want $want)" >&2
+        exit 1
+    fi
+}
+
+for name in expected_pair_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw \
+            raw_bad_addr raw_dup_sym raw_overlap; do
+    extract_raw "$name"
+done
+
+for name in obj_a obj_b obj_default_entry obj_entry obj_elf_abs obj_reloc; do
+    assemble "$name"
+done
+
+"$RLD" raw "$TMP/pair.raw" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+cmp "$TMP/pair.raw" "$TMP/expected_pair_raw.obj"
+
+"$RLD" raw "$TMP/default.raw" "$TMP/obj_default_entry.obj"
+cmp "$TMP/default.raw" "$TMP/expected_default_raw.obj"
+
+"$RLD" raw "$TMP/elf_abs.raw" "$TMP/obj_elf_abs.obj"
+cmp "$TMP/elf_abs.raw" "$TMP/expected_elf_abs_raw.obj"
+
+"$RLD" raw "$TMP/reloc.raw" "$TMP/obj_reloc.obj"
+cmp "$TMP/reloc.raw" "$TMP/expected_reloc_raw.obj"
+
+"$RLD" elf "$TMP/pair.elf" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+"$RLD" elf "$TMP/default.elf" "$TMP/obj_default_entry.obj"
+"$RLD" elf "$TMP/elf_abs.elf" "$TMP/obj_elf_abs.obj"
+"$RLD" elf --entry my_entry "$TMP/entry.elf" "$TMP/obj_entry.obj"
+chmod +x "$TMP/pair.elf" "$TMP/default.elf" "$TMP/elf_abs.elf" "$TMP/entry.elf"
+
+expect_status "pair elf" 42 "$TMP/pair.elf"
+expect_status "default entry elf" 7 "$TMP/default.elf"
+expect_status "elf base absolute reloc" 77 "$TMP/elf_abs.elf"
+expect_status "custom entry elf" 5 "$TMP/entry.elf"
+
+expect_error "missing default entry" "$RLD" elf "$TMP/noentry.elf" "$TMP/obj_entry.obj"
+expect_error "raw with --entry" "$RLD" raw --entry my_entry "$TMP/noentry.bin" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+expect_error "undefined symbol" "$RLD" elf "$TMP/undef.elf" "$TMP/obj_a.obj"
+expect_error "duplicate global symbol" "$RLD" elf "$TMP/dup.elf" "$TMP/obj_b.obj" "$TMP/obj_b.obj"
+expect_error "address jump" "$RLD" raw "$TMP/bad_addr.bin" "$TMP/raw_bad_addr.obj"
+expect_error "duplicate local export" "$RLD" raw "$TMP/dup_sym.bin" "$TMP/raw_dup_sym.obj"
+expect_error "overlapping reloc" "$RLD" raw "$TMP/overlap.bin" "$TMP/raw_overlap.obj"
+
+echo "rld tests: ok"

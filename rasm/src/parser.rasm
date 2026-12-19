@@ -1,0 +1,190 @@
+// ---- 语句、行与两趟主循环 ----
+    .include "defs.rasmh"
+
+    .export pass1
+    .extern die, lex_init, tok_advance, lookup_cur_table, define_symbol_cur
+    .extern parse_directive_entry
+    .extern act_twoop, act_branch, act_call, act_ret, act_syscall, act_sysret, act_cpuid
+    .extern act_push, act_pop, act_cmp, act_test, act_alu, act_one, act_imul, act_shift
+    .extern directive_table, instr_table
+
+parse_statement: // 按表分派数据指令与汇编指令
+    cmp qword [0x610300], 0x2
+    jne die
+    lea rdi, [rel directive_table]
+    call lookup_cur_table
+    test rax, rax
+    jne ps_directive
+    lea rdi, [rel instr_table]
+    call lookup_cur_table
+    test rax, rax
+    je die
+    mov r14, [rax + 0x18]
+    mov rax, [rax + 0x10]
+    cmp rax, 0x0
+    je ps_two
+    cmp rax, 0x1
+    je ps_branch
+    cmp rax, 0x2
+    je ps_call
+    cmp rax, 0x3
+    je ps_ret
+    cmp rax, 0x4
+    je ps_syscall
+    cmp rax, 0x5
+    je ps_sysret
+    cmp rax, 0x6
+    je ps_push
+    cmp rax, 0x7
+    je ps_pop
+    cmp rax, 0x8
+    je ps_cmp
+    cmp rax, 0x9
+    je ps_test
+    cmp rax, 0xa
+    je ps_alu
+    cmp rax, 0xb
+    je ps_one
+    cmp rax, 0xc
+    je ps_imul
+    cmp rax, 0xd
+    je ps_shift
+    cmp rax, 0xe
+    je ps_cpuid
+    jmp die
+// 双操作数指令
+ps_two:
+    call tok_advance
+    jmp act_twoop
+ps_branch:
+    call tok_advance
+    jmp act_branch
+ps_call:
+    call tok_advance
+    jmp act_call
+ps_ret:
+    call tok_advance
+    jmp act_ret
+ps_syscall:
+    call tok_advance
+    jmp act_syscall
+ps_sysret:
+    call tok_advance
+    jmp act_sysret
+ps_cpuid:
+    call tok_advance
+    jmp act_cpuid
+ps_push:
+    call tok_advance
+    jmp act_push
+ps_pop:
+    call tok_advance
+    jmp act_pop
+ps_cmp:
+    call tok_advance
+    jmp act_cmp
+ps_test:
+    call tok_advance
+    jmp act_test
+ps_alu:
+    call tok_advance
+    jmp act_alu
+ps_one:
+    call tok_advance
+    jmp act_one
+ps_imul:
+    call tok_advance
+    jmp act_imul
+ps_shift:
+    call tok_advance
+    jmp act_shift
+ps_directive:
+    mov r14, [rax + 0x18]
+    call tok_advance
+    jmp parse_directive_entry
+parse_line: // 解析一行（严格 . 开头走汇编器指令）
+    cmp qword [0x610300], 0x2
+    jne short pl_stmt
+    mov rax, [0x610310]
+    cmp byte [rax], 0x2e
+    je short pl_directive
+    cmp qword [0x610320], 0x4
+    jne short pl_stmt
+    mov rax, [0x610318]
+    cmp rax, [0x610330]
+    jne short pl_stmt
+    call define_symbol_cur
+    call tok_advance
+    call tok_advance
+    mov rax, [0x610300]
+    cmp rax, 0x1
+    je short pl_done
+    cmp rax, 0x0
+    je short pl_done
+// 非点开头：标签定义或汇编语句
+pl_stmt:
+    call parse_statement
+    ret
+pl_directive:
+    lea rdi, [rel directive_table]
+    call lookup_cur_table
+    test rax, rax
+    je die
+    mov r14, [rax + 0x18]
+    call tok_advance
+    jmp parse_directive_entry
+pl_done:
+    ret
+pass1: // 第一趟：词法/语法解析、输出与修复记录
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov qword [0x610168], 0x0
+    mov qword [0x610100], 0x613000
+    mov qword [0x610050], 0xa20000
+    mov qword [0x6100f0], 0x0
+    call lex_init
+// 逐 token 解析；换行结束当前行，EOF 结束第一趟
+p1_loop:
+    mov rax, [0x610300]
+    cmp rax, 0x1
+    jne short p1_chk_eof
+    call tok_advance
+    jmp short p1_loop
+p1_chk_eof:
+    cmp rax, 0x0
+    je short p1_done
+    call parse_line
+    mov rax, [0x610300]
+    cmp rax, 0x1
+    je short p1_nl
+    cmp rax, 0x0
+    je short p1_done
+    jmp die
+p1_nl:
+    call tok_advance
+    jmp short p1_loop
+p1_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+store_patch: // 将值按小端写入指定宽度到目标地址
+    mov rcx, rdx
+// 按宽度循环写入值的小端字节
+sp_loop:
+    test rcx, rcx
+    je short sp_done
+    mov [rdi], sil
+    inc rdi
+    shr rsi, 0x8
+    dec rcx
+    jmp short sp_loop
+sp_done:
+    ret

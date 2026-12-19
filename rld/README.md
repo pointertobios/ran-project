@@ -17,6 +17,7 @@ ELF64 可执行文件或原始二进制镜像。目标文件格式规范见 [`OB
 - 输出路径之后的参数为按链接顺序排列的 `ROBJ` 目标文件。
 - 对象内所有地址均只是镜像区相对偏移；链接时按参数顺序直接拼接各对象镜像并回填重定位。
 - 输出基址由模式决定：`elf` 固定使用 `0x400000`，`raw` 使用 `0`。
+- ELF64 的 `p_filesz` 为输出文件大小，`p_memsz` 固定为 `0x720000`，映射 `0x400000`–`0xb20000` 的工作区。
 - 对象镜像之间不插入对齐填充；`raw` 模式下后一对象的地址从上个对象的末尾地址顺延。
 - 链接到 `elf` 时禁止 `.address` 导致的地址跳跃，导出符号值必须落在本对象镜像范围内。
 - 符号先在当前对象导出表中解析，再解析其他对象的 `GLOBAL` 导出符号；同一对象内重复导出名与
@@ -26,23 +27,53 @@ ELF64 可执行文件或原始二进制镜像。目标文件格式规范见 [`OB
   长度溢出与缓冲区上限。
 - 错误时向 stderr 输出 `rld: error` 并退出 1；参数不足或模式非法时输出 usage 并退出 1。
 
+## 模块划分
+
+- `src/rld.rasm`：入口、命令行参数解析与链接流程编排
+- `src/defs.rasmh`：内存布局、对象表字段、ROBJ 常量与重定位类型
+- `src/io.rasm`：对象文件读取与输出写出
+- `src/util.rasm`：范围检查、内存拷贝、字符串长度与名称比较
+- `src/object.rasm`：ROBJ 文件头、镜像区与导出表解析校验
+- `src/symbols.rasm`：符号重名检查、符号解析与入口解析
+- `src/reloc.rasm`：重定位宽度、范围/重叠检查与回填
+- `src/layout.rasm`：输出布局计算与镜像拷贝
+- `src/elf.rasm`：ELF64 文件头与程序头写出
+
 ## 构建
 
+各模块分别由 `rasm` 汇编为 ROBJ 对象，再由当前 `rld elf` 按下列顺序链接为可执行文件：
+
 ```sh
-./rasm/rasm rld/src/rld.rasm rld/rld
+./rasm/rasm rld/src/rld.rasm /tmp/rld_main.obj
+./rasm/rasm rld/src/io.rasm /tmp/rld_io.obj
+./rasm/rasm rld/src/util.rasm /tmp/rld_util.obj
+./rasm/rasm rld/src/object.rasm /tmp/rld_object.obj
+./rasm/rasm rld/src/symbols.rasm /tmp/rld_symbols.obj
+./rasm/rasm rld/src/reloc.rasm /tmp/rld_reloc.obj
+./rasm/rasm rld/src/layout.rasm /tmp/rld_layout.obj
+./rasm/rasm rld/src/elf.rasm /tmp/rld_elf.obj
+./rld/rld elf /tmp/rld.new /tmp/rld_main.obj /tmp/rld_io.obj /tmp/rld_util.obj \
+    /tmp/rld_object.obj /tmp/rld_symbols.obj /tmp/rld_reloc.obj /tmp/rld_layout.obj \
+    /tmp/rld_elf.obj
+cmp /tmp/rld.new rld/rld
 ```
 
-## 测试对象
+## 测试
 
-`tests/` 下的 `.rasm` 文件用于生成最小 `ROBJ` 测试输入与期望输出：
+```sh
+./rld/tests/run.sh
+```
 
-- `obj_a.rasm`、`obj_b.rasm`：跨对象 `R_PC32` 重定位、入口与 ELF 执行验证
-- `obj_reloc.rasm`：全部重定位类型与本地符号解析
-- `obj_default_entry.rasm`：默认入口 `_start` 与 ELF 基址 `0x400000`
-- `obj_abs.rasm`：绝对重定位、本地符号解析与多对象连续拼接
-- `obj_elf_abs.rasm`：ELF 基址 `0x400000` 下的绝对重定位执行验证
-- `obj_entry.rasm`：自定义入口符号 `--entry my_entry` 验证
-- `obj_bad_addr.rasm`：导出符号值超出镜像范围的非法对象，用于验证地址跳跃拒绝
-- `obj_dup_sym.rasm`：同对象重复导出符号的非法对象
-- `obj_overlap.rasm`：重定位字段地址重叠的非法对象
-- `expected_*.rasm`：对应的 raw 逐字节期望输出
+测试源码位于 `tests/`：
+
+- `obj_*.rasm`：真实 `rasm` 源码模块，直接由 `rasm` 汇编为 ROBJ 后供 `rld` 链接测试：
+  - `obj_a.rasm`、`obj_b.rasm`：跨对象 `R_PC32` 重定位、入口与 ELF 执行验证
+  - `obj_reloc.rasm`：全部重定位类型与本地符号解析
+  - `obj_default_entry.rasm`：默认入口 `_start`
+  - `obj_elf_abs.rasm`：ELF 基址 `0x400000` 下的绝对重定位执行验证
+  - `obj_entry.rasm`：自定义入口符号 `--entry my_entry` 验证
+- `expected_*_raw.rasm`：raw 期望镜像字面量，经 `rasm` 汇编后再由 `rld raw` 提取镜像用于逐字节比较
+- `raw_*.rasm`：非法 ROBJ 字面量生成源，经 `rasm` 汇编后再由 `rld raw` 提取出目标对象，用于验证：
+  - `raw_bad_addr.rasm`：导出符号值超出镜像范围（地址跳跃拒绝）
+  - `raw_dup_sym.rasm`：同对象重复导出符号
+  - `raw_overlap.rasm`：重定位字段地址重叠

@@ -21,5 +21,5 @@
 ## 构建
 
 ```sh
-./rasm/rasm texted/texted.rasm /tmp/texted.obj && ./rld/rld raw /tmp/texted.new /tmp/texted.obj && cmp /tmp/texted.new texted/texted
+./rasm/rasm texted/texted.rasm /tmp/texted.obj && ./rld/rld elf /tmp/texted.new /tmp/texted.obj && cmp /tmp/texted.new texted/texted
 ```

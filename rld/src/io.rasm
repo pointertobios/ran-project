@@ -1,0 +1,62 @@
+// rld 模块：文件写出与对象文件读取
+    .include "defs.rasmh"
+
+    .export write_all_fd, read_file
+    .extern die
+
+write_all_fd: // rdi=fd, rsi=buf, rdx=len
+    test rdx, rdx
+    je short waf_done
+waf_loop:
+    mov rax, 0x1
+    syscall
+    test rax, rax
+    js die
+    add rsi, rax
+    sub rdx, rax
+    jne waf_loop
+waf_done:
+    ret
+
+read_file: // rdi=path -> rax=file_ptr, rdx=size
+    push rbx
+    push r12
+    push r13
+    push r14
+    xor rsi, rsi
+    xor rdx, rdx
+    mov rax, 0x2
+    syscall
+    test rax, rax
+    js die
+    mov rbx, rax
+    mov r12, [S_ARENA]
+    mov r13, r12
+    mov r14, ARENA_LIMIT
+rf_loop:
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, r14
+    sub rdx, r13
+    test rdx, rdx
+    je die
+    xor rax, rax
+    syscall
+    test rax, rax
+    js die
+    je short rf_done
+    add r13, rax
+    jmp rf_loop
+rf_done:
+    mov rdi, rbx
+    mov rax, 0x3
+    syscall
+    mov rax, r12
+    mov rdx, r13
+    sub rdx, r12
+    mov [S_ARENA], r13
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret

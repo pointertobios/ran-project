@@ -1,0 +1,1048 @@
+// ---- 自动机前端：词法 DFA + token 流 + 两趟解析 ----
+    .include "defs.rasmh"
+
+    .export record_fixup, expr_term, lex_init, fits_s8, expr_parse
+    .export expr_div_pair, next_reg_lookup, cur_reg_lookup, validate_patch
+    .export lookup_cur_table, fixexpr_append_range, define_symbol_cur, tok_advance
+    .export fixexpr_append_char, expr_mul_pair, cur_prefix_value, fits_s32
+    .extern die, lookup_reg, char_class, lex_trans, punct_kind, digit_val
+
+lex_init: // 设置词法范围并预读当前/下一个 token
+    mov [0x610340], rdi
+    mov [0x610348], rsi
+    mov rdi, 0x610300
+    call lex_fill
+    mov rdi, 0x610320
+    call lex_fill
+    ret
+lex_fill: // 词法 DFA 解释循环（lex_trans 表驱动）
+    mov r8, rdi
+    mov r9, [0x610340]
+    mov r10, [0x610348]
+    mov qword [0x610350], 0x0
+// 以当前状态和字符类查 lex_trans，得到下一状态及动作
+lex_loop:
+    mov rax, [0x610350]
+    shl rax, 0x6
+    lea rcx, [rel lex_trans]
+    add rcx, rax
+    cmp r9, r10
+    jae short lex_eof_class
+    movzx rax, byte [r9]
+    lea rdx, [rel char_class]
+    movzx rax, byte [rdx + rax]
+    jmp short lex_have_class
+// 输入结束时使用专用字符类 0xc
+lex_eof_class:
+    mov rax, 0xc
+lex_have_class:
+    shl rax, 0x2
+    add rcx, rax
+    movzx rdx, byte [rcx]
+    mov [0x610350], rdx
+    movzx r11, byte [rcx + 0x1]
+    movzx rdx, byte [rcx + 0x2]
+    cmp r11, 0x0
+    je lex_act_cont
+    cmp r11, 0x1
+    je short lex_loop
+    cmp r11, 0x2
+    je lex_act_nl
+    cmp r11, 0x3
+    je lex_act_punct
+    cmp r11, 0x4
+    je lex_act_start_word
+    cmp r11, 0x5
+    je lex_act_word_cont
+    cmp r11, 0x6
+    je lex_act_word_emit
+    cmp r11, 0x7
+    je lex_act_start_num
+    cmp r11, 0x8
+    je lex_act_set_prefix
+    cmp r11, 0x9
+    je lex_act_num_append
+    cmp r11, 0xa
+    je lex_act_num_emit
+    cmp r11, 0xb
+    je lex_act_slash_start
+    cmp r11, 0xc
+    je lex_act_slash_emit
+    cmp r11, 0xd
+    je lex_act_eof
+    cmp r11, 0xf
+    je lex_act_string_start
+    cmp r11, 0x10
+    je lex_act_raw_start
+    jmp die
+// 普通字符：消费并保持当前状态
+lex_act_cont:
+    inc r9
+    jmp lex_loop
+// 换行：立即产出 T_NL token
+lex_act_nl:
+    mov rax, r9
+    inc r9
+    mov qword [r8], 0x1
+    mov qword [r8 + 0x8], 0x0
+    mov [r8 + 0x10], rax
+    mov [r8 + 0x18], r9
+    mov [0x610340], r9
+    mov qword [0x6100e0], 0x0
+    ret
+// 标点：查 punct_kind 得到 token 类型并产出
+lex_act_punct:
+    movzx rax, byte [r9]
+    lea rcx, [rel punct_kind]
+    movzx rdx, byte [rcx + rax]
+    test rdx, rdx
+    je die
+    mov rax, r9
+    inc r9
+    mov [r8], rdx
+    mov qword [r8 + 0x8], 0x0
+    mov [r8 + 0x10], rax
+    mov [r8 + 0x18], r9
+    mov [0x610340], r9
+    mov qword [0x6100e0], 0x0
+    ret
+// 标识符/指令词起始：记录起点并进入续字符状态
+lex_act_start_word:
+    mov [0x610358], r9
+    inc r9
+    jmp lex_loop
+// 标识符续字符：继续扫描
+lex_act_word_cont:
+    inc r9
+    jmp lex_loop
+// 标识符结束：产出 T_WORD token
+lex_act_word_emit:
+    mov rax, [0x610358]
+    mov qword [r8], 0x2
+    mov qword [r8 + 0x8], 0x0
+    mov [r8 + 0x10], rax
+    mov [r8 + 0x18], r9
+    mov [0x610340], r9
+    mov qword [0x6100e0], 0x0
+    mov rcx, r9
+    sub rcx, rax
+    cmp rcx, 0x5
+    jne short lwe_done
+    cmp byte [rax], 0x2e
+    jne short lwe_done
+    cmp byte [rax + 0x1], 0x72
+    jne short lwe_done
+    cmp byte [rax + 0x2], 0x73
+    jne short lwe_done
+    cmp byte [rax + 0x3], 0x74
+    jne short lwe_done
+    cmp byte [rax + 0x4], 0x72
+    jne short lwe_done
+    mov qword [0x6100e0], 0x1
+lwe_done:
+    ret
+// 数字起始：初始化累加值、位数上限和默认十进制基数
+lex_act_start_num:
+    movzx rax, byte [r9]
+    lea rcx, [rel digit_val]
+    movzx rax, byte [rcx + rax]
+    mov [0x610358], r9
+    mov [0x610360], rax
+    mov qword [0x610368], 0x1
+    mov qword [0x610370], 0xa
+    mov qword [0x610378], 0x14
+    inc r9
+    jmp lex_loop
+// 处理 0x/0b/0o 前缀：重置数字状态并设置基数与位数上限
+lex_act_set_prefix:
+    mov qword [0x610360], 0x0
+    mov qword [0x610368], 0x0
+    mov [0x610370], rdx
+    cmp rdx, 0x10
+    je short lex_sp_hex
+    cmp rdx, 0x2
+    je short lex_sp_bin
+    mov rax, 0x16
+    jmp short lex_sp_set
+lex_sp_hex:
+    mov rax, 0x10
+    jmp short lex_sp_set
+lex_sp_bin:
+    mov rax, 0x40
+lex_sp_set:
+    mov [0x610378], rax
+    inc r9
+    jmp lex_loop
+// 追加数字：检查字符值、溢出和位数上限后做累加
+lex_act_num_append:
+    movzx rax, byte [r9]
+    lea rcx, [rel digit_val]
+    movzx r11, byte [rcx + rax]
+    cmp r11, 0xff
+    je short lex_act_num_emit
+    mov rax, [0x610370]
+    cmp r11, rax
+    jae short lex_act_num_emit
+    mov rax, [0x610368]
+    cmp rax, [0x610378]
+    jae die
+    mov rax, [0x610360]
+    mov rcx, [0x610370]
+    mul rcx
+    test rdx, rdx
+    jne die
+    add rax, r11
+    jb die
+    mov [0x610360], rax
+    inc qword [0x610368]
+    inc r9
+    jmp lex_loop
+// 数字结束：产出 T_NUM，值写入 TK_VAL
+lex_act_num_emit:
+    cmp qword [0x610368], 0x0
+    je die
+    mov rax, [0x610358]
+    mov [r8 + 0x10], rax
+    mov rax, [0x610360]
+    mov [r8 + 0x8], rax
+    mov qword [r8], 0x3
+    mov [r8 + 0x18], r9
+    mov [0x610340], r9
+    mov qword [0x6100e0], 0x0
+    ret
+// 记录 "/" 起点，等待判断是否为 // 注释
+lex_act_slash_start:
+    mov [0x610358], r9
+    inc r9
+    jmp lex_loop
+// 非注释的 "/"：产出 T_SLASH token
+lex_act_slash_emit:
+    mov rax, [0x610358]
+    mov qword [r8], 0xb
+    mov qword [r8 + 0x8], 0x0
+    mov [r8 + 0x10], rax
+    mov [r8 + 0x18], r9
+    mov [0x610340], r9
+    mov qword [0x6100e0], 0x0
+    ret
+// 输入耗尽：产出 T_EOF token
+lex_act_eof:
+    mov qword [r8], 0x0
+    mov qword [r8 + 0x8], 0x0
+    mov [r8 + 0x10], r9
+    mov [r8 + 0x18], r9
+    mov [0x610340], r9
+    mov qword [0x6100e0], 0x0
+    ret
+// 字符串字面量词法：转义字符串（T_STR）与原始字符串（T_RSTR）
+lex_act_string_start:
+    cmp qword [0x6100e0], 0x0
+    jne lex_act_rstr_zero
+    mov rax, r9
+    inc r9
+las_scan:
+    cmp r9, r10
+    jae die
+    movzx rcx, byte [r9]
+    cmp rcx, 0x22
+    je short las_close
+    cmp rcx, 0xa
+    je die
+    cmp rcx, 0x5c
+    jne short las_next
+    inc r9
+    cmp r9, r10
+    jae die
+    movzx rcx, byte [r9]
+    cmp rcx, 0xa
+    je die
+las_next:
+    inc r9
+    jmp short las_scan
+las_close:
+    inc r9
+    mov qword [r8], 0xf
+    mov qword [r8 + 0x8], 0x0
+    mov [r8 + 0x10], rax
+    mov [r8 + 0x18], r9
+    mov [0x610340], r9
+    mov qword [0x6100e0], 0x0
+    ret
+// 原始字符串（0 个 #）：下一个引号即结束
+lex_act_rstr_zero:
+    mov rax, r9
+    inc r9
+lrz_scan:
+    cmp r9, r10
+    jae die
+    cmp byte [r9], 0x22
+    je short lrz_close
+    inc r9
+    jmp short lrz_scan
+lrz_close:
+    inc r9
+    mov qword [r8], 0x10
+    mov qword [r8 + 0x8], 0x0
+    mov [r8 + 0x10], rax
+    mov [r8 + 0x18], r9
+    mov [0x610340], r9
+    mov qword [0x6100e0], 0x0
+    ret
+// 原始字符串（# 个 #）：扫描 #*"..."#* 定界符
+lex_act_raw_start:
+    mov rax, r9
+    xor r11, r11
+lar_hash:
+    cmp r9, r10
+    jae die
+    cmp byte [r9], 0x23
+    jne short lar_quote
+    inc r9
+    inc r11
+    jmp short lar_hash
+lar_quote:
+    cmp byte [r9], 0x22
+    jne die
+    inc r9
+lar_scan:
+    cmp r9, r10
+    jae die
+    cmp byte [r9], 0x22
+    jne short lar_adv
+    mov rcx, r9
+    inc rcx
+    mov rdx, r11
+lar_chk:
+    test rdx, rdx
+    je short lar_closed
+    cmp rcx, r10
+    jae short lar_adv
+    cmp byte [rcx], 0x23
+    jne short lar_adv
+    inc rcx
+    dec rdx
+    jmp short lar_chk
+lar_closed:
+    mov qword [r8], 0x10
+    mov qword [r8 + 0x8], 0x0
+    mov [r8 + 0x10], rax
+    mov [r8 + 0x18], rcx
+    mov [0x610340], rcx
+    mov qword [0x6100e0], 0x0
+    ret
+lar_adv:
+    inc r9
+    jmp short lar_scan
+
+tok_advance: // 当前 token 结束位置入 LAST_TOK_END，推进到下一 token
+    mov rax, [0x610318]
+    mov [0x6100a0], rax
+    mov rax, [0x610320]
+    mov [0x610300], rax
+    mov rax, [0x610328]
+    mov [0x610308], rax
+    mov rax, [0x610330]
+    mov [0x610310], rax
+    mov rax, [0x610338]
+    mov [0x610318], rax
+    mov rdi, 0x610320
+    call lex_fill
+    ret
+slot_reg_lookup: // 查 token 槽对应寄存器（TOKBUF/TOKLEN）
+    cmp qword [rdi], 0x2
+    jne short srl_no
+    mov rcx, [rdi + 0x10]
+    mov rdx, [rdi + 0x18]
+    sub rdx, rcx
+    test rdx, rdx
+    je short srl_no
+    cmp rdx, 0xff
+    ja short srl_no
+    mov [0x610038], rdx
+    mov rsi, rcx
+    mov rdi, 0x611000
+    mov rcx, rdx
+srl_copy:
+    test rcx, rcx
+    je short srl_copied
+    movzx rax, byte [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp short srl_copy
+// 复制完成：把 TOKBUF 作为寄存器名查表
+srl_copied:
+    call lookup_reg
+    ret
+srl_no:
+    xor rax, rax
+    ret
+cur_reg_lookup: // 查当前 token 是否为寄存器
+    mov rdi, 0x610300
+    jmp short slot_reg_lookup
+next_reg_lookup: // 查下一个 token 是否为寄存器
+    mov rdi, 0x610320
+    jmp short slot_reg_lookup
+slot_to_tokbuf: // 把 WORD token 复制到 TOKBUF/TOKLEN
+    cmp qword [rdi], 0x2
+    jne die
+    mov rcx, [rdi + 0x10]
+    mov rdx, [rdi + 0x18]
+    sub rdx, rcx
+    test rdx, rdx
+    je die
+    cmp rdx, 0xff
+    ja die
+    mov [0x610038], rdx
+    mov rsi, rcx
+    mov rdi, 0x611000
+    mov rcx, rdx
+// 将 WORD token 文本复制到 TOKBUF
+stb_copy:
+    test rcx, rcx
+    je short stb_done
+    movzx rax, byte [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp short stb_copy
+stb_done:
+    ret
+tok_to_tokbuf: // 把当前 token 转为 TOKBUF/TOKLEN
+    mov rdi, 0x610300
+    jmp short slot_to_tokbuf
+lookup_cur_table: // 用当前 WORD token 线性查找 32 字节项表
+    cmp qword [0x610300], 0x2
+    jne short lct_fail
+    mov rax, [0x610310]
+    mov [0x610078], rax
+    mov rdx, [0x610318]
+    sub rdx, rax
+    mov [0x610080], rdx
+// 每项 32 字节：{name_ptr, name_len, value, param}
+lct_loop:
+    mov rax, [rdi + 0x8]
+    test rax, rax
+    je short lct_fail
+    cmp rax, [0x610080]
+    jne short lct_next
+    mov rsi, [0x610078]
+    mov rdx, rdi
+    mov rcx, rax
+lct_cmp:
+    test rcx, rcx
+    je short lct_found
+    movzx r8, byte [rsi]
+    movzx r9, byte [rdx]
+    cmp r8, r9
+    jne short lct_next
+    inc rsi
+    inc rdx
+    dec rcx
+    jmp short lct_cmp
+lct_found:
+    mov rax, rdi
+    ret
+lct_next:
+    add rdi, 0x20
+    jmp short lct_loop
+lct_fail:
+    xor rax, rax
+    ret
+cur_prefix_value: // 查带空白后继的前缀词并返回 param
+    call lookup_cur_table
+    test rax, rax
+    je short cpv_none
+    mov rcx, [0x610318]
+    cmp rcx, [0x610348]
+    jae short cpv_none
+    movzx rdx, byte [rcx]
+    cmp rdx, 0x20
+    je short cpv_ok
+    cmp rdx, 0x9
+    je short cpv_ok
+    cmp rdx, 0xd
+    je short cpv_ok
+    jmp short cpv_none
+// 命中前缀词且其后是空白，返回表中 param 字段
+cpv_ok:
+    mov rax, [rax + 0x18]
+    ret
+cpv_none:
+    xor rax, rax
+    ret
+define_symbol_cur: // 定义符号（名字与相对文件偏移）
+    mov r8, [0x610310]
+    mov r9, [0x610318]
+    sub r9, r8
+    test r9, r9
+    je die
+    cmp r9, 0xff
+    ja die
+    mov rdi, 0x620000
+    mov rdx, [0x610018]
+    test rdx, rdx
+    jne short dsd_loop
+    mov rdx, 0x620000
+dsd_loop:
+    cmp rdi, rdx
+    jae short dsd_ok
+    movzx rax, byte [rdi]
+    cmp rax, r9
+    jne short dsd_next
+    lea r10, [rdi + 0x1]
+    mov r11, r8
+    mov rcx, r9
+dsd_cmp:
+    test rcx, rcx
+    je die
+    movzx eax, byte [r11]
+    cmp al, [r10]
+    jne short dsd_next
+    inc r11
+    inc r10
+    dec rcx
+    jmp short dsd_cmp
+dsd_next:
+    movzx rax, byte [rdi]
+    lea rdi, [rdi + rax + 0x9]
+    jmp short dsd_loop
+dsd_ok:
+    mov r10, [0x610018]
+    test r10, r10
+    jne short ds_have
+    mov r10, 0x620000
+// 符号表项格式：[name_len:1][name:n][offset:8]
+ds_have:
+    mov r11, r10
+    add r11, r9
+    add r11, 0x9
+    mov rax, 0x820000
+    cmp r11, rax
+    ja die
+    mov rax, r9
+    mov [r10], al
+    lea rdi, [r10 + 0x1]
+    mov rsi, r8
+    mov rcx, r9
+ds_copy:
+    test rcx, rcx
+    je short ds_copied
+    movzx rax, byte [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp short ds_copy
+// 记录当前符号地址（输出偏移 + 地址基偏移）
+ds_copied:
+    mov rax, [0x610000]
+    sub rax, 0x510000
+    add rax, [0x6100f0]
+    mov [rdi], rax
+    add rdi, 0x8
+    mov [0x610018], rdi
+    ret
+lookup_symbol: // 第二趟按符号表查找符号；未定义报错
+    mov rdi, 0x620000
+    mov rdx, [0x610018]
+    mov r8, [0x610038]
+// 按 [len][name][value] 变长格式遍历符号表
+ls_loop:
+    cmp rdi, rdx
+    jae short ls_fail
+    movzx rax, byte [rdi]
+    cmp rax, r8
+    jne short ls_next
+    lea r9, [rdi + 0x1]
+    mov rsi, 0x611000
+    mov r10, r8
+ls_cmp:
+    test r10, r10
+    je short ls_found
+    movzx rax, byte [rsi]
+    movzx rcx, byte [r9]
+    cmp rax, rcx
+    jne short ls_next
+    inc rsi
+    inc r9
+    dec r10
+    jmp short ls_cmp
+ls_found:
+    lea r9, [rdi + r8]
+    mov rax, [r9 + 0x1]
+    ret
+// 跳过当前符号项：len + 1 + 8 字节
+ls_next:
+    movzx rax, byte [rdi]
+    lea rdi, [rdi + rax + 0x9]
+    jmp short ls_loop
+ls_fail:
+    jmp die
+record_fixup: // 记录待回填表达式（位置、源文本、类型、额外长度）
+    mov r9, [0x610020]
+    test r9, r9
+    jne short rf_have
+    mov r9, 0x920000
+// 修复表项 48 字节：patch_ptr, expr_ptr, expr_len, kind, extra, addr_base
+rf_have:
+    lea r10, [r9 + 0x30]
+    mov rax, 0xa20000
+    cmp r10, rax
+    ja die
+    mov [r9], rdi
+    mov [r9 + 0x8], rsi
+    mov [r9 + 0x10], rdx
+    mov [r9 + 0x18], rcx
+    mov [r9 + 0x20], r8
+    mov rax, [0x6100f0]
+    mov [r9 + 0x28], rax
+    mov [0x610020], r10
+    ret
+validate_patch: // 按修复类型检查 65 位值范围（rdi=低64位，rdx=符号位，rsi=类型）
+    cmp rsi, 0x0
+    je vp_u8
+    cmp rsi, 0x1
+    je vp_u16
+    cmp rsi, 0x2
+    je vp_u32
+    cmp rsi, 0x3
+    je vp_ok
+    cmp rsi, 0x4
+    je vp_imm8
+    cmp rsi, 0x5
+    je vp_imm16
+    cmp rsi, 0x6
+    je vp_imm32
+    cmp rsi, 0x7
+    je vp_ok
+    cmp rsi, 0x8
+    je vp_s8
+    cmp rsi, 0x9
+    je vp_s32
+    cmp rsi, 0xa
+    je vp_s8
+    cmp rsi, 0xb
+    je vp_s32
+    cmp rsi, 0xc
+    je vp_u16
+    jmp die
+vp_u8:
+    test rdx, rdx
+    jne die
+    mov rax, 0xff
+    cmp rdi, rax
+    ja die
+    ret
+vp_u16:
+    test rdx, rdx
+    jne die
+    mov rax, 0xffff
+    cmp rdi, rax
+    ja die
+    ret
+vp_u32:
+    test rdx, rdx
+    jne die
+    movabs rax, 0xffffffff
+    cmp rdi, rax
+    ja die
+    ret
+vp_imm8:
+    test rdx, rdx
+    jne short vp_imm8_neg
+    mov rax, 0xff
+    cmp rdi, rax
+    ja die
+    ret
+vp_imm8_neg:
+    mov rax, -0x80
+    cmp rdi, rax
+    jb die
+    ret
+vp_imm16:
+    test rdx, rdx
+    jne short vp_imm16_neg
+    mov rax, 0xffff
+    cmp rdi, rax
+    ja die
+    ret
+vp_imm16_neg:
+    mov rax, -0x8000
+    cmp rdi, rax
+    jb die
+    ret
+vp_imm32:
+    test rdx, rdx
+    jne short vp_imm32_neg
+    movabs rax, 0xffffffff
+    cmp rdi, rax
+    ja die
+    ret
+vp_imm32_neg:
+    mov rax, -0x80000000
+    cmp rdi, rax
+    jb die
+    ret
+vp_s8:
+    call fits_s8
+    test rax, rax
+    je die
+    ret
+vp_s32:
+    call fits_s32
+    test rax, rax
+    je die
+    ret
+vp_ok:
+    ret
+fits_s8: // 65 位值 (rdi=低64位，rdx=符号位) 是否在有符号 8 位范围内
+    test rdx, rdx
+    jne short fs8_neg
+    cmp rdi, 0x7f
+    ja short fs8_no
+    mov rax, 0x1
+    ret
+fs8_neg:
+    mov rax, -0x80
+    cmp rdi, rax
+    jb short fs8_no
+    mov rax, 0x1
+    ret
+fs8_no:
+    xor rax, rax
+    ret
+fits_s32: // 65 位值是否在有符号 32 位范围内
+    test rdx, rdx
+    jne short fs32_neg
+    mov rax, 0x7fffffff
+    cmp rdi, rax
+    ja short fs32_no
+    mov rax, 0x1
+    ret
+fs32_neg:
+    mov rax, -0x80000000
+    cmp rdi, rax
+    jb short fs32_no
+    mov rax, 0x1
+    ret
+fs32_no:
+    xor rax, rax
+    ret
+kind_width: // 返回修复类型对应写入字节数
+    cmp rdi, 0x0
+    je short kw1
+    cmp rdi, 0x4
+    je short kw1
+    cmp rdi, 0x8
+    je short kw1
+    cmp rdi, 0xa
+    je short kw1
+    cmp rdi, 0x1
+    je short kw2
+    cmp rdi, 0x5
+    je short kw2
+    cmp rdi, 0xc
+    je short kw2
+    cmp rdi, 0x2
+    je short kw4
+    cmp rdi, 0x6
+    je short kw4
+    cmp rdi, 0x9
+    je short kw4
+    cmp rdi, 0xb
+    je short kw4
+    mov rax, 0x8
+    ret
+kw1:
+    mov rax, 0x1
+    ret
+kw2:
+    mov rax, 0x2
+    ret
+kw4:
+    mov rax, 0x4
+    ret
+fixexpr_append_range: // 把表达式源文本复制到 FIXEXPR 缓冲区
+    mov rcx, rsi
+    sub rcx, rdi
+    mov rax, [0x610050]
+    lea rdx, [rax + rcx]
+    mov r8, 0xb20000
+    cmp rdx, r8
+    ja die
+    mov [0x610050], rdx
+    mov rsi, rdi
+    mov rdi, rax
+    mov rdx, rcx
+// 追加复制表达式文本到 FIXEXPR 区
+fe_copy:
+    test rdx, rdx
+    je short fe_done
+    movzx r8d, byte [rsi]
+    mov [rdi], r8b
+    inc rsi
+    inc rdi
+    dec rdx
+    jmp short fe_copy
+fe_done:
+    mov rdx, rcx
+    ret
+fixexpr_append_char: // 向修复表达式区追加一个字符
+    mov rax, [0x610050]
+    lea rcx, [rax + 0x1]
+    mov r8, 0xb20000
+    cmp rcx, r8
+    ja die
+    mov [rax], dil
+    mov [0x610050], rcx
+    ret
+expr_parse: // 编译期表达式：加减（rax=低64位，rdx=符号位）
+    call expr_term
+ep_loop:
+    mov rcx, [0x610300]
+    cmp rcx, 0x8
+    je short ep_plus
+    cmp rcx, 0x9
+    je short ep_minus
+    ret
+ep_plus:
+    push rax
+    push rdx
+    call next_reg_lookup
+    test rax, rax
+    jne ep_stop_pop
+    call tok_advance
+    call expr_term
+    mov rcx, rax
+    mov r8, rdx
+    pop rdx
+    pop rax
+    cmp qword [0x610098], 0x0
+    jne short ep_zero
+    mov r9, rdx
+    add rax, rcx
+    adc rdx, r8
+    and rdx, 0x1
+    cmp r9, r8
+    jne short ep_plus_ok
+    cmp rdx, r9
+    jne die
+ep_plus_ok:
+    jmp ep_loop
+ep_zero:
+    xor eax, eax
+    xor edx, edx
+    jmp ep_loop
+ep_minus:
+    push rax
+    push rdx
+    call next_reg_lookup
+    test rax, rax
+    jne ep_stop_pop
+    call tok_advance
+    call expr_term
+    mov rcx, rax
+    mov r8, rdx
+    pop rdx
+    pop rax
+    cmp qword [0x610098], 0x0
+    jne short ep_zero
+    mov r9, rdx
+    sub rax, rcx
+    sbb rdx, r8
+    and rdx, 0x1
+    cmp r9, r8
+    je short ep_minus_ok
+    cmp rdx, r9
+    jne die
+ep_minus_ok:
+    jmp ep_loop
+ep_stop_pop:
+    pop rdx
+    pop rax
+    ret
+// 编译期表达式：乘除，连续左结合
+expr_term: // 编译期表达式：乘除
+    call expr_factor
+et_loop:
+    mov rcx, [0x610300]
+    cmp rcx, 0xa
+    je short et_mul
+    cmp rcx, 0xb
+    je short et_div
+    ret
+et_mul:
+    push rax
+    push rdx
+    call tok_advance
+    call expr_factor
+    mov rcx, rax
+    mov r8, rdx
+    pop rdx
+    pop rax
+    cmp qword [0x610098], 0x0
+    jne short et_zero
+    call expr_mul_pair
+    jmp et_loop
+et_div:
+    push rax
+    push rdx
+    call tok_advance
+    call expr_factor
+    mov rcx, rax
+    mov r8, rdx
+    pop rdx
+    pop rax
+    cmp qword [0x610098], 0x0
+    jne short et_zero
+    call expr_div_pair
+    jmp et_loop
+et_zero:
+    xor eax, eax
+    xor edx, edx
+    jmp et_loop
+// 编译期表达式：因子（一元 +/-、括号、数字、符号）
+expr_factor: // 编译期表达式：因子/符号/括号
+    mov rax, [0x610300]
+    cmp rax, 0x8
+    je ef_plus
+    cmp rax, 0x9
+    je ef_minus
+    cmp rax, 0xc
+    je ef_paren
+    cmp rax, 0x3
+    je ef_num
+    cmp rax, 0x2
+    je ef_word
+    jmp die
+ef_plus:
+    call tok_advance
+    jmp short expr_factor
+ef_minus:
+    call tok_advance
+    call expr_factor
+    cmp qword [0x610098], 0x0
+    jne short ef_minus_sym
+    test rdx, rdx
+    jne short ef_minus_neg
+    neg rax
+    test rax, rax
+    jz short ef_minus_done
+    mov rdx, 0x1
+    ret
+ef_minus_neg:
+    test rax, rax
+    je die
+    neg rax
+    xor edx, edx
+ef_minus_done:
+    ret
+ef_minus_sym:
+    xor eax, eax
+    xor edx, edx
+    ret
+ef_paren:
+    call tok_advance
+    call expr_parse
+    push rax
+    push rdx
+    cmp qword [0x610300], 0xd
+    jne die
+    call tok_advance
+    pop rdx
+    pop rax
+    ret
+ef_num:
+    mov rax, [0x610308]
+    mov [0x610058], rax
+    call tok_advance
+    mov rax, [0x610058]
+    xor edx, edx
+    ret
+ef_word:
+    cmp qword [0x6100a8], 0x0
+    jne short ef_word_resolve
+    mov qword [0x610098], 0x1
+    call tok_advance
+    xor eax, eax
+    xor edx, edx
+    ret
+// 第二趟按符号表解析 WORD；第一趟只标记 EXPR_SYM
+ef_word_resolve:
+    call tok_to_tokbuf
+    call lookup_symbol
+    mov [0x610058], rax
+    call tok_advance
+    mov rax, [0x610058]
+    xor edx, edx
+    ret
+// 65 位有符号乘：(rax,rdx) * (rcx,r8)
+expr_mul_pair:
+    mov r9, rdx
+    xor r9, r8
+    test rdx, rdx
+    je short emp_l_mag
+    test rax, rax
+    je die
+    neg rax
+emp_l_mag:
+    test r8, r8
+    je short emp_r_mag
+    test rcx, rcx
+    je die
+    neg rcx
+emp_r_mag:
+    mul rcx
+    test rdx, rdx
+    jne die
+    test rax, rax
+    jz short emp_zero
+    test r9, r9
+    jz short emp_pos
+    neg rax
+    mov rdx, 0x1
+    ret
+emp_zero:
+    xor eax, eax
+    xor edx, edx
+    ret
+emp_pos:
+    xor edx, edx
+    ret
+// 65 位有符号除：(rax,rdx) / (rcx,r8)
+expr_div_pair:
+    mov r9, rdx
+    xor r9, r8
+    test rdx, rdx
+    je short edp_l_mag
+    test rax, rax
+    je die
+    neg rax
+edp_l_mag:
+    test r8, r8
+    je short edp_r_mag
+    test rcx, rcx
+    je die
+    neg rcx
+edp_r_mag:
+    test rcx, rcx
+    je die
+    xor rdx, rdx
+    div rcx
+    test rax, rax
+    jz short edp_zero
+    test r9, r9
+    jz short edp_pos
+    neg rax
+    mov rdx, 0x1
+    ret
+edp_zero:
+    xor eax, eax
+    xor edx, edx
+    ret
+edp_pos:
+    xor edx, edx
+    ret

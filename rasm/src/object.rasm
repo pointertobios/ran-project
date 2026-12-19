@@ -1,0 +1,609 @@
+// rasm 模块：ROBJ 目标文件生成与符号化表达式解析
+    .include "defs.rasmh"
+
+    .export build_object, sx_expr_parse
+    .extern die, lex_init, tok_advance, expr_mul_pair, expr_div_pair
+
+build_object: // 第二趟：生成 ROBJ 导出表、重定位表与文件头
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rax, [0x610000]
+    sub rax, 0x510000
+    mov [0x610148], rax
+    mov qword [0x610138], 0x410000
+    mov qword [0x610120], 0x0
+    mov qword [0x610130], 0x0
+    mov qword [0x610140], 0x820000
+    mov qword [0x610128], 0x0
+    mov r12, 0x620000
+    mov r13, [0x610018]
+    test r13, r13
+    jne bo_sym_loop
+    mov r13, 0x620000
+bo_sym_loop:
+    cmp r12, r13
+    jae bo_sym_done
+    movzx r14, byte [r12]
+    lea r15, [r12 + 0x1]
+    lea rax, [r15 + r14]
+    mov rbx, [rax]
+    cmp rbx, [0x610148]
+    ja die
+    mov rdi, r15
+    mov rsi, r14
+    call is_extern_name
+    test rax, rax
+    jne die
+    call exp_mark
+    mov rbp, rax
+    mov rdi, [0x610138]
+    mov rcx, [0x610130]
+    mov rdx, r14
+    shl rdx, 0x20
+    or rcx, rdx
+    mov [rdi], rcx
+    mov [rdi + 0x8], rbx
+    mov [rdi + 0x10], rbp
+    add rdi, 0x18
+    mov rax, 0x510000
+    cmp rdi, rax
+    ja die
+    mov [0x610138], rdi
+    mov rax, [0x610120]
+    inc rax
+    mov [0x610120], rax
+    mov rax, [0x610130]
+    add rax, r14
+    mov [0x610130], rax
+    mov rcx, 0xffffffff
+    cmp rax, rcx
+    ja die
+    lea r12, [r15 + r14 + 0x8]
+    jmp bo_sym_loop
+bo_sym_done:
+    mov r12, 0x920000
+    mov r13, [0x610020]
+    test r13, r13
+    jne bo_rel_loop
+    mov r13, 0x920000
+bo_rel_loop:
+    cmp r12, r13
+    jae bo_rel_done
+    mov rcx, [r12 + 0x18]
+    cmp rcx, 0x0
+    je bo_rt_abs8
+    cmp rcx, 0x4
+    je bo_rt_abs8
+    cmp rcx, 0x1
+    je bo_rt_abs16
+    cmp rcx, 0x5
+    je bo_rt_abs16
+    cmp rcx, 0xc
+    je bo_rt_abs16
+    cmp rcx, 0x2
+    je bo_rt_abs32
+    cmp rcx, 0x6
+    je bo_rt_abs32
+    cmp rcx, 0x3
+    je bo_rt_abs64
+    cmp rcx, 0x7
+    je bo_rt_abs64
+    cmp rcx, 0x9
+    je bo_rt_s32
+    cmp rcx, 0xa
+    je bo_rt_pc8
+    cmp rcx, 0xb
+    je bo_rt_pc32
+    jmp die
+bo_rt_abs8:
+    mov r14, 0x0
+    mov r15, 0x1
+    jmp bo_rt_ok
+bo_rt_abs16:
+    mov r14, 0x1
+    mov r15, 0x2
+    jmp bo_rt_ok
+bo_rt_abs32:
+    mov r14, 0x2
+    mov r15, 0x4
+    jmp bo_rt_ok
+bo_rt_abs64:
+    mov r14, 0x3
+    mov r15, 0x8
+    jmp bo_rt_ok
+bo_rt_s32:
+    mov r14, 0x4
+    mov r15, 0x4
+    jmp bo_rt_ok
+bo_rt_pc8:
+    mov r14, 0x5
+    mov r15, 0x1
+    jmp bo_rt_ok
+bo_rt_pc32:
+    mov r14, 0x6
+    mov r15, 0x4
+bo_rt_ok:
+    mov rdi, [r12 + 0x8]
+    mov rsi, rdi
+    add rsi, [r12 + 0x10]
+    call lex_init
+    mov qword [0x610108], 0x0
+    call sx_expr_parse
+    cmp qword [0x610300], 0x0
+    jne die
+    cmp qword [0x610108], 0x0
+    je die
+    push rax
+    push rdx
+    mov rdi, [0x610110]
+    mov rsi, [0x610118]
+    call symbol_ref_valid
+    test rax, rax
+    je die
+    pop rdx
+    pop rax
+    test rdx, rdx
+    jne bo_rel_const_neg
+    mov rcx, 0x7fffffffffffffff
+    cmp rax, rcx
+    ja die
+    jmp bo_rel_const_ok
+bo_rel_const_neg:
+    mov rcx, 0x8000000000000000
+    cmp rax, rcx
+    jb die
+bo_rel_const_ok:
+    mov rcx, [r12 + 0x18]
+    cmp rcx, 0xa
+    je bo_rel_pcrel
+    cmp rcx, 0xb
+    jne bo_rel_addend_ok
+bo_rel_pcrel:
+    mov r8, rax
+    mov r9, rdx
+    mov rcx, [r12 + 0x20]
+    sub r8, rcx
+    sbb r9, 0
+    and r9, 1
+    mov rax, r8
+    mov rdx, r9
+    test rdx, rdx
+    jne bo_rel_pcneg
+    mov rcx, 0x7fffffffffffffff
+    cmp rax, rcx
+    ja die
+    jmp bo_rel_addend_ok
+bo_rel_pcneg:
+    mov rcx, 0x8000000000000000
+    cmp rax, rcx
+    jb die
+bo_rel_addend_ok:
+    mov rbx, [r12]
+    sub rbx, 0x510000
+    mov rcx, [0x610148]
+    cmp rbx, rcx
+    ja die
+    sub rcx, rbx
+    cmp r15, rcx
+    ja die
+    mov rdi, [0x610140]
+    mov [rdi], rbx
+    mov rcx, r14
+    mov rdx, [0x610130]
+    shl rdx, 0x20
+    or rcx, rdx
+    mov [rdi + 0x8], rcx
+    mov rcx, [0x610118]
+    mov [rdi + 0x10], rcx
+    mov [rdi + 0x18], rax
+    add rdi, 0x20
+    mov rcx, 0x920000
+    cmp rdi, rcx
+    ja die
+    mov [0x610140], rdi
+    mov rcx, [0x610128]
+    inc rcx
+    mov [0x610128], rcx
+    mov rcx, [0x610118]
+    mov rdx, [0x610130]
+    add rdx, rcx
+    mov [0x610130], rdx
+    mov rcx, 0xffffffff
+    cmp rdx, rcx
+    ja die
+    add r12, 0x30
+    jmp bo_rel_loop
+bo_rel_done:
+    call exp_verify
+    mov rax, [0x610148]
+    add rax, 0x38
+    mov [0x610150], rax
+    mov rcx, [0x610120]
+    mov rdx, rcx
+    shl rdx, 0x4
+    shl rcx, 0x3
+    add rdx, rcx
+    add rax, rdx
+    mov [0x610158], rax
+    mov rcx, [0x610128]
+    shl rcx, 0x5
+    add rax, rcx
+    mov [0x610160], rax
+    mov rax, 0x003800014a424f52
+    mov [0x610400], rax
+    mov rax, 0x0000003800000000
+    mov [0x610408], rax
+    mov rax, [0x610148]
+    mov [0x610410], rax
+    mov rax, [0x610150]
+    mov rcx, [0x610120]
+    shl rcx, 0x20
+    or rax, rcx
+    mov [0x610418], rax
+    mov rax, [0x610158]
+    mov rcx, [0x610128]
+    shl rcx, 0x20
+    or rax, rcx
+    mov [0x610420], rax
+    mov rax, [0x610160]
+    mov rcx, [0x610130]
+    shl rcx, 0x20
+    or rax, rcx
+    mov [0x610428], rax
+    mov qword [0x610430], 0x0
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+exp_mark: // 标记并返回符号是否在 .export 名称表中
+    mov r8, 0x613000
+    mov r9, [0x610100]
+    xor eax, eax
+expm_loop:
+    cmp r8, r9
+    jae expm_done
+    movzx rcx, byte [r8 + 0x1]
+    test rcx, 0x2
+    jne expm_next
+    movzx rcx, byte [r8]
+    cmp rcx, rsi
+    jne expm_next
+    mov r10, 0x0
+expm_cmp:
+    cmp r10, rsi
+    jae expm_match
+    mov r11, r8
+    add r11, r10
+    movzx edx, byte [r11 + 0x2]
+    mov r11, rdi
+    add r11, r10
+    movzx ecx, byte [r11]
+    cmp edx, ecx
+    jne expm_next
+    inc r10
+    jmp expm_cmp
+expm_match:
+    mov r11, r8
+    mov rdx, 0x1
+    mov [r11 + 0x1], dl
+    mov rax, 0x1
+expm_next:
+    movzx rcx, byte [r8]
+    lea r8, [r8 + rcx + 0x2]
+    jmp expm_loop
+expm_done:
+    ret
+
+exp_verify: // 校验所有 .export 名称都已对应已定义符号
+    mov r8, 0x613000
+    mov r9, [0x610100]
+expv_loop:
+    cmp r8, r9
+    jae expv_done
+    movzx rax, byte [r8 + 0x1]
+    test rax, 0x2
+    jne expv_next
+    test rax, rax
+    je die
+expv_next:
+    movzx rax, byte [r8]
+    lea r8, [r8 + rax + 0x2]
+    jmp expv_loop
+expv_done:
+    ret
+
+is_extern_name: // rdi=name ptr, rsi=len -> rax=1 表示命中 .extern 项
+    mov r8, 0x613000
+    mov r9, [0x610100]
+    xor eax, eax
+ien_loop:
+    cmp r8, r9
+    jae ien_done
+    movzx rcx, byte [r8 + 0x1]
+    test rcx, 0x2
+    je ien_next
+    movzx rcx, byte [r8]
+    cmp rcx, rsi
+    jne ien_next
+    lea r10, [r8 + 0x2]
+    mov r11, rdi
+    mov rdx, rsi
+ien_cmp:
+    test rdx, rdx
+    je ien_match
+    movzx eax, byte [r10]
+    movzx ecx, byte [r11]
+    cmp eax, ecx
+    jne ien_next
+    inc r11
+    inc r10
+    dec rdx
+    jmp ien_cmp
+ien_match:
+    mov rax, 0x1
+    ret
+ien_next:
+    movzx rcx, byte [r8]
+    lea r8, [r8 + rcx + 0x2]
+    jmp ien_loop
+ien_done:
+    xor eax, eax
+    ret
+
+symbol_ref_valid: // rdi=name ptr, rsi=len -> rax=1 表示本地符号已定义或已由 .extern 声明
+    mov r8, 0x620000
+    mov r9, [0x610018]
+    test r9, r9
+    jne srv_sym_loop
+    mov r9, 0x620000
+srv_sym_loop:
+    cmp r8, r9
+    jae srv_ext_start
+    movzx rcx, byte [r8]
+    cmp rcx, rsi
+    jne srv_sym_next
+    lea r10, [r8 + 0x1]
+    mov r11, rdi
+    mov rdx, rsi
+srv_sym_cmp:
+    test rdx, rdx
+    je srv_yes
+    movzx eax, byte [r10]
+    movzx ecx, byte [r11]
+    cmp eax, ecx
+    jne srv_sym_next
+    inc r11
+    inc r10
+    dec rdx
+    jmp srv_sym_cmp
+srv_sym_next:
+    movzx rcx, byte [r8]
+    lea r8, [r8 + rcx + 0x9]
+    jmp srv_sym_loop
+srv_ext_start:
+    mov r8, 0x613000
+    mov r9, [0x610100]
+srv_ext_loop:
+    cmp r8, r9
+    jae srv_no
+    movzx rcx, byte [r8 + 0x1]
+    test rcx, 0x2
+    je srv_ext_next
+    movzx rcx, byte [r8]
+    cmp rcx, rsi
+    jne srv_ext_next
+    lea r10, [r8 + 0x2]
+    mov r11, rdi
+    mov rdx, rsi
+srv_ext_cmp:
+    test rdx, rdx
+    je srv_yes
+    movzx eax, byte [r10]
+    movzx ecx, byte [r11]
+    cmp eax, ecx
+    jne srv_ext_next
+    inc r11
+    inc r10
+    dec rdx
+    jmp srv_ext_cmp
+srv_ext_next:
+    movzx rcx, byte [r8]
+    lea r8, [r8 + rcx + 0x2]
+    jmp srv_ext_loop
+srv_yes:
+    mov rax, 0x1
+    ret
+srv_no:
+    xor eax, eax
+    ret
+
+sx_expr_parse: // 符号化表达式：rax/rdx=常量加数，0x610108 起保存符号信息
+    call sx_expr
+    ret
+sx_expr:
+    call sx_term
+sx_expr_loop:
+    mov rcx, [0x610300]
+    cmp rcx, 0x8
+    je short sx_expr_plus
+    cmp rcx, 0x9
+    je short sx_expr_minus
+    ret
+sx_expr_plus:
+    mov r11, 0x0
+    jmp short sx_expr_op
+sx_expr_minus:
+    mov r11, 0x1
+sx_expr_op:
+    push rax
+    push rdx
+    mov rcx, [0x610108]
+    push rcx
+    mov rcx, [0x610110]
+    push rcx
+    mov rcx, [0x610118]
+    push rcx
+    push r11
+    call tok_advance
+    call sx_term
+    pop r10
+    pop r11
+    pop rsi
+    pop r9
+    pop r8
+    pop rcx
+    mov rdi, [0x610108]
+    test r9, r9
+    je short sxo_left_nosym
+    test rdi, rdi
+    jne die
+    mov qword [0x610108], 0x1
+    mov [0x610110], rsi
+    mov [0x610118], r11
+    jmp short sxo_arith
+sxo_left_nosym:
+    test rdi, rdi
+    je short sxo_arith
+    test r10, r10
+    jne die
+    jmp short sxo_arith
+sxo_arith:
+    test r10, r10
+    jne short sxo_sub
+    mov r9, r8
+    mov rdi, rdx
+    add rcx, rax
+    adc r8, rdx
+    and r8, 1
+    mov rax, rcx
+    mov rdx, r8
+    cmp r9, rdi
+    jne sx_expr_loop
+    cmp rdx, r9
+    jne die
+    jmp sx_expr_loop
+sxo_sub:
+    mov r9, r8
+    mov rdi, rdx
+    sub rcx, rax
+    sbb r8, rdx
+    and r8, 1
+    mov rax, rcx
+    mov rdx, r8
+    cmp r9, rdi
+    je sx_expr_loop
+    cmp rdx, r9
+    jne die
+    jmp sx_expr_loop
+sx_term:
+    call sx_factor
+sx_term_loop:
+    mov rcx, [0x610300]
+    cmp rcx, 0xa
+    je short sx_term_mul
+    cmp rcx, 0xb
+    je short sx_term_div
+    ret
+sx_term_mul:
+    mov r11, 0x0
+    jmp short sx_term_op
+sx_term_div:
+    mov r11, 0x1
+sx_term_op:
+    cmp qword [0x610108], 0x0
+    jne die
+    push rax
+    push rdx
+    push r11
+    call tok_advance
+    call sx_factor
+    cmp qword [0x610108], 0x0
+    jne die
+    pop r11
+    mov rcx, rax
+    mov r8, rdx
+    pop rdx
+    pop rax
+    test r11, r11
+    jne short sx_term_div_call
+    call expr_mul_pair
+    jmp sx_term_loop
+sx_term_div_call:
+    call expr_div_pair
+    jmp sx_term_loop
+sx_factor:
+    mov rax, [0x610300]
+    cmp rax, 0x8
+    je short sxf_plus
+    cmp rax, 0x9
+    je short sxf_minus
+    cmp rax, 0xc
+    je sxf_paren
+    cmp rax, 0x3
+    je sxf_num
+    cmp rax, 0x2
+    je sxf_word
+    jmp die
+sxf_plus:
+    call tok_advance
+    jmp sx_factor
+sxf_minus:
+    call tok_advance
+    call sx_factor
+    cmp qword [0x610108], 0x0
+    jne die
+    test rdx, rdx
+    jne short sxf_neg
+    neg rax
+    test rax, rax
+    je short sxf_ret
+    mov rdx, 0x1
+    ret
+sxf_neg:
+    test rax, rax
+    je die
+    neg rax
+    xor edx, edx
+sxf_ret:
+    ret
+sxf_paren:
+    call tok_advance
+    call sx_expr
+    push rax
+    push rdx
+    cmp qword [0x610300], 0xd
+    jne die
+    call tok_advance
+    pop rdx
+    pop rax
+    ret
+sxf_num:
+    mov rax, [0x610308]
+    push rax
+    call tok_advance
+    pop rax
+    xor edx, edx
+    mov qword [0x610108], 0x0
+    ret
+sxf_word:
+    mov qword [0x610108], 0x1
+    mov rax, [0x610310]
+    mov [0x610110], rax
+    mov rcx, [0x610318]
+    sub rcx, rax
+    test rcx, rcx
+    je die
+    mov [0x610118], rcx
+    call tok_advance
+    xor eax, eax
+    xor edx, edx
+    ret
+

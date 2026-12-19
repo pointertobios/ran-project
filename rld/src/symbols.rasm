@@ -1,0 +1,308 @@
+// rld 模块：符号重名检查、符号解析与入口解析
+    .include "defs.rasmh"
+
+    .export check_dups, find_sym, resolve_entry
+    .extern die, name_eq
+
+// ==== 符号重名检查 ====
+check_dups:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov qword [S_TMP0], 0x0
+cd_i_loop:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae cd_done
+    shl rax, 7
+    add rax, OBJTAB
+    mov [S_TMP6], rax
+    mov rcx, [rax + OBF_EXPORTN]
+    test rcx, rcx
+    je cd_i_next
+    mov rdx, [rax + OBF_EXPORTS]
+    mov [S_TMP1], rdx
+    mov rax, rcx
+    shl rax, 4
+    mov r8, rcx
+    shl r8, 3
+    add rax, r8
+    add rax, rdx
+    mov [S_TMP2], rax
+cd_e_loop:
+    mov r14, [S_TMP1]
+    cmp r14, [S_TMP2]
+    jae cd_i_next
+    mov eax, [r14]
+    mov ecx, [r14 + 0x4]
+    mov rbx, [S_TMP6]
+    mov r8, [rbx + OBF_STRPTR]
+    mov r9, [rbx + OBF_STR_SIZE]
+    cmp rax, r9
+    ja die
+    mov r10, r9
+    sub r10, rax
+    cmp rcx, r10
+    ja die
+    test rcx, rcx
+    je die
+    add r8, rax
+    mov [S_TMP7], r8
+    mov [S_TMP8], rcx
+// 同对象内重复导出符号检查（本地符号同样不允许重名）
+    mov rax, r14
+    add rax, EXPORT_SIZE
+    mov [S_TMP4], rax
+cd_same_loop:
+    mov r15, [S_TMP4]
+    cmp r15, [S_TMP2]
+    jae cd_same_done
+    mov eax, [r15]
+    mov ecx, [r15 + 0x4]
+    mov rbx, [S_TMP6]
+    mov r8, [rbx + OBF_STRPTR]
+    mov r9, [rbx + OBF_STR_SIZE]
+    cmp rax, r9
+    ja die
+    mov r10, r9
+    sub r10, rax
+    cmp rcx, r10
+    ja die
+    test rcx, rcx
+    je die
+    add r8, rax
+    mov rdi, [S_TMP7]
+    mov rsi, [S_TMP8]
+    mov rdx, r8
+    call name_eq
+    test rax, rax
+    jne die
+    mov rax, [S_TMP4]
+    add rax, EXPORT_SIZE
+    mov [S_TMP4], rax
+    jmp cd_same_loop
+cd_same_done:
+    mov eax, [r14 + 0x10]
+    test eax, 0x1
+    je cd_e_next
+    mov rax, [S_TMP0]
+    inc rax
+    mov [S_TMP3], rax
+cd_k_loop:
+    mov rax, [S_TMP3]
+    cmp rax, [S_OBJCOUNT]
+    jae cd_e_next
+    shl rax, 7
+    add rax, OBJTAB
+    mov [S_TMP9], rax
+    mov rcx, [rax + OBF_EXPORTN]
+    test rcx, rcx
+    je cd_k_next
+    mov rdx, [rax + OBF_EXPORTS]
+    mov [S_TMP4], rdx
+    mov rax, rcx
+    shl rax, 4
+    mov r8, rcx
+    shl r8, 3
+    add rax, r8
+    add rax, rdx
+    mov [S_TMP5], rax
+cd_f_loop:
+    mov r15, [S_TMP4]
+    cmp r15, [S_TMP5]
+    jae cd_k_next
+    mov eax, [r15 + 0x10]
+    test eax, 0x1
+    je cd_f_next
+    mov eax, [r15]
+    mov ecx, [r15 + 0x4]
+    mov rbx, [S_TMP9]
+    mov r8, [rbx + OBF_STRPTR]
+    mov r9, [rbx + OBF_STR_SIZE]
+    cmp rax, r9
+    ja die
+    mov r10, r9
+    sub r10, rax
+    cmp rcx, r10
+    ja die
+    test rcx, rcx
+    je die
+    add r8, rax
+    mov rdi, [S_TMP7]
+    mov rsi, [S_TMP8]
+    mov rdx, r8
+    call name_eq
+    test rax, rax
+    jne die
+cd_f_next:
+    mov rax, [S_TMP4]
+    add rax, EXPORT_SIZE
+    mov [S_TMP4], rax
+    jmp cd_f_loop
+cd_k_next:
+    mov rax, [S_TMP3]
+    inc rax
+    mov [S_TMP3], rax
+    jmp cd_k_loop
+cd_e_next:
+    mov rax, [S_TMP1]
+    add rax, EXPORT_SIZE
+    mov [S_TMP1], rax
+    jmp cd_e_loop
+cd_i_next:
+    mov rax, [S_TMP0]
+    inc rax
+    mov [S_TMP0], rax
+    jmp cd_i_loop
+cd_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+// ==== 符号解析 ====
+find_sym: // rdi=上下文对象索引, rsi=符号名指针, rdx=符号名长度 -> rax=绝对地址
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x28
+    mov rbp, rsi
+    mov r12, rdx
+    test r12, r12
+    je die
+    test rdi, rdi
+    js fs_global_start
+    mov rbx, rdi
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov r14, [rbx + OBF_EXPORTS]
+    mov rax, [rbx + OBF_EXPORTN]
+    mov rcx, rax
+    mov rdx, rax
+    shl rcx, 4
+    shl rdx, 3
+    add rcx, rdx
+    add rcx, r14
+    mov [rsp + 8], rcx
+fs_same_loop:
+    cmp r14, [rsp + 8]
+    jae fs_global_start
+    mov eax, [r14]
+    mov ecx, [r14 + 0x4]
+    mov r8, [rbx + OBF_STRPTR]
+    mov r9, [rbx + OBF_STR_SIZE]
+    cmp rax, r9
+    ja die
+    mov r10, r9
+    sub r10, rax
+    cmp rcx, r10
+    ja die
+    test rcx, rcx
+    je die
+    add r8, rax
+    mov rdi, r8
+    mov rsi, rcx
+    mov rdx, rbp
+    mov rcx, r12
+    call name_eq
+    test rax, rax
+    jne fs_same_found
+    add r14, EXPORT_SIZE
+    jmp fs_same_loop
+fs_same_found:
+    mov rax, [S_LINKBASE]
+    add rax, [rbx + OBF_PLACE]
+    add rax, [r14 + 0x8]
+    jmp fs_return
+fs_global_start:
+    mov rax, 0x0
+    mov [rsp + 0], rax
+    mov [rsp + 24], rax
+    xor rbx, rbx
+fs_obj_loop:
+    cmp rbx, [S_OBJCOUNT]
+    jae fs_glob_done
+    mov r13, rbx
+    shl r13, 7
+    add r13, OBJTAB
+    mov r14, [r13 + OBF_EXPORTS]
+    mov rax, [r13 + OBF_EXPORTN]
+    mov rcx, rax
+    mov rdx, rax
+    shl rcx, 4
+    shl rdx, 3
+    add rcx, rdx
+    add rcx, r14
+    mov [rsp + 8], rcx
+fs_exp_loop:
+    cmp r14, [rsp + 8]
+    jae fs_next_obj
+    mov eax, [r14 + 0x10]
+    test eax, 0x1
+    je fs_exp_next
+    mov eax, [r14]
+    mov ecx, [r14 + 0x4]
+    mov r8, [r13 + OBF_STRPTR]
+    mov r9, [r13 + OBF_STR_SIZE]
+    cmp rax, r9
+    ja die
+    mov r10, r9
+    sub r10, rax
+    cmp rcx, r10
+    ja die
+    test rcx, rcx
+    je die
+    add r8, rax
+    mov rdi, r8
+    mov rsi, rcx
+    mov rdx, rbp
+    mov rcx, r12
+    call name_eq
+    test rax, rax
+    je fs_exp_next
+    mov rax, [rsp + 0]
+    test rax, rax
+    jne die
+    mov qword [rsp + 0], 0x1
+    mov rax, [S_LINKBASE]
+    add rax, [r13 + OBF_PLACE]
+    add rax, [r14 + 0x8]
+    mov [rsp + 24], rax
+fs_exp_next:
+    add r14, EXPORT_SIZE
+    jmp fs_exp_loop
+fs_next_obj:
+    inc rbx
+    jmp fs_obj_loop
+fs_glob_done:
+    mov rax, [rsp + 0]
+    test rax, rax
+    je die
+    mov rax, [rsp + 24]
+fs_return:
+    add rsp, 0x28
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+// ==== 入口符号解析 ====
+resolve_entry:
+    mov rdi, 0xffffffffffffffff
+    mov rsi, [S_ENTRY_PTR]
+    mov rdx, [S_ENTRY_LEN]
+    call find_sym
+    mov [S_ENTRY_ADDR], rax
+    ret

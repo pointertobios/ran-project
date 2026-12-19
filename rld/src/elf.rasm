@@ -1,0 +1,41 @@
+// rld 模块：ELF64 文件头与程序头写出
+    .include "defs.rasmh"
+
+    .export write_elf_header
+
+write_elf_header:
+    mov rbx, OUTBUF
+    mov byte [rbx + 0x0], 0x7f
+    mov byte [rbx + 0x1], 0x45
+    mov byte [rbx + 0x2], 0x4c
+    mov byte [rbx + 0x3], 0x46
+    mov byte [rbx + 0x4], 0x2
+    mov byte [rbx + 0x5], 0x1
+    mov byte [rbx + 0x6], 0x1
+    mov byte [rbx + 0x7], 0x0
+    mov qword [rbx + 0x8], 0x0
+    mov word [rbx + 0x10], 0x2
+    mov word [rbx + 0x12], 0x3e
+    mov dword [rbx + 0x14], 0x1
+    mov rax, [S_ENTRY_ADDR]
+    mov [rbx + 0x18], rax
+    mov qword [rbx + 0x20], 0x40
+    mov qword [rbx + 0x28], 0x0
+    mov dword [rbx + 0x30], 0x0
+    mov word [rbx + 0x34], 0x40
+    mov word [rbx + 0x36], 0x38
+    mov word [rbx + 0x38], 0x1
+    mov word [rbx + 0x3a], 0x0
+    mov word [rbx + 0x3c], 0x0
+    mov word [rbx + 0x3e], 0x0
+    mov dword [rbx + 0x40], 0x1
+    mov dword [rbx + 0x44], 0x7
+    mov qword [rbx + 0x48], 0x0
+    mov rax, [S_LINKBASE]
+    mov [rbx + 0x50], rax
+    mov [rbx + 0x58], rax
+    mov rax, [S_OUTSIZE]
+    mov [rbx + 0x60], rax
+    mov qword [rbx + 0x68], ELF_MEMSZ
+    mov qword [rbx + 0x70], 0x1000
+    ret

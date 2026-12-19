@@ -1,0 +1,63 @@
+// rld 共享定义：内存布局、对象表字段、ROBJ 常量、重定位类型与 ELF 映射大小
+
+// ==== 内存与运行时状态 ====
+alias STATE = 0x40f000
+alias S_ARGC = 0x40f000
+alias S_ARGV = 0x40f008
+alias S_MODE = 0x40f010          // 1 = ELF64，0 = raw
+alias S_OUTPATH = 0x40f018
+alias S_OBJCOUNT = 0x40f020
+alias S_LINKBASE = 0x40f028
+alias S_CURSOR = 0x40f030
+alias S_OUTSIZE = 0x40f038
+alias S_ARENA = 0x40f040
+alias S_ENTRY_SET = 0x40f048
+alias S_ENTRY_PTR = 0x40f050
+alias S_ENTRY_LEN = 0x40f058
+alias S_ENTRY_ADDR = 0x40f060
+alias S_TMP0 = 0x40f070
+alias S_TMP1 = 0x40f078
+alias S_TMP2 = 0x40f080
+alias S_TMP3 = 0x40f088
+alias S_TMP4 = 0x40f090
+alias S_TMP5 = 0x40f098
+alias S_TMP6 = 0x40f0a0
+alias S_TMP7 = 0x40f0a8
+alias S_TMP8 = 0x40f0b0
+alias S_TMP9 = 0x40f0b8
+alias OBJPATHS = 0x40f200
+
+alias OBJTAB = 0x410000
+alias OB_ENTRY_SIZE = 0x80
+alias OBF_FILEPTR = 0x00
+alias OBF_FILESIZE = 0x08
+alias OBF_IMAGEPTR = 0x10
+alias OBF_IMAGESIZE = 0x18
+alias OBF_EXPORTS = 0x30
+alias OBF_EXPORTN = 0x38
+alias OBF_RELOCS = 0x40
+alias OBF_RELOCN = 0x48
+alias OBF_STRPTR = 0x50
+alias OBF_STR_SIZE = 0x58
+alias OBF_PLACE = 0x60
+
+alias INARENA = 0x500000
+alias ARENA_LIMIT = 0x800000
+alias OUTBUF = 0x800000
+alias OUTBUF_LIMIT = 0x200000
+
+// ==== ROBJ 常量 ====
+alias ROBJ_MAGIC = 0x4a424f52
+alias ROBJ_HDRSIZE = 0x38
+alias EXPORT_SIZE = 0x18
+alias RELOC_SIZE = 0x20
+
+// ==== 重定位类型 ====
+alias R_ABS8 = 0
+alias R_ABS16 = 1
+alias R_ABS32 = 2
+alias R_ABS64 = 3
+alias R_S32 = 4
+alias R_PC8 = 5
+alias R_PC32 = 6
+alias ELF_MEMSZ = 0x720000  // ELF 固定映射大小（覆盖到 0xb20000 工作区）

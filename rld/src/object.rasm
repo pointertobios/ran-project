@@ -1,0 +1,134 @@
+// rld 模块：ROBJ 目标文件解析与导出符号校验
+    .include "defs.rasmh"
+
+    .export parse_object
+    .extern die, check_range
+
+parse_object: // rdi=obj_idx, rsi=file_ptr, rdx=file_size
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov rbx, r12
+    shl rbx, 7
+    add rbx, OBJTAB
+    mov [rbx + OBF_FILEPTR], r13
+    mov [rbx + OBF_FILESIZE], r14
+    cmp r14, 0x38
+    jb die
+    mov eax, [r13]
+    cmp eax, ROBJ_MAGIC
+    jne die
+    movzx eax, word [r13 + 0x4]
+    cmp eax, 0x1
+    jne die
+    movzx eax, word [r13 + 0x6]
+    cmp eax, ROBJ_HDRSIZE
+    jne die
+    mov eax, [r13 + 0x8]
+    test eax, eax
+    jne die
+// image 区
+    mov eax, [r13 + 0xc]
+    mov r15, rax
+    mov rbp, [r13 + 0x10]
+    mov rdi, r15
+    mov rsi, rbp
+    mov rdx, r14
+    call check_range
+    mov rax, r13
+    add rax, r15
+    mov [rbx + OBF_IMAGEPTR], rax
+    mov [rbx + OBF_IMAGESIZE], rbp
+// 导出表
+    mov eax, [r13 + 0x18]
+    mov r15, rax
+    mov eax, [r13 + 0x1c]
+    mov rbp, rax
+    mov rax, rbp
+    mov rcx, rbp
+    shl rax, 4
+    shl rcx, 3
+    add rax, rcx
+    mov rsi, rax
+    mov rdi, r15
+    mov rdx, r14
+    call check_range
+    mov rax, r13
+    add rax, r15
+    mov [rbx + OBF_EXPORTS], rax
+    mov [rbx + OBF_EXPORTN], rbp
+// 重定位表
+    mov eax, [r13 + 0x20]
+    mov r15, rax
+    mov eax, [r13 + 0x24]
+    mov rbp, rax
+    mov rax, rbp
+    shl rax, 5
+    mov rsi, rax
+    mov rdi, r15
+    mov rdx, r14
+    call check_range
+    mov rax, r13
+    add rax, r15
+    mov [rbx + OBF_RELOCS], rax
+    mov [rbx + OBF_RELOCN], rbp
+// 字符串表
+    mov eax, [r13 + 0x28]
+    mov r15, rax
+    mov eax, [r13 + 0x2c]
+    mov rbp, rax
+    mov rdi, r15
+    mov rsi, rbp
+    mov rdx, r14
+    call check_range
+    mov rax, r13
+    add rax, r15
+    mov [rbx + OBF_STRPTR], rax
+    mov [rbx + OBF_STR_SIZE], rbp
+    mov rax, [r13 + 0x30]
+    test rax, rax
+    jne die
+// 导出符号值必须落在本对象镜像范围内，禁止地址跳跃
+    mov r15, [rbx + OBF_EXPORTS]
+    mov rbp, [rbx + OBF_EXPORTN]
+po_exp_loop:
+    test rbp, rbp
+    je short po_exp_done
+    mov eax, [r15]
+    mov ecx, [r15 + 0x4]
+    test rcx, rcx
+    je die
+    mov r8, [rbx + OBF_STR_SIZE]
+    cmp rax, r8
+    ja die
+    mov r9, r8
+    sub r9, rax
+    cmp rcx, r9
+    ja die
+    mov rax, [r15 + 0x8]
+    cmp rax, [rbx + OBF_IMAGESIZE]
+    ja die
+    mov eax, [r15 + 0x10]
+    shr eax, 0x1
+    test eax, eax
+    jne die
+    mov eax, [r15 + 0x14]
+    test eax, eax
+    jne die
+    add r15, EXPORT_SIZE
+    dec rbp
+    jmp po_exp_loop
+po_exp_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret

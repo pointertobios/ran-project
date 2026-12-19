@@ -15,16 +15,26 @@ ranlang 是一个从零开始的自举式 x86-64 工具链项目：不依赖外�
 
 ## 开发流程
 
-主流程为：修改 `rasm/src/rasm.rasm` → 用当前 `rasm/rasm` 汇编出 ROBJ 目标文件 →
-用 `rld raw` 链接出新版 `rasm/rasm` → 用新支持替换 `rasm/src/rasm.rasm` 与
-`texted/texted.rasm` 中的原始字节/旧写法 → 重新汇编并验证对象与链接产物逐字节一致。
+主流程为：修改 `rasm/src/` 或 `rld/src/` 中对应模块（`.rasm` 为独立汇编模块，`.rasmh` 为被 `.include` 的共享定义）→
+用当前 `rasm/rasm` 分别汇编各 `.rasm` 模块出 ROBJ 目标文件 → 用 `rld elf` 链接出新版程序 →
+用新支持替换 `rasm/src/`、`rld/src/` 与 `texted/texted.rasm` 中的原始字节/旧写法 → 重新汇编并验证对象与链接产物逐字节一致。
 
 自举与构建产物一致性验证：
 
 ```sh
-./rasm/rasm rasm/src/rasm.rasm /tmp/rasm.obj && ./rld/rld raw /tmp/rasm.new /tmp/rasm.obj && cmp /tmp/rasm.new rasm/rasm
-./rasm/rasm texted/texted.rasm /tmp/texted.obj && ./rld/rld raw /tmp/texted.new /tmp/texted.obj && cmp /tmp/texted.new texted/texted
-./rasm/rasm rld/src/rld.rasm /tmp/rld.obj && ./rld/rld raw /tmp/rld.new /tmp/rld.obj && cmp /tmp/rld.new rld/rld
+for f in rasm preprocess front encode actions parser object directives instructions tables; do
+    ./rasm/rasm "rasm/src/$f.rasm" "/tmp/$f.obj"
+done
+./rld/rld elf /tmp/rasm.new /tmp/rasm.obj /tmp/preprocess.obj /tmp/front.obj /tmp/encode.obj \
+    /tmp/actions.obj /tmp/parser.obj /tmp/object.obj /tmp/directives.obj \
+    /tmp/instructions.obj /tmp/tables.obj && cmp /tmp/rasm.new rasm/rasm
+./rasm/rasm texted/texted.rasm /tmp/texted.obj && ./rld/rld elf /tmp/texted.new /tmp/texted.obj && cmp /tmp/texted.new texted/texted
+for f in rld io util object symbols reloc layout elf; do
+    ./rasm/rasm "rld/src/$f.rasm" "/tmp/rld_$f.obj"
+done
+./rld/rld elf /tmp/rld.new /tmp/rld_rld.obj /tmp/rld_io.obj /tmp/rld_util.obj \
+    /tmp/rld_object.obj /tmp/rld_symbols.obj /tmp/rld_reloc.obj /tmp/rld_layout.obj \
+    /tmp/rld_elf.obj && cmp /tmp/rld.new rld/rld
 ```
 
 详细开发规则见 [`.ai/rules.md`](.ai/rules.md) 与 [`AGENTS.md`](AGENTS.md)。
@@ -33,8 +43,10 @@ ranlang 是一个从零开始的自举式 x86-64 工具链项目：不依赖外�
 
 - 仅使用仓库自身工具链与产物：不使用外部汇编器、链接器、反汇编器、编译器、objcopy/objdump 或脚本工具生成/修改源码。
 - 文本源码修改通过 `texted/texted` 手工完成；`rasm` 只负责汇编源文件，不改写源文件。
-- 每次为 `rasm` 增加指令或语法支持并汇编出新版后，立即用新支持替换 `rasm/src/rasm.rasm` 与
-  `texted/texted.rasm` 中对应的原始字节/旧写法，再重新汇编两者并验证逐字节一致与自举保持。
+- 每次为 `rasm` 增加指令/语法支持并汇编出新版后，立即用新支持替换 `rasm/src/` 各模块与
+  `texted/texted.rasm` 中对应的原始字节/旧写法，再重新汇编并验证逐字节一致与自举保持。
+- 直接被汇编的源码使用 `.rasm` 后缀；被 `.include` 引入的共享源码使用 `.rasmh` 后缀。
+- 源码中不内嵌 ELF 头模板；可执行文件由 `rld elf` 生成，原始镜像由 `rld raw` 生成。
 - 汇编源码统一 4 空格缩进：标签、注释与 `alias` 顶格，指令与 `.uXX` 数据行缩进 4 空格；
   函数/顶层标签之间及段注释前后空行分隔，局部标签保持紧凑；指令注释只补充说明，不重复指令本身。
 

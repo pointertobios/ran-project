@@ -1,0 +1,815 @@
+// ---- alias 预处理 ----
+    .include "defs.rasmh"
+
+    .export preprocess
+    .extern die
+
+preprocess: // 初始化预处理状态并展开主源码
+    mov qword [0x610028], 0x612000
+    mov qword [0x6100e0], 0x0
+    mov qword [0x6103e0], 0x620000
+    mov qword [0x6103f0], 0x920000
+    add rsi, rdi
+    mov rdx, 0x820000
+    jmp pp_process
+pp_process: // 递归预处理 [rdi,rsi) 到 rdx 开始的 EXPBUF，返回 rax=新输出位置
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+pp_line:
+    cmp r12, r13
+    jae pp_done
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, r14
+    call pp_try_include
+    test rax, rax
+    je short pp_try_alias_line
+    mov r12, rax
+    mov r14, rdx
+    jmp pp_line
+pp_try_alias_line:
+    mov rdi, r12
+    mov rsi, r13
+    call pp_try_alias
+    test rax, rax
+    je short pp_copy_line
+    mov r12, rax
+    jmp pp_line
+pp_copy_line:
+    cmp r12, r13
+    jae pp_done
+    movzx eax, byte [r12]
+    cmp al, 0xa
+    je pp_copy_nl
+    cmp al, 0x2f
+    jne short pp_not_slash
+    lea rcx, [r12 + 0x1]
+    cmp rcx, r13
+    jae short pp_not_slash
+    cmp byte [rcx], 0x2f
+    jne short pp_not_slash
+pp_comment_loop:
+    cmp r12, r13
+    jae pp_done
+    movzx eax, byte [r12]
+    mov [r14], al
+    inc r14
+    inc r12
+    cmp al, 0xa
+    je pp_line
+    jmp short pp_comment_loop
+pp_not_slash:
+    cmp al, 0x22
+    je pp_copy_string
+    cmp al, 0x23
+    je pp_try_raw_hash
+    cmp al, 0x30
+    jb short pp_not_digit
+    cmp al, 0x39
+    ja short pp_not_digit
+    mov rdi, r12
+    mov rsi, r13
+    call pp_scan_ident
+    mov r15, rax
+    mov rdi, r12
+    mov rcx, r15
+    sub rcx, r12
+    call pp_copy_bytes
+    mov r12, r15
+    jmp pp_copy_line
+pp_not_digit:
+    call pp_is_ident_start
+    test rax, rax
+    je pp_copy_char
+    mov rdi, r12
+    mov rsi, r13
+    call pp_scan_ident
+    mov r15, rax
+    mov rdi, r12
+    mov rsi, r15
+    call pp_lookup_macro
+    test rax, rax
+    je short pp_copy_ident_raw
+    mov qword [0x6100e0], 0x0
+    mov rdi, [rax + 0x10]
+    mov rsi, [rax + 0x18]
+    call pp_copy_len
+    mov r12, r15
+    jmp pp_copy_line
+pp_copy_ident_raw:
+    mov qword [0x6100e0], 0x0
+    mov rcx, r15
+    sub rcx, r12
+    cmp rcx, 5
+    jne pp_cir_go
+    movzx eax, byte [r12]
+    cmp al, 0x2e
+    jne pp_cir_go
+    movzx eax, byte [r12 + 0x1]
+    cmp al, 0x72
+    jne pp_cir_go
+    movzx eax, byte [r12 + 0x2]
+    cmp al, 0x73
+    jne pp_cir_go
+    movzx eax, byte [r12 + 0x3]
+    cmp al, 0x74
+    jne pp_cir_go
+    movzx eax, byte [r12 + 0x4]
+    cmp al, 0x72
+    jne pp_cir_go
+    mov qword [0x6100e0], 0x1
+pp_cir_go:
+    mov rdi, r12
+    mov rcx, r15
+    sub rcx, r12
+    call pp_copy_bytes
+    mov r12, r15
+    jmp pp_copy_line
+pp_copy_char:
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    je short pp_cc_keep
+    cmp al, 0x9
+    je short pp_cc_keep
+    cmp al, 0xd
+    je short pp_cc_keep
+    mov qword [0x6100e0], 0x0
+pp_cc_keep:
+    mov [r14], al
+    inc r14
+    inc r12
+    jmp pp_copy_line
+pp_copy_nl:
+    mov qword [0x6100e0], 0x0
+    mov [r14], al
+    inc r14
+    inc r12
+    jmp pp_line
+// 复制转义字符串字面量到 EXPBUF（字符串内不展开别名）
+pp_copy_string:
+    cmp qword [0x6100e0], 0x0
+    jne pp_copy_raw0
+    movzx eax, byte [r12]
+    mov [r14], al
+    inc r14
+    inc r12
+pp_cs_loop:
+    cmp r12, r13
+    jae pp_done
+    movzx eax, byte [r12]
+    mov [r14], al
+    inc r14
+    inc r12
+    cmp al, 0xa
+    je pp_cs_nl
+    cmp al, 0x5c
+    jne short pp_cs_chkq
+    cmp r12, r13
+    jae pp_done
+    movzx eax, byte [r12]
+    mov [r14], al
+    inc r14
+    inc r12
+    jmp short pp_cs_loop
+pp_cs_chkq:
+    cmp al, 0x22
+    jne pp_cs_loop
+    mov qword [0x6100e0], 0x0
+    jmp pp_copy_line
+pp_cs_nl:
+    mov qword [0x6100e0], 0x0
+    jmp pp_line
+// 复制 0 个 # 的原始字符串（当前引号到下一个引号）
+pp_copy_raw0:
+    movzx eax, byte [r12]
+    mov [r14], al
+    inc r14
+    inc r12
+pp_cr0_loop:
+    cmp r12, r13
+    jae pp_done
+    movzx eax, byte [r12]
+    mov [r14], al
+    inc r14
+    inc r12
+    cmp al, 0x22
+    jne short pp_cr0_loop
+    mov qword [0x6100e0], 0x0
+    jmp pp_copy_line
+// 检查 #*"..."#* 原始字符串并整体复制
+pp_try_raw_hash:
+    mov rbx, r12
+    mov rbp, r12
+pp_trh_cnt:
+    cmp rbp, r13
+    jae pp_trh_fail
+    movzx eax, byte [rbp]
+    cmp al, 0x23
+    jne short pp_trh_chk
+    inc rbp
+    jmp short pp_trh_cnt
+pp_trh_chk:
+    cmp al, 0x22
+    jne pp_trh_fail
+    mov r15, rbp
+    sub r15, rbx
+    inc rbp
+pp_trh_find:
+    cmp rbp, r13
+    jae pp_trh_fail
+    movzx eax, byte [rbp]
+    cmp al, 0x22
+    jne short pp_trh_adv
+    mov rcx, rbp
+    inc rcx
+    mov rdx, r15
+pp_trh_h2:
+    test rdx, rdx
+    je pp_trh_found
+    cmp rcx, r13
+    jae short pp_trh_adv
+    cmp byte [rcx], 0x23
+    jne short pp_trh_adv
+    inc rcx
+    dec rdx
+    jmp short pp_trh_h2
+pp_trh_found:
+    mov rbp, rcx
+    mov rdi, rbx
+    mov rcx, rbp
+    sub rcx, rbx
+    call pp_copy_bytes
+    mov r12, rbp
+    mov qword [0x6100e0], 0x0
+    jmp pp_copy_line
+pp_trh_adv:
+    inc rbp
+    jmp short pp_trh_find
+pp_trh_fail:
+    jmp pp_copy_char
+
+pp_done:
+    mov qword [0x6100e0], 0x0
+    mov rax, r14
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+// 扫描标识符 [rdi,rsi)，返回结束指针 rax
+pp_scan_ident:
+    mov rax, rdi
+psi_loop:
+    cmp rax, rsi
+    jae short psi_done
+    movzx rcx, byte [rax]
+    cmp cl, 0x30
+    jb short psi_chk_letter
+    cmp cl, 0x39
+    jbe short psi_inc
+psi_chk_letter:
+    cmp cl, 0x41
+    jb short psi_chk_us
+    cmp cl, 0x5a
+    jbe short psi_inc
+    cmp cl, 0x61
+    jb short psi_chk_us
+    cmp cl, 0x7a
+    jbe short psi_inc
+psi_chk_us:
+    cmp cl, 0x5f
+    je short psi_inc
+    cmp cl, 0x2e
+    je short psi_inc
+    jmp short psi_done
+psi_inc:
+    inc rax
+    jmp short psi_loop
+psi_done:
+    ret
+// 判断 al 是否为标识符首字符（字母、下划线或点）
+pp_is_ident_start:
+    cmp al, 0x41
+    jb short ppis_chk_us
+    cmp al, 0x5a
+    jbe short ppis_yes
+    cmp al, 0x61
+    jb short ppis_chk_us
+    cmp al, 0x7a
+    jbe short ppis_yes
+ppis_chk_us:
+    cmp al, 0x5f
+    je short ppis_yes
+    cmp al, 0x2e
+    je short ppis_yes
+    xor rax, rax
+    ret
+ppis_yes:
+    mov rax, 0x1
+    ret
+// 将从 rdi 开始的 rcx 字节复制到展开缓冲区 r14，并检查上限
+pp_copy_bytes:
+    test rcx, rcx
+    je short ppcb_done
+    lea rax, [r14 + rcx]
+    mov rdx, 0x920000
+    cmp rax, rdx
+    ja die
+    mov rsi, rdi
+ppcb_loop:
+    movzx eax, byte [rsi]
+    mov [r14], al
+    inc rsi
+    inc r14
+    dec rcx
+    jne short ppcb_loop
+ppcb_done:
+    ret
+// 按 rdi..rsi 的长度复制（宏值文本输出）
+pp_copy_len:
+    mov rcx, rsi
+    jmp short pp_copy_bytes
+// 在 MACROTAB 中线性查找宏名，命中返回 32 字节表项指针
+pp_lookup_macro:
+    mov rcx, rsi
+    sub rcx, rdi
+    mov r8, [0x610028]
+    mov r9, 0x612000
+plm_loop:
+    cmp r9, r8
+    jae short plm_none
+    cmp [r9 + 0x8], rcx
+    jne short plm_next
+    mov r10, [r9]
+    mov r11, rdi
+    mov rdx, rcx
+plm_cmp:
+    test rdx, rdx
+    je short plm_found
+    movzx eax, byte [r11]
+    cmp al, [r10]
+    jne short plm_next
+    inc r11
+    inc r10
+    dec rdx
+    jmp short plm_cmp
+plm_found:
+    mov rax, r9
+    ret
+plm_next:
+    add r9, 0x20
+    jmp short plm_loop
+plm_none:
+    xor rax, rax
+    ret
+// 尝试解析行首 "alias 名字 = 值"；成功时登记宏并返回下一行指针
+pp_try_alias:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+pta_ws1:
+    cmp r12, r13
+    jae pta_fail
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    je short pta_ws1_inc
+    cmp al, 0x9
+    je short pta_ws1_inc
+    cmp al, 0xd
+    je short pta_ws1_inc
+    jmp short pta_chk_alias
+pta_ws1_inc:
+    inc r12
+    jmp short pta_ws1
+// 已跳过前导空白：逐字节检查 "alias" 关键字及其后空白
+pta_chk_alias:
+    lea rcx, [r12 + 0x5]
+    cmp rcx, r13
+    jae pta_fail
+    cmp byte [r12], 0x61
+    jne pta_fail
+    cmp byte [r12 + 0x1], 0x6c
+    jne pta_fail
+    cmp byte [r12 + 0x2], 0x69
+    jne pta_fail
+    cmp byte [r12 + 0x3], 0x61
+    jne pta_fail
+    cmp byte [r12 + 0x4], 0x73
+    jne pta_fail
+    movzx eax, byte [r12 + 0x5]
+    cmp al, 0x20
+    je short pta_after_kw
+    cmp al, 0x9
+    je short pta_after_kw
+    cmp al, 0xd
+    jne pta_fail
+pta_after_kw:
+    add r12, 0x5
+pta_ws2:
+    cmp r12, r13
+    jae die
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    je short pta_ws2_inc
+    cmp al, 0x9
+    je short pta_ws2_inc
+    cmp al, 0xd
+    je short pta_ws2_inc
+    jmp short pta_name
+pta_ws2_inc:
+    inc r12
+    jmp short pta_ws2
+// 解析宏名标识符并记录起止范围
+pta_name:
+    call pp_is_ident_start
+    test rax, rax
+    je die
+    mov r14, r12
+    mov rdi, r12
+    mov rsi, r13
+    call pp_scan_ident
+    mov r15, rax
+    mov [0x6100d8], r15
+    cmp r15, r14
+    je die
+// 宏名后允许空白，随后必须出现 "="
+pta_ws3:
+    mov r12, r15
+    cmp r12, r13
+    jae die
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    je short pta_ws3_inc
+    cmp al, 0x9
+    je short pta_ws3_inc
+    cmp al, 0xd
+    je short pta_ws3_inc
+    cmp al, 0x3d
+    jne die
+    inc r12
+    jmp short pta_val_ws
+pta_ws3_inc:
+    inc r15
+    jmp short pta_ws3
+pta_val_ws:
+    cmp r12, r13
+    jae die
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    je short pta_val_ws_inc
+    cmp al, 0x9
+    je short pta_val_ws_inc
+    cmp al, 0xd
+    jne short pta_val_start
+pta_val_ws_inc:
+    inc r12
+    jmp short pta_val_ws
+// 宏值从 '=' 后首个非空白字符开始，直到换行或 // 注释
+pta_val_start:
+    mov rbx, r12
+pta_val_loop:
+    cmp r12, r13
+    jae short pta_val_end
+    movzx eax, byte [r12]
+    cmp al, 0xa
+    je short pta_val_end
+    cmp al, 0x2f
+    jne short pta_val_adv
+    lea rcx, [r12 + 0x1]
+    cmp rcx, r13
+    jae short pta_val_adv
+    cmp byte [rcx], 0x2f
+    je short pta_val_end
+pta_val_adv:
+    inc r12
+    jmp short pta_val_loop
+pta_val_end:
+    mov rbp, r12
+// 去掉宏值末尾空白（空格/Tab/CR）
+pta_trim:
+    cmp rbp, rbx
+    jbe short pta_trim_done
+    movzx eax, byte [rbp - 0x1]
+    cmp al, 0x20
+    je short pta_trim_dec
+    cmp al, 0x9
+    je short pta_trim_dec
+    cmp al, 0xd
+    je short pta_trim_dec
+    jmp short pta_trim_done
+pta_trim_dec:
+    dec rbp
+    jmp short pta_trim
+// 写入宏表项 {name_ptr, name_len, val_ptr, val_len}，每项 32 字节
+pta_trim_done:
+    mov rdi, [0x610028]
+    lea rax, [rdi + 0x20]
+    mov rdx, 0x620000
+    cmp rax, rdx
+    ja die
+    mov [rdi], r14
+    mov rax, [0x6100d8]
+    sub rax, r14
+    mov [rdi + 0x8], rax
+    mov [rdi + 0x10], rbx
+    mov rax, rbp
+    sub rax, rbx
+    mov [rdi + 0x18], rax
+    add rdi, 0x20
+    mov [0x610028], rdi
+// 消费当前 alias 行剩余字符（含换行），返回下一行起点
+pta_skip_nl:
+    cmp r12, r13
+    jae short pta_ret
+    movzx eax, byte [r12]
+    inc r12
+    cmp al, 0xa
+    jne short pta_skip_nl
+pta_ret:
+    mov rax, r12
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+// 不是 alias 行：返回 0 并保留原行交给常规展开
+pta_fail:
+    xor rax, rax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+pp_read_file: // 读取路径 rdi 指向的 NUL 结尾文件到包含文件区，返回 rax=起点、rdx=长度
+    push rbx
+    push r12
+    push r13
+    push r14
+    xor rsi, rsi
+    xor rdx, rdx
+    mov rax, 0x2
+    syscall
+    test rax, rax
+    js die
+    mov rbx, rax
+    mov r12, [0x6103f0]
+    mov r13, r12
+    mov r14, 0xb20000
+pprf_loop:
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, r14
+    sub rdx, r13
+    test rdx, rdx
+    je die
+    xor rax, rax
+    syscall
+    test rax, rax
+    js die
+    je short pprf_done
+    add r13, rax
+    jmp short pprf_loop
+pprf_done:
+    mov rdi, rbx
+    mov rax, 0x3
+    syscall
+    mov [0x6103f0], r13
+    mov rax, r12
+    mov rdx, r13
+    sub rdx, r12
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+pp_try_include: // 尝试处理行首 .include "<path>"；返回 rax=下一行指针，rdx=更新后的输出指针；非 include 返回 rax=0
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov rbp, rdx
+ppin_ws1:
+    cmp r12, r13
+    jae ppin_none
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    je short ppin_ws1_inc
+    cmp al, 0x9
+    je short ppin_ws1_inc
+    cmp al, 0xd
+    je short ppin_ws1_inc
+    jmp ppin_chk
+ppin_ws1_inc:
+    inc r12
+    jmp short ppin_ws1
+ppin_chk:
+    lea rcx, [r12 + 0x8]
+    cmp rcx, r13
+    jae ppin_none
+    cmp byte [r12], 0x2e
+    jne ppin_none
+    cmp byte [r12 + 0x1], 0x69
+    jne ppin_none
+    cmp byte [r12 + 0x2], 0x6e
+    jne ppin_none
+    cmp byte [r12 + 0x3], 0x63
+    jne ppin_none
+    cmp byte [r12 + 0x4], 0x6c
+    jne ppin_none
+    cmp byte [r12 + 0x5], 0x75
+    jne ppin_none
+    cmp byte [r12 + 0x6], 0x64
+    jne ppin_none
+    cmp byte [r12 + 0x7], 0x65
+    jne ppin_none
+    movzx eax, byte [r12 + 0x8]
+    cmp al, 0x20
+    je ppin_after_kw
+    cmp al, 0x9
+    je ppin_after_kw
+    cmp al, 0xd
+    je ppin_after_kw
+    jmp ppin_none
+ppin_after_kw:
+    add r12, 0x8
+ppin_ws2:
+    cmp r12, r13
+    jae die
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    je short ppin_ws2_inc
+    cmp al, 0x9
+    je short ppin_ws2_inc
+    cmp al, 0xd
+    je short ppin_ws2_inc
+    cmp al, 0x22
+    jne die
+    jmp short ppin_path_start
+ppin_ws2_inc:
+    inc r12
+    jmp short ppin_ws2
+ppin_path_start:
+    inc r12
+    mov rbx, r12
+ppin_path_scan:
+    cmp r12, r13
+    jae die
+    movzx eax, byte [r12]
+    cmp al, 0x22
+    je ppin_path_end
+    cmp al, 0xa
+    je die
+    inc r12
+    jmp short ppin_path_scan
+ppin_path_end:
+    mov r15, r12
+    sub r15, rbx
+    test r15, r15
+    je die
+    inc r12
+ppin_tail_ws:
+    cmp r12, r13
+    jae ppin_line_done
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    je short ppin_tail_ws_inc
+    cmp al, 0x9
+    je short ppin_tail_ws_inc
+    cmp al, 0xd
+    je short ppin_tail_ws_inc
+    cmp al, 0xa
+    je short ppin_line_nl
+    cmp al, 0x2f
+    je short ppin_comment_chk
+    jmp die
+ppin_tail_ws_inc:
+    inc r12
+    jmp short ppin_tail_ws
+ppin_comment_chk:
+    lea rcx, [r12 + 0x1]
+    cmp rcx, r13
+    jae die
+    cmp byte [rcx], 0x2f
+    jne die
+ppin_comment_skip:
+    inc r12
+    cmp r12, r13
+    jae ppin_line_done
+    cmp byte [r12], 0xa
+    je short ppin_line_nl
+    jmp short ppin_comment_skip
+ppin_line_nl:
+    inc r12
+ppin_line_done:
+    mov r14, r12
+    mov rdi, [0x6103e0]
+    mov r8, rdi
+    cmp byte [rbx], 0x2f
+    je ppin_copy_inc
+    mov r9, [0x610170]
+    mov r10, [0x610178]
+    mov r11, r10
+ppin_find_slash:
+    test r11, r11
+    je ppin_copy_inc
+    dec r11
+    mov rax, r9
+    add rax, r11
+    cmp byte [rax], 0x2f
+    jne ppin_find_slash
+    inc r11
+    mov rsi, r9
+    mov rcx, r11
+ppin_copy_dir:
+    test rcx, rcx
+    je ppin_copy_inc
+    movzx eax, byte [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp ppin_copy_dir
+ppin_copy_inc:
+    mov rsi, rbx
+    mov rcx, r15
+ppin_copy_path:
+    test rcx, rcx
+    je ppin_path_built
+    movzx eax, byte [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp ppin_copy_path
+ppin_path_built:
+    xor eax, eax
+    mov [rdi], al
+    inc rdi
+    lea rax, [rdi - 0x1]
+    mov r9, rax
+    sub r9, r8
+    mov rcx, 0x820000
+    cmp rdi, rcx
+    ja die
+    mov [0x6103e0], rdi
+    mov rax, [0x610170]
+    push rax
+    mov rax, [0x610178]
+    push rax
+    mov [0x610170], r8
+    mov [0x610178], r9
+    mov rdi, r8
+    call pp_read_file
+    mov rdi, rax
+    mov rsi, rdx
+    add rsi, rdi
+    mov rdx, rbp
+    call pp_process
+    mov rbp, rax
+    pop rcx
+    pop rdx
+    mov [0x610170], rdx
+    mov [0x610178], rcx
+    mov rax, r14
+    mov rdx, rbp
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+ppin_none:
+    xor eax, eax
+    xor edx, edx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+

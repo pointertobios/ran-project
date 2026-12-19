@@ -1,0 +1,483 @@
+// rasm 模块：汇编器指令解析（.str/.rstr/.address/.align/.export/.extern/.i386/.amd64）
+    .include "defs.rasmh"
+
+    .export parse_directive_entry
+    .extern die, tok_advance, expr_parse, parse_directive_values, emit_byte, simple_escape_table
+
+parse_directive_entry: // .str/.rstr/.address/.align/.export/.extern/.i386/.amd64 与数据指令分派
+    cmp r14, 0x10
+    je parse_str_directive
+    cmp r14, 0x11
+    je parse_rstr_directive
+    cmp r14, 0x12
+    je parse_address_directive
+    cmp r14, 0x13
+    je parse_align_directive
+    cmp r14, 0x14
+    je parse_export_directive
+    cmp r14, 0x15
+    je parse_i386_directive
+    cmp r14, 0x16
+    je parse_amd64_directive
+    cmp r14, 0x17
+    je parse_export_directive
+    jmp parse_directive_values
+
+// .str：解析转义字符串并输出字节
+parse_str_directive:
+    push r12
+    push r13
+    push rbx
+    push rbp
+    push r14
+    push r15
+    cmp qword [0x610300], 0xf
+    jne die
+    mov r12, [0x610310]
+    mov r13, [0x610318]
+    inc r12
+    dec r13
+psd_loop:
+    cmp r12, r13
+    jae psd_done
+    movzx eax, byte [r12]
+    cmp al, 0x5c
+    je psd_escape
+    call emit_byte
+    inc r12
+    jmp psd_loop
+psd_escape:
+    inc r12
+    cmp r12, r13
+    jae die
+    movzx eax, byte [r12]
+    lea rcx, [rel simple_escape_table]
+    movzx eax, byte [rcx + rax]
+    test eax, eax
+    jne psd_emit_byte
+    movzx eax, byte [r12]
+    cmp al, 0x30
+    jb die
+    cmp al, 0x37
+    jbe psd_octal
+    cmp al, 0x55
+    je psd_ucn_u8
+    cmp al, 0x75
+    je psd_ucn_u4
+    cmp al, 0x78
+    je psd_hex
+    jmp die
+psd_emit_byte:
+    call emit_byte
+    inc r12
+    jmp psd_loop
+psd_octal:
+    xor ebp, ebp
+    mov ebx, 3
+psd_oct_loop:
+    cmp r12, r13
+    jae psd_oct_end
+    movzx eax, byte [r12]
+    sub eax, 0x30
+    cmp eax, 0x7
+    ja psd_oct_end
+    shl ebp, 3
+    add ebp, eax
+    inc r12
+    dec ebx
+    jne psd_oct_loop
+psd_oct_end:
+    cmp ebp, 0x100
+    jae die
+    mov eax, ebp
+    call emit_byte
+    jmp psd_loop
+psd_hex:
+    inc r12
+    xor ebp, ebp
+    xor ebx, ebx
+psd_hex_loop:
+    cmp r12, r13
+    jae psd_hex_end
+    movzx eax, byte [r12]
+    call hex_val
+    cmp eax, 0x10
+    jae psd_hex_end
+    shl ebp, 4
+    or ebp, eax
+    cmp ebp, 0x100
+    jae die
+    inc ebx
+    inc r12
+    jmp psd_hex_loop
+psd_hex_end:
+    test ebx, ebx
+    je die
+    mov eax, ebp
+    call emit_byte
+    jmp psd_loop
+psd_ucn_u4:
+    mov ebx, 4
+    jmp short psd_ucn_start
+psd_ucn_u8:
+    mov ebx, 8
+psd_ucn_start:
+    xor ebp, ebp
+    inc r12
+psd_ucn_loop:
+    test ebx, ebx
+    je psd_ucn_done
+    cmp r12, r13
+    jae die
+    movzx eax, byte [r12]
+    call hex_val
+    cmp eax, 0x10
+    jae die
+    shl rbp, 4
+    or rbp, rax
+    inc r12
+    dec ebx
+    jmp psd_ucn_loop
+psd_ucn_done:
+    cmp rbp, 0x10ffff
+    ja die
+    cmp rbp, 0xd800
+    jb short psd_ucn_ok
+    cmp rbp, 0xdfff
+    jbe die
+psd_ucn_ok:
+    mov rax, rbp
+    call emit_utf8
+    jmp psd_loop
+psd_done:
+    call tok_advance
+    mov rax, [0x610300]
+    cmp rax, 0x1
+    je short psd_ret
+    cmp rax, 0x0
+    jne die
+psd_ret:
+    pop r15
+    pop r14
+    pop rbp
+    pop rbx
+    pop r13
+    pop r12
+    ret
+hex_val: // eax 字符 -> 0..15，非法返回 0x10
+    cmp eax, 0x30
+    jb short hv_bad
+    cmp eax, 0x39
+    jbe short hv_digit
+    cmp eax, 0x41
+    jb short hv_bad
+    cmp eax, 0x46
+    jbe short hv_upper
+    cmp eax, 0x61
+    jb short hv_bad
+    cmp eax, 0x66
+    ja short hv_bad
+    sub eax, 0x57
+    ret
+hv_upper:
+    sub eax, 0x37
+    ret
+hv_digit:
+    sub eax, 0x30
+    ret
+hv_bad:
+    mov eax, 0x10
+    ret
+emit_utf8: // 将 rax 码点编码为 UTF-8 字节
+    cmp rax, 0x7f
+    ja short eu2
+    call emit_byte
+    ret
+eu2:
+    cmp rax, 0x7ff
+    ja short eu3
+    mov r9, rax
+    mov r8, rax
+    shr r8, 6
+    or r8, 0xc0
+    mov rax, r8
+    call emit_byte
+    mov r8, r9
+    and r8, 0x3f
+    or r8, 0x80
+    mov rax, r8
+    call emit_byte
+    ret
+eu3:
+    cmp rax, 0xffff
+    ja short eu4
+    mov r9, rax
+    mov r8, rax
+    shr r8, 12
+    or r8, 0xe0
+    mov rax, r8
+    call emit_byte
+    mov r8, r9
+    shr r8, 6
+    and r8, 0x3f
+    or r8, 0x80
+    mov rax, r8
+    call emit_byte
+    mov r8, r9
+    and r8, 0x3f
+    or r8, 0x80
+    mov rax, r8
+    call emit_byte
+    ret
+eu4:
+    mov r9, rax
+    mov r8, rax
+    shr r8, 18
+    or r8, 0xf0
+    mov rax, r8
+    call emit_byte
+    mov r8, r9
+    shr r8, 12
+    and r8, 0x3f
+    or r8, 0x80
+    mov rax, r8
+    call emit_byte
+    mov r8, r9
+    shr r8, 6
+    and r8, 0x3f
+    or r8, 0x80
+    mov rax, r8
+    call emit_byte
+    mov r8, r9
+    and r8, 0x3f
+    or r8, 0x80
+    mov rax, r8
+    call emit_byte
+    ret
+
+// .rstr：输出 #*"..."#* 定界符内的原始字节
+parse_rstr_directive:
+    push r12
+    push r13
+    push rbx
+    push rbp
+    push r14
+    push r15
+    cmp qword [0x610300], 0x10
+    jne die
+    mov r12, [0x610310]
+    mov r13, [0x610318]
+    xor ebx, ebx
+    movzx eax, byte [r12]
+    cmp al, 0x22
+    je short prs_n0
+prs_hash:
+    cmp r12, r13
+    jae die
+    movzx eax, byte [r12]
+    cmp al, 0x23
+    jne short prs_after
+    inc r12
+    inc rbx
+    jmp short prs_hash
+prs_after:
+    cmp al, 0x22
+    jne die
+    inc r12
+    mov rdx, r13
+    sub rdx, rbx
+    dec rdx
+    jmp short prs_check
+prs_n0:
+    inc r12
+    mov rdx, r13
+    dec rdx
+prs_check:
+    movzx eax, byte [rdx]
+    cmp al, 0x22
+    jne die
+    mov r13, rdx
+prs_emit:
+    cmp r12, r13
+    jae prs_done
+    movzx eax, byte [r12]
+    call emit_byte
+    inc r12
+    jmp prs_emit
+prs_done:
+    call tok_advance
+    mov rax, [0x610300]
+    cmp rax, 0x1
+    je short prs_ret
+    cmp rax, 0x0
+    jne die
+prs_ret:
+    pop r15
+    pop r14
+    pop rbp
+    pop rbx
+    pop r13
+    pop r12
+    ret
+
+// .address：[+]<表达式> 设置或相对增加符号地址计数器
+parse_address_directive:
+    push r12
+    push r13
+    xor r12, r12
+    cmp qword [0x610300], 0x8
+    jne short pad_expr
+    mov r12, 0x1
+    call tok_advance
+pad_expr:
+    mov qword [0x610098], 0x0
+    mov qword [0x6100a8], 0x1
+    call expr_parse
+    mov qword [0x6100a8], 0x0
+    test rdx, rdx
+    jne die
+    mov r13, rax
+    mov rax, [0x610300]
+    cmp rax, 0x1
+    je short pad_args_ok
+    cmp rax, 0x0
+    jne die
+pad_args_ok:
+    mov rcx, [0x610000]
+    sub rcx, 0x510000
+    test r12, r12
+    je short pad_abs
+    mov rax, [0x6100f0]
+    add rax, r13
+    mov [0x6100f0], rax
+    jmp short pad_done
+pad_abs:
+    mov rax, r13
+    sub rax, rcx
+    mov [0x6100f0], rax
+pad_done:
+    cmp qword [0x6100f0], 0x0
+    jne die
+    pop r13
+    pop r12
+    ret
+
+// .i386/.amd64：切换当前汇编模式（默认 amd64）
+parse_i386_directive:
+    mov qword [0x610168], 0x1
+    jmp short parse_mode_directive
+parse_amd64_directive:
+    mov qword [0x610168], 0x0
+parse_mode_directive:
+    mov rax, [0x610300]
+    cmp rax, 0x1
+    je short pmd_done
+    cmp rax, 0x0
+    jne die
+pmd_done:
+    ret
+
+// .export/.extern：登记导出或外部符号名（可在符号定义前后出现）
+parse_export_directive:
+    push r12
+    push r13
+    push rbx
+    push rbp
+    push r14
+    push r15
+pex_next:
+    cmp qword [0x610300], 0x2
+    jne die
+    mov r12, [0x610310]
+    mov r13, [0x610318]
+    sub r13, r12
+    test r13, r13
+    je die
+    cmp r13, 0xff
+    ja die
+    mov rdi, [0x610100]
+    lea rax, [rdi + r13 + 0x2]
+    mov rcx, 0x620000
+    cmp rax, rcx
+    ja die
+    mov rax, r13
+    mov [rdi], al
+    xor eax, eax
+    cmp r14, 0x17
+    jne short pex_flag_ok
+    mov eax, 0x2
+pex_flag_ok:
+    mov [rdi + 0x1], al
+    add rdi, 0x2
+    mov rsi, r12
+    mov rcx, r13
+pex_copy:
+    test rcx, rcx
+    je short pex_copied
+    movzx eax, byte [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp short pex_copy
+pex_copied:
+    mov [0x610100], rdi
+    call tok_advance
+    mov rax, [0x610300]
+    cmp rax, 0x5
+    je short pex_comma
+    cmp rax, 0x1
+    je short pex_done
+    cmp rax, 0x0
+    jne die
+    jmp short pex_done
+pex_comma:
+    call tok_advance
+    jmp pex_next
+pex_done:
+    pop r15
+    pop r14
+    pop rbp
+    pop rbx
+    pop r13
+    pop r12
+    ret
+
+// .align：以零字节填充当前地址至对齐边界
+parse_align_directive:
+    push r12
+    push r13
+    mov qword [0x610098], 0x0
+    mov qword [0x6100a8], 0x1
+    call expr_parse
+    mov qword [0x6100a8], 0x0
+    test rdx, rdx
+    jne die
+    mov r12, rax
+    test r12, r12
+    je die
+    mov rax, [0x610300]
+    cmp rax, 0x1
+    je short pal_args_ok
+    cmp rax, 0x0
+    jne die
+pal_args_ok:
+    mov rax, [0x610000]
+    sub rax, 0x510000
+    add rax, [0x6100f0]
+    xor rdx, rdx
+    div r12
+    mov r13, r12
+    sub r13, rdx
+    test rdx, rdx
+    je short pal_done
+pal_loop:
+    xor eax, eax
+    call emit_byte
+    dec r13
+    jne short pal_loop
+pal_done:
+    pop r13
+    pop r12
+    ret
+

@@ -159,7 +159,8 @@
   在所有对象的 `GLOBAL` 导出符号中解析，并把 `link_base + out_off + value` 写入 `e_entry`。
   原始二进制模式不保存入口地址，也不接受 `--entry`。
 - ELF64 输出为单个 `PT_LOAD` 段：`p_offset = 0`，`p_vaddr = p_paddr = 0x400000`，
-  `p_filesz = p_memsz = 输出文件大小`，权限为 `R|W|X`，无节头。
+  `p_filesz = 输出文件大小`，`p_memsz = 0x720000`（固定映射 `0x400000`–`0xb20000` 工作区），
+  权限为 `R|W|X`，无节头。
 
 ## 8. 后续 rasm 输出对象时的映射
 

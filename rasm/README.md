@@ -6,11 +6,29 @@
 
 ## 使用
 
-源码位于 `src/rasm.rasm`。自举构建使用当前 `rasm/rasm` 输出 ROBJ 目标文件，再由 `rld raw` 链接为可执行文件：
+源码位于 `src/`，按模块拆分；直接被汇编的模块使用 `.rasm` 后缀，被 `.include` 的共享定义使用 `.rasmh` 后缀：
+
+- `rasm.rasm`：程序入口、文件/进程 I/O 与错误处理
+- `preprocess.rasm`：`.include` 与 `alias` 预处理
+- `front.rasm`：词法 DFA、token 流、符号表、修复与表达式解析
+- `encode.rasm`：字节输出、内存操作数与指令编码器
+- `actions.rasm`：操作数解析辅助与分支/调用/数据指令编码入口
+- `parser.rasm`：语句/行解析与第一趟主循环
+- `object.rasm`：ROBJ 目标文件生成与符号化表达式解析
+- `directives.rasm`：汇编器指令解析
+- `instructions.rasm`：指令编码
+- `tables.rasm`：词法/语法/编码数据表
+- `defs.rasmh`：被各模块 `.include` 的共享内存布局、结构与常量定义
+
+自举构建使用当前 `rasm/rasm` 分别输出各模块的 ROBJ 目标文件，再由 `rld elf` 链接为可执行文件：
 
 ```sh
-./rasm/rasm rasm/src/rasm.rasm rasm.obj
-./rld/rld raw rasm/rasm rasm.obj
+for f in rasm preprocess front encode actions parser object directives instructions tables; do
+    ./rasm/rasm "rasm/src/$f.rasm" "/tmp/$f.obj"
+done
+./rld/rld elf rasm/rasm /tmp/rasm.obj /tmp/preprocess.obj /tmp/front.obj /tmp/encode.obj \
+    /tmp/actions.obj /tmp/parser.obj /tmp/object.obj /tmp/directives.obj \
+    /tmp/instructions.obj /tmp/tables.obj
 ```
 
 汇编器用法：
@@ -45,7 +63,7 @@
   - `.str "..."`：转义字符串，支持 C/C++ 转义字符（简单转义、1–3 位八进制、`\x` 十六进制、`\uXXXX` / `\UXXXXXXXX` UTF-8）
   - `.rstr #*"..."#*`：原始字符串，两侧 `#` 数量相同（可为 0），内容原样输出且可跨行
 - 符号与别名：`label:` 程序符号；`.export 符号[,符号...]` 将符号标记为 `GLOBAL`（可在定义前后出现）；`.extern 符号[,符号...]` 声明定义在其他 ROBJ 中的外部符号（不进入导出表；本地定义不得与其同名；重定位符号必须已定义或已声明）；`alias 名称 = 值` 编译期纯文本替换
-- 包含：`.include "<path>"` 在预处理阶段读取目标文件（相对当前正在汇编的源码文件所在目录解析，支持嵌套；以 `/` 开头按绝对路径），并将内容插入指令位置；被包含文件中的 `alias` 也会生效
+- 包含：`.include "<path>"` 在预处理阶段读取目标文件（相对当前正在汇编的源码文件所在目录解析，支持嵌套；以 `/` 开头按绝对路径），并将内容插入指令位置；被包含文件中的 `alias` 也会生效；被包含的共享源码使用 `.rasmh` 后缀以区别直接汇编的 `.rasm` 文件
 - 汇编模式：`.i386` / `.amd64` 切换 32/64 位模式（默认 `amd64`）；i386 拒绝 64 位寄存器、REX 专用寄存器、`movabs`、`movsxd`、`syscall`、`sysret`、`cr8`、`qword` 操作数及 `[rip]` / `[rel]`；同一写法按模式生成对应编码（绝对寻址、地址大小前缀、`push` / `pop` 默认宽度、i386 `inc` / `dec` 32 位寄存器短编码等）
 - 数字与表达式：`0x` / `0b` / `0o` / 十进制（支持完整 64 位无符号数）；表达式使用 65 位有符号数求值（符号位 + 64 位无符号位模式），支持 `+ - * /`、括号、一元 `+/-` 与符号替换，溢出或除零报错
 - 指令：

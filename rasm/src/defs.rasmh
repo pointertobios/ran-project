@@ -1,0 +1,138 @@
+// rasm 共享定义：内存布局、token/操作数结构、指令/修复类型与系统调用号
+
+// ==== 内存布局与运行时状态 alias ====
+// 输入/输出缓冲区与全局指针
+alias INBUF = 0x410000          // 原始源文件缓冲区
+alias OUTBUF = 0x510000         // 输出镜像字节缓冲区
+alias OUTPTR = 0x610000         // 当前输出位置
+alias OUTEND = 0x610008         // 输出缓冲区上限
+alias OUTPATH = 0x610010        // 输出文件路径
+alias SYMPTR = 0x610018         // 符号表写入指针
+alias FIXPTR = 0x610020         // 修复表写入指针
+alias MACROPTR = 0x610028       // alias 宏表写入指针
+// 解析/编码临时状态
+alias MNEM = 0x610030           // 当前指令编号
+alias TOKLEN = 0x610038         // token 长度
+alias MEM_REG = 0x610040        // 内存操作数 ModRM.reg 字段
+alias MEM_TAIL = 0x610048       // 内存位移之后跟随的立即数字节数
+alias FIXEXPRPTR = 0x610050     // 修复表达式文本写入指针
+alias TMP_VAL = 0x610058        // 临时值
+alias TMP_S = 0x610060          // 临时寄存器大小
+alias TMP_D = 0x610068          // 临时寄存器编号
+alias TMP_R = 0x610070          // 临时比例值
+alias EXPR_START = 0x610088     // 当前表达式源文本起点
+alias EXPR_END = 0x610090       // 当前表达式源文本终点
+alias EXPR_SYM = 0x610098       // 表达式含未求值符号标志
+alias PASS2 = 0x6100a8          // 第二趟标志
+alias STR_MODE = 0x6100e0         // 下一个字符串按原始字符串词法处理
+alias ADDR_BASE = 0x6100f0        // 符号地址基偏移
+alias EXPR_SIGN = 0x6100f8        // 表达式结果临时符号位
+alias MEM_DISP_SIGN = 0x6100c8    // 内存位移累加符号位
+alias MEM_TERM_SIGN = 0x6100d0    // 内存常量项符号位
+// ROBJ 目标文件输出与 .export/.extern 状态
+alias EXPTAB = 0x613000         // .export/.extern 名称表
+alias OBJEXP = 0x410000         // 导出表生成缓冲（复用 INBUF）
+alias OBJREL = 0x820000         // 重定位表生成缓冲（复用 EXPBUF）
+alias OBJHDR = 0x610400         // ROBJ 文件头缓冲
+alias EXPPTR = 0x610100         // .export/.extern 名称表写入指针
+alias SX_HAS = 0x610108         // 符号表达式是否含符号
+alias SX_NAME_PTR = 0x610110    // 符号表达式中的符号名指针
+alias SX_NAME_LEN = 0x610118    // 符号表达式中的符号名长度
+alias OBJ_EXPCOUNT = 0x610120   // 导出表项数
+alias OBJ_RELCOUNT = 0x610128   // 重定位表项数
+alias OBJ_STRSIZE = 0x610130    // 字符串表大小
+alias OBJ_EXPPORT = 0x610138    // 导出表写指针
+alias OBJ_RELPTR = 0x610140     // 重定位表写指针
+alias OBJ_IMGSIZE = 0x610148    // 镜像大小
+alias OBJ_EXPORT_OFF = 0x610150 // 导出表文件偏移
+alias OBJ_RELOC_OFF = 0x610158  // 重定位表文件偏移
+alias OBJ_STR_OFF = 0x610160    // 字符串表文件偏移
+alias ASM_MODE = 0x610168       // 当前汇编模式：0=amd64，1=i386
+// 操作数结构
+alias OP1 = 0x610180            // 第一操作数结构
+alias OP2 = 0x610200            // 第二操作数结构
+// token 流与词法状态
+alias TK_CUR = 0x610300         // 当前 token 槽（32 字节）
+alias TK_NEXT = 0x610320        // 下一 token 槽（32 字节）
+alias LEX_POS = 0x610340        // 词法扫描位置
+alias LEX_END = 0x610348        // 词法输入终点
+// 缓冲区与表
+alias TOKBUF = 0x611000         // 标识符/寄存器/符号名缓冲
+alias MACROTAB = 0x612000       // alias 表（项 32 字节）
+alias SYMTAB = 0x620000        // 符号表（变长项）
+alias EXPBUF = 0x820000         // 预处理展开后的源码
+alias FIXTAB = 0x920000         // 修复表（项 48 字节）
+alias FIXEXPR = 0xa20000        // 修复表达式文本区
+
+// ==== token / 操作数结构字段 ====
+alias TK_KIND = 0
+alias TK_VAL = 8
+alias TK_START = 16
+alias TK_END = 24
+alias OP_TYPE = 0
+alias OP_SIZE = 8
+alias OP_REG = 16
+alias OP_INDEX = 24
+alias OP_SCALE = 32
+alias OP_DISP = 40
+alias OP_IMM = 48
+alias OP_REL = 56
+alias OP_EXPR_PTR = 64
+alias OP_EXPR_LEN = 72
+alias OP_ADDR32 = 80
+alias OP_SYM = 88
+
+// ==== token 类型 ====
+alias T_EOF = 0
+alias T_NL = 1
+alias T_WORD = 2
+alias T_NUM = 3
+alias T_COLON = 4
+alias T_COMMA = 5
+alias T_LBRACK = 6
+alias T_RBRACK = 7
+alias T_PLUS = 8
+alias T_MINUS = 9
+alias T_STAR = 10
+alias T_SLASH = 11
+alias T_LPAREN = 12
+alias T_RPAREN = 13
+alias T_EQ = 14
+alias T_STR = 15
+alias T_RSTR = 16
+
+// ==== 操作数种类、寄存器与指令编号 ====
+alias OP_KIND_REG = 1
+alias OP_KIND_IMM = 2
+alias OP_KIND_MEM = 3
+alias OP_KIND_CR = 5
+alias OP_KIND_SREG = 4
+alias REG_NONE = 0x10
+alias MNEM_MOV = 1
+alias MNEM_MOVZX = 2
+alias MNEM_MOVSX = 3
+alias MNEM_MOVSXD = 4
+alias MNEM_MOVABS = 5
+alias MNEM_LEA = 6
+
+// ==== 修复类型 ====
+alias FK_U8 = 0
+alias FK_U16 = 1
+alias FK_U32 = 2
+alias FK_U64 = 3
+alias FK_IMM8 = 4
+alias FK_IMM16 = 5
+alias FK_IMM32 = 6
+alias FK_IMM64 = 7
+alias FK_DISP8 = 8
+alias FK_DISP32 = 9
+alias FK_REL8 = 10
+alias FK_REL32 = 11
+alias FK_RET16 = 12
+
+// ==== Linux x86-64 系统调用号 ====
+alias SYS_READ = 0
+alias SYS_WRITE = 1
+alias SYS_OPEN = 2
+alias SYS_CLOSE = 3
+alias SYS_EXIT = 60
