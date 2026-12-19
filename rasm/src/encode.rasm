@@ -32,7 +32,10 @@ eb_loop:
     ret
     .export emit_rex
 emit_rex: // 按 W/reg/index/base/force 输出 REX 前缀
-    push rdi
+{
+    alias ER_SAVE_RDI = rsp
+    sub rsp, 0x8
+    mov [ER_SAVE_RDI], rdi
     mov rax, 0x40
     test rdi, rdi
     je short er_no_w
@@ -65,7 +68,8 @@ er_no_b:
     jne die
     test r8, r8
     jne die
-    pop rdi
+    mov rdi, [ER_SAVE_RDI]
+    add rsp, 0x8
     ret
 er_mode_ok:
     cmp rax, 0x40
@@ -75,8 +79,10 @@ er_mode_ok:
 er_emit:
     call emit_byte
 er_done:
-    pop rdi
+    mov rdi, [ER_SAVE_RDI]
+    add rsp, 0x8
     ret
+}
     .export emit_mem_prefix
 emit_mem_prefix: // 32 位地址模式时输出 0x67 前缀
     cmp qword [rdi + 0x50], 0x2

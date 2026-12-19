@@ -66,6 +66,8 @@ alias LEX_END = 0x610348        // 词法输入终点
 // 缓冲区与表
 alias TOKBUF = 0x611000         // 标识符/寄存器/符号名缓冲
 alias MACROTAB = 0x612000       // alias 表（项 32 字节）
+alias SCOPEPTR = 0x610878       // 词法作用域栈写入指针
+alias SCOPESTK = 0x610880       // 词法作用域栈（每项 8 字节）
 alias SYMTAB = 0x620000        // 符号表（变长项）
 alias EXPBUF = 0x820000         // 预处理展开后的源码
 alias FIXTAB = 0x920000         // 修复表（项 48 字节）

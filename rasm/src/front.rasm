@@ -178,15 +178,20 @@ lex_act_num_append:
     jmp lex_loop
 // 数字结束：调用标准库解析并产出 T_NUM
 lex_act_num_emit:
+{
+    alias LNE_SAVE_R8 = rsp + 0x10
+    alias LNE_SAVE_R9 = rsp + 0x8
+    alias LNE_SAVE_R10 = rsp
     mov rax, [0x610380]
     mov rsi, r9
     sub rsi, rax
     je die
     cmp rsi, [0x610378]
     ja die
-    push r8
-    push r9
-    push r10
+    sub rsp, 0x18
+    mov [LNE_SAVE_R8], r8
+    mov [LNE_SAVE_R9], r9
+    mov [LNE_SAVE_R10], r10
     mov rdi, rax
     mov rax, [0x610370]
     cmp rax, 0x2
@@ -206,9 +211,10 @@ lne_oct:
 lne_hex:
     call std.parse.u64_hex
 lne_done:
-    pop r10
-    pop r9
-    pop r8
+    mov r10, [LNE_SAVE_R10]
+    mov r9, [LNE_SAVE_R9]
+    mov r8, [LNE_SAVE_R8]
+    add rsp, 0x18
     test rdx, rdx
     je die
     mov rcx, r9
@@ -223,6 +229,7 @@ lne_done:
     mov [0x610340], r9
     mov qword [0x6100e0], 0x0
     ret
+}
 // 记录 "/" 起点，等待判断是否为 // 注释
 lex_act_slash_start:
     mov [0x610358], r9
@@ -775,6 +782,9 @@ fixexpr_append_char: // 向修复表达式区追加一个字符
     ret
     .export expr_parse
 expr_parse: // 编译期表达式：加减（rax=低64位，rdx=符号位）
+{
+    alias EP_SAVE_RAX = rsp
+    alias EP_SAVE_RDX = rsp + 0x8
     call expr_term
 ep_loop:
     mov rcx, [0x610300]
@@ -784,8 +794,9 @@ ep_loop:
     je short ep_minus
     ret
 ep_plus:
-    push rax
-    push rdx
+    sub rsp, 0x10
+    mov [EP_SAVE_RAX], rax
+    mov [EP_SAVE_RDX], rdx
     call next_reg_lookup
     test rax, rax
     jne ep_stop_pop
@@ -793,8 +804,9 @@ ep_plus:
     call expr_term
     mov rcx, rax
     mov r8, rdx
-    pop rdx
-    pop rax
+    mov rdx, [EP_SAVE_RDX]
+    mov rax, [EP_SAVE_RAX]
+    add rsp, 0x10
     cmp qword [0x610098], 0x0
     jne short ep_zero
     mov r9, rdx
@@ -812,8 +824,9 @@ ep_zero:
     xor edx, edx
     jmp ep_loop
 ep_minus:
-    push rax
-    push rdx
+    sub rsp, 0x10
+    mov [EP_SAVE_RAX], rax
+    mov [EP_SAVE_RDX], rdx
     call next_reg_lookup
     test rax, rax
     jne ep_stop_pop
@@ -821,8 +834,9 @@ ep_minus:
     call expr_term
     mov rcx, rax
     mov r8, rdx
-    pop rdx
-    pop rax
+    mov rdx, [EP_SAVE_RDX]
+    mov rax, [EP_SAVE_RAX]
+    add rsp, 0x10
     cmp qword [0x610098], 0x0
     jne short ep_zero
     mov r9, rdx
@@ -836,12 +850,17 @@ ep_minus:
 ep_minus_ok:
     jmp ep_loop
 ep_stop_pop:
-    pop rdx
-    pop rax
+    mov rdx, [EP_SAVE_RDX]
+    mov rax, [EP_SAVE_RAX]
+    add rsp, 0x10
     ret
+}
 // 编译期表达式：乘除，连续左结合
     .export expr_term
 expr_term: // 编译期表达式：乘除
+{
+    alias ET_SAVE_RAX = rsp
+    alias ET_SAVE_RDX = rsp + 0x8
     call expr_factor
 et_loop:
     mov rcx, [0x610300]
@@ -851,27 +870,31 @@ et_loop:
     je short et_div
     ret
 et_mul:
-    push rax
-    push rdx
+    sub rsp, 0x10
+    mov [ET_SAVE_RAX], rax
+    mov [ET_SAVE_RDX], rdx
     call tok_advance
     call expr_factor
     mov rcx, rax
     mov r8, rdx
-    pop rdx
-    pop rax
+    mov rdx, [ET_SAVE_RDX]
+    mov rax, [ET_SAVE_RAX]
+    add rsp, 0x10
     cmp qword [0x610098], 0x0
     jne short et_zero
     call expr_mul_pair
     jmp et_loop
 et_div:
-    push rax
-    push rdx
+    sub rsp, 0x10
+    mov [ET_SAVE_RAX], rax
+    mov [ET_SAVE_RDX], rdx
     call tok_advance
     call expr_factor
     mov rcx, rax
     mov r8, rdx
-    pop rdx
-    pop rax
+    mov rdx, [ET_SAVE_RDX]
+    mov rax, [ET_SAVE_RAX]
+    add rsp, 0x10
     cmp qword [0x610098], 0x0
     jne short et_zero
     call expr_div_pair
@@ -880,8 +903,12 @@ et_zero:
     xor eax, eax
     xor edx, edx
     jmp et_loop
+}
 // 编译期表达式：因子（一元 +/-、括号、数字、符号）
 expr_factor: // 编译期表达式：因子/符号/括号
+{
+    alias EF_SAVE_RAX = rsp
+    alias EF_SAVE_RDX = rsp + 0x8
     mov rax, [0x610300]
     cmp rax, 0x8
     je ef_plus
@@ -923,13 +950,15 @@ ef_minus_sym:
 ef_paren:
     call tok_advance
     call expr_parse
-    push rax
-    push rdx
+    sub rsp, 0x10
+    mov [EF_SAVE_RAX], rax
+    mov [EF_SAVE_RDX], rdx
     cmp qword [0x610300], 0xd
     jne die
     call tok_advance
-    pop rdx
-    pop rax
+    mov rdx, [EF_SAVE_RDX]
+    mov rax, [EF_SAVE_RAX]
+    add rsp, 0x10
     ret
 ef_num:
     mov rax, [0x610308]
@@ -955,6 +984,7 @@ ef_word_resolve:
     mov rax, [0x610058]
     xor edx, edx
     ret
+}
 // 65 位有符号乘：(rax,rdx) * (rcx,r8)
     .export expr_mul_pair
 expr_mul_pair:

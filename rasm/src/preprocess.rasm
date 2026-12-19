@@ -13,9 +13,14 @@ preprocess: // 初始化预处理状态并展开主源码
     mov qword [0x6100e0], 0x0
     mov qword [0x6103e0], 0x620000
     mov qword [0x6103f0], 0x920000
+    mov qword [SCOPEPTR], SCOPESTK
     add rsi, rdi
     mov rdx, 0x820000
-    jmp pp_process
+    call pp_process
+    mov rcx, [SCOPEPTR]
+    cmp rcx, SCOPESTK
+    jne die
+    ret
 pp_process: // 递归预处理 [rdi,rsi) 到 rdx 开始的 EXPBUF，返回 rax=新输出位置
     push rbx
     push rbp
@@ -29,6 +34,38 @@ pp_process: // 递归预处理 [rdi,rsi) 到 rdx 开始的 EXPBUF，返回 rax=�
 pp_line:
     cmp r12, r13
     jae pp_done
+    mov rax, r12
+pp_line_ws:
+    cmp rax, r13
+    jae short pp_line_body
+    movzx ecx, byte [rax]
+    cmp cl, 0x20
+    je short pp_line_ws_adv
+    cmp cl, 0x9
+    je short pp_line_ws_adv
+    cmp cl, 0xd
+    je short pp_line_ws_adv
+    cmp cl, 0x7b
+    je short pp_line_open
+    cmp cl, 0x7d
+    je short pp_line_close
+    jmp short pp_line_body
+pp_line_ws_adv:
+    inc rax
+    jmp short pp_line_ws
+pp_line_open:
+    mov r12, rax
+    mov qword [0x6100e0], 0x0
+    call pp_scope_enter
+    inc r12
+    jmp pp_line
+pp_line_close:
+    mov r12, rax
+    mov qword [0x6100e0], 0x0
+    call pp_scope_leave
+    inc r12
+    jmp pp_line
+pp_line_body:
     mov rdi, r12
     mov rsi, r13
     mov rdx, r14
@@ -128,6 +165,10 @@ pp_cir_go:
     jmp pp_copy_line
 pp_copy_char:
     movzx eax, byte [r12]
+    cmp al, 0x7b
+    je short pp_scope_open
+    cmp al, 0x7d
+    je short pp_scope_close
     cmp al, 0x20
     je short pp_cc_keep
     cmp al, 0x9
@@ -138,6 +179,16 @@ pp_copy_char:
 pp_cc_keep:
     mov [r14], al
     inc r14
+    inc r12
+    jmp pp_copy_line
+pp_scope_open:
+    mov qword [0x6100e0], 0x0
+    call pp_scope_enter
+    inc r12
+    jmp pp_copy_line
+pp_scope_close:
+    mov qword [0x6100e0], 0x0
+    call pp_scope_leave
     inc r12
     jmp pp_copy_line
 pp_copy_nl:
@@ -259,6 +310,28 @@ pp_done:
     pop rbp
     pop rbx
     ret
+// 进入词法作用域：保存当前 alias 表写入位置
+pp_scope_enter:
+    mov rax, [SCOPEPTR]
+    lea rcx, [rax + 0x8]
+    mov rdx, TOKBUF
+    cmp rcx, rdx
+    ja die
+    mov rdx, [MACROPTR]
+    mov [rax], rdx
+    mov [SCOPEPTR], rcx
+    ret
+// 退出词法作用域：丢弃作用域内定义的 alias
+pp_scope_leave:
+    mov rax, [SCOPEPTR]
+    mov rcx, SCOPESTK
+    cmp rax, rcx
+    jbe die
+    sub rax, 0x8
+    mov [SCOPEPTR], rax
+    mov rdx, [rax]
+    mov [MACROPTR], rdx
+    ret
 // 扫描标识符 [rdi,rsi)，返回结束指针 rax
 pp_scan_ident:
     mov rax, rdi
@@ -329,26 +402,26 @@ ppcb_done:
 pp_copy_len:
     mov rcx, rsi
     jmp short pp_copy_bytes
-// 在 MACROTAB 中线性查找宏名，命中返回 32 字节表项指针
+// 在 MACROTAB 中倒序查找宏名，命中返回最近的 32 字节表项指针
 pp_lookup_macro:
     mov r11, rsi
     sub r11, rdi
     mov r10, rdi
     mov r8, [0x610028]
-    mov r9, 0x612000
+    mov r9, r8
 plm_loop:
-    cmp r9, r8
-    jae short plm_none
+    mov rax, 0x612000
+    cmp r9, rax
+    jbe short plm_none
+    sub r9, 0x20
     cmp [r9 + 0x8], r11
-    jne short plm_next
+    jne short plm_loop
     mov rdi, r10
     mov rsi, [r9]
     mov rdx, r11
     call std.mem.compare
     test rax, rax
     je short plm_found
-plm_next:
-    add r9, 0x20
     jmp short plm_loop
 plm_found:
     mov rax, r9
@@ -440,7 +513,7 @@ pta_val_ws:
     mov r12, rax
     cmp r12, r13
     jae die
-// 宏值从 '=' 后首个非空白字符开始，直到换行或 // 注释
+// 宏值从 '=' 后首个非空白字符开始，直到换行、// 注释或作用域花括号
 pta_val_start:
     mov rbx, r12
 pta_val_loop:
@@ -448,6 +521,10 @@ pta_val_loop:
     jae short pta_val_end
     movzx eax, byte [r12]
     cmp al, 0xa
+    je short pta_val_end
+    cmp al, 0x7b
+    je short pta_val_end
+    cmp al, 0x7d
     je short pta_val_end
     cmp al, 0x2f
     jne short pta_val_adv
@@ -486,11 +563,15 @@ pta_trim_done:
     mov [rdi + 0x18], rax
     add rdi, 0x20
     mov [0x610028], rdi
-// 消费当前 alias 行剩余字符（含换行），返回下一行起点
+// 消费 alias 行剩余字符（含换行），遇到作用域花括号时留给 pp_line
 pta_skip_nl:
     cmp r12, r13
     jae short pta_ret
     movzx eax, byte [r12]
+    cmp al, 0x7b
+    je short pta_ret
+    cmp al, 0x7d
+    je short pta_ret
     inc r12
     cmp al, 0xa
     jne short pta_skip_nl
@@ -554,6 +635,9 @@ pprf_exit:
     ret
 
 pp_try_include: // 尝试处理行首 .include "<path>"；返回 rax=下一行指针，rdx=更新后的输出指针；非 include 返回 rax=0
+{
+    alias PPIN_OLD_PATH = rsp
+    alias PPIN_OLD_LEN = rsp + 0x8
     push rbx
     push rbp
     push r12
@@ -692,10 +776,11 @@ ppin_path_built:
     cmp rdi, rcx
     ja die
     mov [0x6103e0], rdi
+    sub rsp, 0x10
     mov rax, [INPATH]
-    push rax
+    mov [PPIN_OLD_PATH], rax
     mov rax, [INPATH_LEN]
-    push rax
+    mov [PPIN_OLD_LEN], rax
     mov [INPATH], r8
     mov [INPATH_LEN], r9
     mov rdi, r8
@@ -759,8 +844,9 @@ ppin_inc_ok:
     mov rdx, rbp
     call pp_process
     mov rbp, rax
-    pop rcx
-    pop rdx
+    mov rdx, [PPIN_OLD_PATH]
+    mov rcx, [PPIN_OLD_LEN]
+    add rsp, 0x10
     mov [INPATH], rdx
     mov [INPATH_LEN], rcx
     mov rax, r14
@@ -782,6 +868,7 @@ ppin_none:
     pop rbp
     pop rbx
     ret
+}
 
 
 pp_alias_kw:

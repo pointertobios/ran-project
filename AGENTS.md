@@ -7,8 +7,9 @@
 - 修改文本源码优先通过 `.install/texted` 完成；详细说明见 `README.md` 与 `.ai/rules.md`。
 - 基础工具链与标准库的所有中间产物与目标产物都按原程序目录结构放在根目录 `build/` 中；构建完成后从 `build/` 复制目标产物到 `.install/`，不得直接将构建输出写入 `.install/`；`.install/rasm`、`.install/rld`、`.install/texted`、`.install/std.ranlib` 是当前入口，`.install/rasm` 与 `.install/rld` 纳入 git。标准库构建时由 `rld ranlib` 生成 `build/std/std.ranlib` 并复制为 `.install/std.ranlib`，其它程序链接标准库时直接使用 `.install/std.ranlib`。
 - 汇编语句的注释不要重复指令本身，只保留补充说明。
-- 汇编源码统一使用 4 空格缩进：标签、注释和 `alias` 顶格，指令与 `.uXX` 数据行缩进 4 空格。
+- 汇编源码统一使用 4 空格缩进：标签、注释和顶层 `alias` 顶格，作用域花括号顶格，指令、`.uXX` 数据行及作用域内的 `alias` 缩进 4 空格。
 - 函数/顶层标签之间及段注释前后使用空行分隔，局部标签保持紧凑。
+- 栈上变量在对应 `{ }` 作用域内用 `alias` 命名（如 `alias SAVE = rsp + 8`），使用处按全局变量风格通过 `[别名]` 或直接别名引用；作用域块写在函数标签内部，不包裹 `.export` 与函数符号；除序言/尾声保存 callee-saved 寄存器外，不保留未命名的 `[rsp + 偏移]` 或匿名临时 `push`/`pop` 栈槽。
 - 直接被汇编的源码使用 `.rasm` 后缀；被 `.include` 引入的共享源码使用 `.rasmh` 后缀；源码中不内嵌 ELF 头模板，可执行文件由 `rld elf` 生成（原始镜像用 `rld raw`）。
 - `std/src/core`（`std.core`）为平台无关库，`std` 下其余命名空间可依赖操作系统；`std` 源码位于 `std/src/`，对外 `.extern` 声明位于 `std/include/std/`，include 路径以 `std/` 开头；直接依赖操作系统的源码必须使用 `.linux.rasm` / `.linux.rasmh` 后缀，其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
 - 不依赖平台的功能必须在 `std.core` 中实现；非 core 命名空间仅可提供包装，危险操作不提供非 core 包装；传递内存区域一律使用 `ptr` 与 `len`，禁止使用首尾指针（start/end）。

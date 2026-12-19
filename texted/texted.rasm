@@ -124,15 +124,18 @@ delete_bytes: // rdi=offset, rsi=count -> rax=0 或 STD_ERR
     jmp std.buf.delete
 
 print_uint: // rdi=value
+{
+    alias DEC_BUF = rsp
     sub rsp, 0x20
-    lea rsi, [rsp]
+    lea rsi, [DEC_BUF]
     mov edx, 0x20
     call std.parse.u64_to_dec
-    lea rsi, [rsp]
+    lea rsi, [DEC_BUF]
     mov rdx, rax
     call print_stdout
     add rsp, 0x20
     ret
+}
 
 do_insert_line:
     push rbx
@@ -375,16 +378,18 @@ L_do_delete_line_exit:
     ret
 
 load_file: // rdi=path, rsi=path_len -> rax=0 或 -1
+{
+    alias LOCAL_BUF = rsp
     push rbx
     push r12
     sub rsp, 0x28
     mov rbx, rdi
     mov r12, rsi
-    mov rdi, rsp
+    mov rdi, LOCAL_BUF
     call std.buf.init
     mov rdi, rbx
     mov rsi, r12
-    mov rdx, rsp
+    mov rdx, LOCAL_BUF
     call std.io.file.read_all_buf
     test rax, rax
     js L_load_file_fail
@@ -393,12 +398,12 @@ load_file: // rdi=path, rsi=path_len -> rax=0 或 -1
     test rax, rax
     js L_load_file_fail
     mov rdi, DOC_BUF
-    mov rsi, rsp
+    mov rsi, LOCAL_BUF
     call std.buf.swap
     xor eax, eax
     jmp L_load_file_exit
 L_load_file_fail:
-    mov rdi, rsp
+    mov rdi, LOCAL_BUF
     call std.buf.free
     mov rax, -1
 L_load_file_exit:
@@ -406,6 +411,7 @@ L_load_file_exit:
     pop r12
     pop rbx
     ret
+}
 
 save_file: // rdi=path, rsi=path_len -> rax=0 或 -1
     mov rcx, qword [DOC_BUF + STD_BUF_OFF_LEN]

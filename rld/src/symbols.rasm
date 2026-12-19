@@ -187,6 +187,12 @@ cd_done:
 // ==== 符号解析 ====
     .export find_sym
 find_sym: // rdi=上下文对象索引, rsi=符号名指针, rdx=符号名长度 -> rax=绝对地址, rdx=导出项指针, rcx=对象表项指针
+{
+    alias FS_FOUND = rsp
+    alias FS_END = rsp + 8
+    alias FS_EXPORT = rsp + 16
+    alias FS_ADDR = rsp + 24
+    alias FS_OBJ = rsp + 32
     push rbx
     push rbp
     push r12
@@ -208,9 +214,9 @@ find_sym: // rdi=上下文对象索引, rsi=符号名指针, rdx=符号名长度
     mov rcx, rax
     shl rcx, 5
     add rcx, r14
-    mov [rsp + 8], rcx
+    mov [FS_END], rcx
 fs_same_loop:
-    cmp r14, [rsp + 8]
+    cmp r14, [FS_END]
     jae fs_global_start
     mov eax, [r14]
     mov ecx, [r14 + 0x4]
@@ -243,10 +249,10 @@ fs_same_found:
     jmp fs_return
 fs_global_start:
     mov rax, 0x0
-    mov [rsp + 0], rax
-    mov [rsp + 16], rax
-    mov [rsp + 24], rax
-    mov [rsp + 32], rax
+    mov [FS_FOUND], rax
+    mov [FS_EXPORT], rax
+    mov [FS_ADDR], rax
+    mov [FS_OBJ], rax
     xor rbx, rbx
 fs_obj_loop:
     cmp rbx, [S_OBJCOUNT]
@@ -259,9 +265,9 @@ fs_obj_loop:
     mov rcx, rax
     shl rcx, 5
     add rcx, r14
-    mov [rsp + 8], rcx
+    mov [FS_END], rcx
 fs_exp_loop:
-    cmp r14, [rsp + 8]
+    cmp r14, [FS_END]
     jae fs_next_obj
     mov eax, [r14 + 0x18]
     test eax, 0x1
@@ -286,16 +292,16 @@ fs_exp_loop:
     call std.text.equals
     test rax, rax
     je fs_exp_next
-    mov rax, [rsp + 0]
+    mov rax, [FS_FOUND]
     test rax, rax
     jne die
-    mov qword [rsp + 0], 0x1
-    mov [rsp + 16], r14
-    mov [rsp + 32], r13
+    mov qword [FS_FOUND], 0x1
+    mov [FS_EXPORT], r14
+    mov [FS_OBJ], r13
     mov rax, [S_LINKBASE]
     add rax, [r13 + OBF_PLACE]
     add rax, [r14 + 0x8]
-    mov [rsp + 24], rax
+    mov [FS_ADDR], rax
 fs_exp_next:
     add r14, EXPORT_SIZE
     jmp fs_exp_loop
@@ -303,12 +309,12 @@ fs_next_obj:
     inc rbx
     jmp fs_obj_loop
 fs_glob_done:
-    mov rax, [rsp + 0]
+    mov rax, [FS_FOUND]
     test rax, rax
     je die
-    mov rax, [rsp + 24]
-    mov rdx, [rsp + 16]
-    mov rcx, [rsp + 32]
+    mov rax, [FS_ADDR]
+    mov rdx, [FS_EXPORT]
+    mov rcx, [FS_OBJ]
 fs_return:
     add rsp, 0x38
     pop r15
@@ -318,6 +324,7 @@ fs_return:
     pop rbp
     pop rbx
     ret
+}
 
 // ==== 入口符号解析 ====
     .export resolve_entry
