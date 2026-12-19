@@ -1,29 +1,29 @@
 // rld 模块：基于 std.io.file 的对象文件读取封装
     .include "defs.rasmh"
-
     .include "std/io/file.rasmh"
-    .extern die
+    .include "std/buf.rasmh"
 
+    .extern die
 
     .export read_file
 read_file: // rdi=path, rsi=path_len -> rax=file_ptr, rdx=size
-    push rbx
-    push r12
-    mov rbx, [S_ARENA]
-    mov r12, ARENA_LIMIT
-    sub r12, rbx
-    test r12, r12
-    je die
-    mov rdx, rbx
-    mov rcx, r12
-    call std.io.file.read_file
+{
+    alias RF_PATH = rsp
+    alias RF_LEN = rsp + 0x8
+    alias RF_BUF = rsp + 0x10
+    sub rsp, 0x10 + STD_BUF_SIZE
+    mov [RF_PATH], rdi
+    mov [RF_LEN], rsi
+    lea rdi, [RF_BUF]
+    call std.buf.init
+    mov rdi, [RF_PATH]
+    mov rsi, [RF_LEN]
+    lea rdx, [RF_BUF]
+    call std.io.file.read_all_buf
     test rax, rax
     js die
     mov rdx, rax
-    add rbx, rax
-    mov [S_ARENA], rbx
-    mov rax, rbx
-    sub rax, rdx
-    pop r12
-    pop rbx
+    mov rax, [RF_BUF + STD_BUF_OFF_PTR]
+    add rsp, 0x10 + STD_BUF_SIZE
     ret
+}

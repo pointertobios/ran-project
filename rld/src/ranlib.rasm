@@ -1,5 +1,7 @@
 // rld 模块：把多个 ROBJ 合并输出为一个 ROBJ
     .include "defs.rasmh"
+    .include "std/buf.rasmh"
+    .include "std/mem/allocate.rasmh"
     .include "std/mem/copy.rasmh"
 
     .extern die
@@ -23,7 +25,7 @@ wr_sum_obj:
     jae wr_sum_done
     mov rbx, rax
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov rax, [S_TMP1]
     mov [rbx + OBF_PLACE], rax
     add rax, [rbx + OBF_IMAGESIZE]
@@ -65,10 +67,17 @@ wr_sum_done:
     add rax, [S_TMP4]
     jb die
     mov [S_TMP8], rax
-    cmp rax, OUTBUF_LIMIT
-    ja die
+    mov rdi, rax
+    test rdi, rdi
+    jne short wr_alloc_go
+    mov rdi, 0x1
+wr_alloc_go:
+    call std.mem.allocate
+    test rax, rax
+    je die
+    mov [S_OUTBUF], rax
 // 文件头
-    mov rbx, OUTBUF
+    mov rbx, [S_OUTBUF]
     mov rax, 0x003800024a424f52
     mov [rbx], rax
     mov rax, 0x0000003800000000
@@ -99,9 +108,9 @@ wr_img_obj:
     jae wr_img_done
     mov rbx, rax
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov rsi, [rbx + OBF_IMAGEPTR]
-    mov rdi, OUTBUF
+    mov rdi, [S_OUTBUF]
     add rdi, 0x38
     add rdi, [rbx + OBF_PLACE]
     mov rdx, [rbx + OBF_IMAGESIZE]
@@ -110,7 +119,7 @@ wr_img_obj:
     jmp wr_img_obj
 wr_img_done:
 // 导出表
-    mov r12, OUTBUF
+    mov r12, [S_OUTBUF]
     add r12, [S_TMP5]
     xor r13, r13
     mov qword [S_TMP0], 0x0
@@ -120,7 +129,7 @@ wr_exp_obj:
     jae wr_exp_done
     mov rbx, rax
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r14, [rbx + OBF_EXPORTS]
     mov rax, [rbx + OBF_EXPORTN]
     mov r15, rax
@@ -152,7 +161,7 @@ wr_exp_obj_done:
     jmp wr_exp_obj
 wr_exp_done:
 // 重定位表
-    mov r12, OUTBUF
+    mov r12, [S_OUTBUF]
     add r12, [S_TMP6]
     xor r13, r13
     mov qword [S_TMP0], 0x0
@@ -162,7 +171,7 @@ wr_rel_obj:
     jae wr_rel_done
     mov rbx, rax
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r14, [rbx + OBF_RELOCS]
     mov rax, [rbx + OBF_RELOCN]
     mov r15, rax
@@ -193,7 +202,7 @@ wr_rel_obj_done:
     jmp wr_rel_obj
 wr_rel_done:
 // 字符串表
-    mov r12, OUTBUF
+    mov r12, [S_OUTBUF]
     add r12, [S_TMP7]
     mov qword [S_TMP0], 0x0
 wr_str_obj:
@@ -202,7 +211,7 @@ wr_str_obj:
     jae wr_str_done
     mov rbx, rax
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov rsi, [rbx + OBF_STRPTR]
     mov rdi, r12
     mov rdx, [rbx + OBF_STR_SIZE]

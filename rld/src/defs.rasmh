@@ -10,7 +10,7 @@ alias S_OBJCOUNT = 0x40f020
 alias S_LINKBASE = 0x40f028
 alias S_CURSOR = 0x40f030
 alias S_OUTSIZE = 0x40f038
-alias S_ARENA = 0x40f040
+alias S_OUTBUF = 0x40f040       // 动态输出缓冲区指针
 alias S_ENTRY_SET = 0x40f048
 alias S_ENTRY_PTR = 0x40f050
 alias S_ENTRY_LEN = 0x40f058
@@ -29,10 +29,10 @@ alias S_TMP9 = 0x40f0b8
 alias S_GC_HEAD = 0x40f0c0
 alias S_GC_TAIL = 0x40f0c8
 alias S_IMGSTART = 0x40f0d0
-alias OBJPATHS = 0x40f200
-alias OBJLENS = 0x40f600      // 对象路径长度数组（与 OBJPATHS 对应）
+alias OBJPATHS_BUF = 0x40f0e0  // std.buf：对象路径表（项 16 字节：path_ptr, path_len）
+alias OBJTAB_BUF = 0x40f0f8    // std.buf：对象表（项 0x80 字节）
+alias GCQ_BUF = 0x40f110       // std.buf：GC 队列（项 16 字节：对象表项指针, 导出项指针）
 
-alias OBJTAB = 0x410000
 alias OB_ENTRY_SIZE = 0x80
 alias OBF_FILEPTR = 0x00
 alias OBF_FILESIZE = 0x08
@@ -46,13 +46,6 @@ alias OBF_STRPTR = 0x50
 alias OBF_STR_SIZE = 0x58
 alias OBF_PLACE = 0x60
 alias OBF_CSIZE = 0x68
-
-alias INARENA = 0x500000
-alias ARENA_LIMIT = 0x800000
-alias OUTBUF = 0x800000
-alias OUTBUF_LIMIT = 0x200000
-alias GC_QUEUE = 0x800000
-alias GC_QUEUE_LIMIT = 0xa00000
 
 // ==== ROBJ 常量 ====
 alias ROBJ_MAGIC = 0x4a424f52

@@ -1,5 +1,7 @@
 // rld 模块：按已使用符号压缩镜像并重写地址
     .include "defs.rasmh"
+    .include "std/buf.rasmh"
+    .include "std/mem/allocate.rasmh"
     .include "std/mem/copy.rasmh"
 
     .extern die
@@ -29,7 +31,7 @@ ci_pa_obj:
     jae ci_pa_done
     mov rbx, rax
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov rax, [S_TMP1]
     add rax, [S_IMGSTART]
     jb die
@@ -82,11 +84,20 @@ ci_pa_exp_done:
     mov rax, [S_TMP1]
     add rax, [S_IMGSTART]
     jb die
-    cmp rax, OUTBUF_LIMIT
-    ja die
     inc qword [S_TMP0]
     jmp ci_pa_obj
 ci_pa_done:
+    mov rdi, [S_TMP1]
+    add rdi, [S_IMGSTART]
+    jc die
+    test rdi, rdi
+    jne short ci_alloc_go
+    mov rdi, 0x1
+ci_alloc_go:
+    call std.mem.allocate
+    test rax, rax
+    je die
+    mov [S_OUTBUF], rax
 // 第二阶段：拷贝保留字节到输出缓冲
     mov qword [S_TMP0], 0x0
 ci_cb_obj:
@@ -95,8 +106,8 @@ ci_cb_obj:
     jae ci_cb_done
     mov rbx, rax
     shl rbx, 7
-    add rbx, OBJTAB
-    mov rax, OUTBUF
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
+    mov rax, [S_OUTBUF]
     add rax, [rbx + OBF_PLACE]
     mov [S_TMP2], rax
     mov rax, [rbx + OBF_IMAGEPTR]
@@ -177,7 +188,7 @@ ci_rel_obj:
     jae ci_rel_done
     mov rbx, rax
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r12, [rbx + OBF_RELOCS]
     mov rax, [rbx + OBF_RELOCN]
     shl rax, 5
@@ -280,7 +291,7 @@ ci_val_obj:
     jae ci_val_done
     mov rbx, rax
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r14, [rbx + OBF_EXPORTS]
     mov rax, [rbx + OBF_EXPORTN]
     mov r15, rax
@@ -307,8 +318,6 @@ ci_val_done:
     mov rax, [S_TMP1]
     add rax, [S_IMGSTART]
     mov [S_OUTSIZE], rax
-    cmp rax, OUTBUF_LIMIT
-    ja die
     pop r15
     pop r14
     pop r13

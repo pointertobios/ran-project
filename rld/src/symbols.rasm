@@ -1,6 +1,7 @@
 // rld 模块：符号重名检查、符号解析与入口解析
     .include "defs.rasmh"
     .include "std/text.rasmh"
+    .include "std/buf.rasmh"
 
     .extern die
 
@@ -19,7 +20,7 @@ cd_i_loop:
     cmp rax, [S_OBJCOUNT]
     jae cd_done
     shl rax, 7
-    add rax, OBJTAB
+    add rax, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov [S_TMP6], rax
     mov rcx, [rax + OBF_EXPORTN]
     test rcx, rcx
@@ -114,7 +115,7 @@ cd_k_loop:
     cmp rax, [S_OBJCOUNT]
     jae cd_e_next
     shl rax, 7
-    add rax, OBJTAB
+    add rax, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov [S_TMP9], rax
     mov rcx, [rax + OBF_EXPORTN]
     test rcx, rcx
@@ -208,7 +209,7 @@ find_sym: // rdi=上下文对象索引, rsi=符号名指针, rdx=符号名长度
     js fs_global_start
     mov rbx, rdi
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r14, [rbx + OBF_EXPORTS]
     mov rax, [rbx + OBF_EXPORTN]
     mov rcx, rax
@@ -259,7 +260,7 @@ fs_obj_loop:
     jae fs_glob_done
     mov r13, rbx
     shl r13, 7
-    add r13, OBJTAB
+    add r13, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r14, [r13 + OBF_EXPORTS]
     mov rax, [r13 + OBF_EXPORTN]
     mov rcx, rax
@@ -338,21 +339,37 @@ resolve_entry:
 
 // ==== 未使用符号标记 ====
 gc_mark: // rdi=对象表项指针, rsi=导出项指针
+{
+    alias GM_OBJ = rsp
+    alias GM_EXPORT = rsp + 0x8
     mov eax, [rsi + 0x1c]
     test eax, 0x1
     jne gm_done
     or eax, 0x1
     mov [rsi + 0x1c], eax
-    mov rax, [S_GC_TAIL]
-    mov rcx, rax
+    sub rsp, 0x10
+    mov [GM_OBJ], rdi
+    mov [GM_EXPORT], rsi
+    mov rsi, [S_GC_TAIL]
+    add rsi, 0x10
+    jc die
+    mov rdi, GCQ_BUF
+    call std.buf.resize
+    test rax, rax
+    js die
+    mov rcx, [S_GC_TAIL]
     add rcx, 0x10
-    cmp rcx, GC_QUEUE_LIMIT
-    ja die
-    mov [rax], rdi
-    mov [rax + 0x8], rsi
+    mov rax, [GCQ_BUF + STD_BUF_OFF_PTR]
+    add rax, [S_GC_TAIL]
+    mov rdx, [GM_OBJ]
+    mov [rax], rdx
+    mov rdx, [GM_EXPORT]
+    mov [rax + 0x8], rdx
     mov [S_GC_TAIL], rcx
+    add rsp, 0x10
 gm_done:
     ret
+}
 
 gc_resolve_reloc: // rdi=对象索引, rsi=重定位项指针 -> rdx=导出项指针, rcx=对象表项指针
     push rbx
@@ -362,7 +379,7 @@ gc_resolve_reloc: // rdi=对象索引, rsi=重定位项指针 -> rdx=导出项�
     mov rbx, rsi
     mov r13, r12
     shl r13, 7
-    add r13, OBJTAB
+    add r13, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov eax, [rbx + 0xc]
     mov ecx, [rbx + 0x10]
     mov rdx, [r13 + OBF_STRPTR]
@@ -429,8 +446,10 @@ mark_used_symbols:
     push r13
     push r14
     push r15
-    mov qword [S_GC_HEAD], GC_QUEUE
-    mov qword [S_GC_TAIL], GC_QUEUE
+    mov rdi, GCQ_BUF
+    call std.buf.init
+    mov qword [S_GC_HEAD], 0x0
+    mov qword [S_GC_TAIL], 0x0
     cmp qword [S_MODE], 1
     jne mu_not_elf
     mov rdi, 0xffffffffffffffff
@@ -446,7 +465,7 @@ mu_not_elf:
     jne mu_gap_roots
     cmp qword [S_OBJCOUNT], 0
     je mu_gap_roots
-    mov rbx, OBJTAB
+    mov rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r12, [rbx + OBF_EXPORTS]
     mov rax, [rbx + OBF_EXPORTN]
     test rax, rax
@@ -473,7 +492,7 @@ mu_gi_loop:
     jae mu_queue_loop
     mov rbx, rax
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r12, [rbx + OBF_RELOCS]
     mov rax, [rbx + OBF_RELOCN]
     shl rax, 5
@@ -517,8 +536,10 @@ mu_queue_loop:
     mov rax, [S_GC_HEAD]
     cmp rax, [S_GC_TAIL]
     jae mu_done
-    mov rbx, [rax]
-    mov r12, [rax + 0x8]
+    mov rcx, [GCQ_BUF + STD_BUF_OFF_PTR]
+    add rcx, rax
+    mov rbx, [rcx]
+    mov r12, [rcx + 0x8]
     add rax, 0x10
     mov [S_GC_HEAD], rax
     mov [S_TMP1], r12
@@ -526,7 +547,7 @@ mu_queue_loop:
     mov r13, [r12 + 0x10]
     add r13, r15
     mov r14, rbx
-    sub r14, OBJTAB
+    sub r14, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     shr r14, 7
     cmp r13, r15
     je mu_after_rel

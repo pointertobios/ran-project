@@ -1,5 +1,6 @@
 // rld 模块：重定位类型宽度、范围/重叠检查与回填
     .include "defs.rasmh"
+    .include "std/buf.rasmh"
 
     .extern die, find_sym
 
@@ -47,7 +48,7 @@ cr_obj_loop:
     cmp rax, [S_OBJCOUNT]
     jae cr_done
     shl rax, 7
-    add rax, OBJTAB
+    add rax, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov [S_TMP6], rax
     mov rcx, [rax + OBF_RELOCN]
     test rcx, rcx
@@ -153,7 +154,7 @@ rr_obj_loop:
     jae rr_done
     mov rbx, r12
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r13, [rbx + OBF_RELOCS]
     mov rax, [rbx + OBF_RELOCN]
     shl rax, 5
@@ -260,7 +261,7 @@ rr_store:
     sub rcx, r15
     cmp r8, rcx
     ja die
-    mov rdi, OUTBUF
+    mov rdi, [S_OUTBUF]
     add rdi, [rbx + OBF_PLACE]
     add rdi, r15
     mov rcx, r8

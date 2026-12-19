@@ -1,5 +1,6 @@
 // rld 模块：ROBJ 目标文件解析与导出符号校验
     .include "defs.rasmh"
+    .include "std/buf.rasmh"
 
     .extern die, check_range
 
@@ -16,7 +17,7 @@ parse_object: // rdi=obj_idx, rsi=file_ptr, rdx=file_size
     mov r14, rdx
     mov rbx, r12
     shl rbx, 7
-    add rbx, OBJTAB
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov [rbx + OBF_FILEPTR], r13
     mov [rbx + OBF_FILESIZE], r14
     cmp r14, 0x38

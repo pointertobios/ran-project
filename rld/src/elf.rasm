@@ -4,7 +4,7 @@
 
     .export write_elf_header
 write_elf_header:
-    mov rbx, OUTBUF
+    mov rbx, [S_OUTBUF]
     mov byte [rbx + 0x0], 0x7f
     mov byte [rbx + 0x1], 0x45
     mov byte [rbx + 0x2], 0x4c

@@ -10,6 +10,7 @@
     .include "std/io/stdio.rasmh"
     .include "std/process.rasmh"
     .include "std/text.rasmh"
+    .include "std/buf.rasmh"
 
     .extern read_file, parse_object, check_dups, check_relocs
     .extern mark_used_symbols, compact_images, resolve_relocs, resolve_entry
@@ -57,15 +58,19 @@ mode_chk_ranlib:
     je usage_exit
     mov qword [S_MODE], 0x2
 mode_ok:
-    mov qword [S_ARENA], INARENA
     mov qword [S_LINKBASE], 0x0
     mov qword [S_OUTPATH], 0x0
     mov qword [S_OUTPATH_LEN], 0x0
     mov qword [S_OBJCOUNT], 0x0
     mov qword [S_ENTRY_SET], 0x0
+    mov qword [S_OUTBUF], 0x0
     lea rax, [rel default_entry_name]
     mov [S_ENTRY_PTR], rax
     mov qword [S_ENTRY_LEN], 0x6
+    mov rdi, OBJPATHS_BUF
+    call std.buf.init
+    mov rdi, OBJTAB_BUF
+    call std.buf.init
 
 // ==== 解析命令行参数：可选的 --entry <sym>、输出路径与对象列表 ====
     mov r13, [S_ARGC]
@@ -111,19 +116,21 @@ arg_positional:
     inc r12
     jmp arg_loop
 arg_is_object:
+    mov rcx, [S_OBJCOUNT]
+    shl rcx, 4
+    add rcx, 0x10
+    jc die
+    mov rdi, OBJPATHS_BUF
+    mov rsi, rcx
+    call std.buf.resize
+    test rax, rax
+    js die
     mov rax, [S_OBJCOUNT]
-    cmp rax, 0x80
-    jae die
-    mov rcx, rax
-    shl rcx, 3
-    add rcx, OBJPATHS
-    mov [rcx], rbx
-    mov rcx, rax
-    shl rcx, 3
-    add rcx, OBJLENS
-    mov [rcx], r15
-    inc rax
-    mov [S_OBJCOUNT], rax
+    shl rax, 4
+    add rax, [OBJPATHS_BUF + STD_BUF_OFF_PTR]
+    mov [rax], rbx
+    mov [rax + 0x8], r15
+    inc qword [S_OBJCOUNT]
     inc r12
     jmp arg_loop
 arg_done:
@@ -142,14 +149,20 @@ arg_entry_ok:
 load_loop:
     cmp r12, [S_OBJCOUNT]
     jae load_done
+    mov rcx, r12
+    shl rcx, 7
+    add rcx, 0x80
+    jc die
+    mov rdi, OBJTAB_BUF
+    mov rsi, rcx
+    call std.buf.resize
+    test rax, rax
+    js die
     mov rax, r12
-    shl rax, 3
-    add rax, OBJPATHS
+    shl rax, 4
+    add rax, [OBJPATHS_BUF + STD_BUF_OFF_PTR]
     mov rbx, [rax]
-    mov rax, r12
-    shl rax, 3
-    add rax, OBJLENS
-    mov rsi, [rax]
+    mov rsi, [rax + 0x8]
     mov rdi, rbx
     call read_file
     mov rsi, rax
@@ -178,7 +191,7 @@ output_ready:
 // ==== 写出输出文件 ====
     mov rdi, [S_OUTPATH]
     mov rsi, [S_OUTPATH_LEN]
-    mov rdx, OUTBUF
+    mov rdx, [S_OUTBUF]
     mov rcx, [S_OUTSIZE]
     call std.io.file.write_file
     test rax, rax
