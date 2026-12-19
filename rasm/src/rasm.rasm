@@ -1,11 +1,12 @@
 // rasm — 两趟式 x86-64 汇编器
 // 编写方式：源码只使用 rasm 自身语法（汇编语句 + .uXX 数据 + alias + 符号 + 表达式），
 // 不依赖外部汇编器、链接器或反汇编器；输出 ROBJ v1 可重定位目标文件（格式见 rld/OBJECT_FORMAT.md）。
-// 当前阶段暂不自举：源文件开头的 ELF64 模板用于让现有 rasm 生成临时 rasm 可执行文件。
+// 自举方式：源文件开头的 ELF64 模板保留在镜像中，由 rld raw 链接生成可执行文件。
 //
 // 支持语法：
 //   .u8/.u16/.u32/.u64 数据定义（值表达式或 res(n) 零保留）；.address [+]<表达式> 设置符号地址（对象模式要求线性，非线性报错）；.align <表达式> 零填充对齐；程序符号 label:；alias 纯文本替换；
 //   .str "..." 转义字符串；.rstr #"..."# 原始字符串（两侧 # 数量相同，可为 0）；.export 符号[,符号...] 导出全局符号；
+//   .include "<path>" 预处理时按当前源文件所在目录解析相对路径并插入文件内容（支持嵌套与绝对路径）；
 //   .i386 / .amd64 切换 32/64 位汇编模式（默认 amd64），按模式校验并生成对应机器码；
 //   所有 label: 均进入导出表，.export 仅将对应符号标记为 GLOBAL；未使用 .export 的符号为本对象本地符号；
 //   mov/movabs/movzx/movsx/movsxd/lea；push/pop；cmp/test；add/adc/sub/sbb/and/or/xor；
@@ -197,8 +198,19 @@ _start: // 程序入口：读入源文件、预处理、两趟解析、写出 RO
     mov rbx, rsp
     mov rax, [rbx]
     cmp rax, 0x3
-    jb short usage_exit
+    jb usage_exit
     mov rdi, [rbx + 0x10]
+    mov [0x610170], rdi
+    mov rax, rdi
+    xor ecx, ecx
+ip_len_loop:
+    cmp byte [rax], 0x0
+    je short ip_len_done
+    inc rax
+    inc rcx
+    jmp short ip_len_loop
+ip_len_done:
+    mov [0x610178], rcx
     mov rsi, [rbx + 0x18]
     mov [0x610010], rsi
     call read_all
@@ -367,7 +379,15 @@ ra_done:
     pop rbx
     ret
 // ---- alias 预处理 ----
-preprocess: // alias 预处理：展开到 EXPBUF
+preprocess: // 初始化预处理状态并展开主源码
+    mov qword [0x610028], 0x612000
+    mov qword [0x6100e0], 0x0
+    mov qword [0x6103e0], 0x620000
+    mov qword [0x6103f0], 0x920000
+    add rsi, rdi
+    mov rdx, 0x820000
+    jmp pp_process
+pp_process: // 递归预处理 [rdi,rsi) 到 rdx 开始的 EXPBUF，返回 rax=新输出位置
     push rbx
     push rbp
     push r12
@@ -375,21 +395,28 @@ preprocess: // alias 预处理：展开到 EXPBUF
     push r14
     push r15
     mov r12, rdi
-    add rsi, rdi
     mov r13, rsi
-    mov r14, 0x820000
-    mov qword [0x610028], 0x612000
-    mov qword [0x6100e0], 0x0
+    mov r14, rdx
 pp_line:
     cmp r12, r13
     jae pp_done
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, r14
+    call pp_try_include
+    test rax, rax
+    je short pp_try_alias_line
+    mov r12, rax
+    mov r14, rdx
+    jmp pp_line
+pp_try_alias_line:
     mov rdi, r12
     mov rsi, r13
     call pp_try_alias
     test rax, rax
     je short pp_copy_line
     mov r12, rax
-    jmp short pp_line
+    jmp pp_line
 pp_copy_line:
     cmp r12, r13
     jae pp_done
@@ -411,7 +438,7 @@ pp_comment_loop:
     inc r14
     inc r12
     cmp al, 0xa
-    je short pp_line
+    je pp_line
     jmp short pp_comment_loop
 pp_not_slash:
     cmp al, 0x22
@@ -906,6 +933,261 @@ pta_fail:
     pop rbp
     pop rbx
     ret
+pp_read_file: // 读取路径 rdi 指向的 NUL 结尾文件到包含文件区，返回 rax=起点、rdx=长度
+    push rbx
+    push r12
+    push r13
+    push r14
+    xor rsi, rsi
+    xor rdx, rdx
+    mov rax, 0x2
+    syscall
+    test rax, rax
+    js die
+    mov rbx, rax
+    mov r12, [0x6103f0]
+    mov r13, r12
+    mov r14, 0xb20000
+pprf_loop:
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, r14
+    sub rdx, r13
+    test rdx, rdx
+    je die
+    xor rax, rax
+    syscall
+    test rax, rax
+    js die
+    je short pprf_done
+    add r13, rax
+    jmp short pprf_loop
+pprf_done:
+    mov rdi, rbx
+    mov rax, 0x3
+    syscall
+    mov [0x6103f0], r13
+    mov rax, r12
+    mov rdx, r13
+    sub rdx, r12
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+pp_try_include: // 尝试处理行首 .include "<path>"；返回 rax=下一行指针，rdx=更新后的输出指针；非 include 返回 rax=0
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov rbp, rdx
+ppin_ws1:
+    cmp r12, r13
+    jae ppin_none
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    je short ppin_ws1_inc
+    cmp al, 0x9
+    je short ppin_ws1_inc
+    cmp al, 0xd
+    je short ppin_ws1_inc
+    jmp ppin_chk
+ppin_ws1_inc:
+    inc r12
+    jmp short ppin_ws1
+ppin_chk:
+    lea rcx, [r12 + 0x8]
+    cmp rcx, r13
+    jae ppin_none
+    cmp byte [r12], 0x2e
+    jne ppin_none
+    cmp byte [r12 + 0x1], 0x69
+    jne ppin_none
+    cmp byte [r12 + 0x2], 0x6e
+    jne ppin_none
+    cmp byte [r12 + 0x3], 0x63
+    jne ppin_none
+    cmp byte [r12 + 0x4], 0x6c
+    jne ppin_none
+    cmp byte [r12 + 0x5], 0x75
+    jne ppin_none
+    cmp byte [r12 + 0x6], 0x64
+    jne ppin_none
+    cmp byte [r12 + 0x7], 0x65
+    jne ppin_none
+    movzx eax, byte [r12 + 0x8]
+    cmp al, 0x20
+    je ppin_after_kw
+    cmp al, 0x9
+    je ppin_after_kw
+    cmp al, 0xd
+    je ppin_after_kw
+    jmp ppin_none
+ppin_after_kw:
+    add r12, 0x8
+ppin_ws2:
+    cmp r12, r13
+    jae die
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    je short ppin_ws2_inc
+    cmp al, 0x9
+    je short ppin_ws2_inc
+    cmp al, 0xd
+    je short ppin_ws2_inc
+    cmp al, 0x22
+    jne die
+    jmp short ppin_path_start
+ppin_ws2_inc:
+    inc r12
+    jmp short ppin_ws2
+ppin_path_start:
+    inc r12
+    mov rbx, r12
+ppin_path_scan:
+    cmp r12, r13
+    jae die
+    movzx eax, byte [r12]
+    cmp al, 0x22
+    je ppin_path_end
+    cmp al, 0xa
+    je die
+    inc r12
+    jmp short ppin_path_scan
+ppin_path_end:
+    mov r15, r12
+    sub r15, rbx
+    test r15, r15
+    je die
+    inc r12
+ppin_tail_ws:
+    cmp r12, r13
+    jae ppin_line_done
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    je short ppin_tail_ws_inc
+    cmp al, 0x9
+    je short ppin_tail_ws_inc
+    cmp al, 0xd
+    je short ppin_tail_ws_inc
+    cmp al, 0xa
+    je short ppin_line_nl
+    cmp al, 0x2f
+    je short ppin_comment_chk
+    jmp die
+ppin_tail_ws_inc:
+    inc r12
+    jmp short ppin_tail_ws
+ppin_comment_chk:
+    lea rcx, [r12 + 0x1]
+    cmp rcx, r13
+    jae die
+    cmp byte [rcx], 0x2f
+    jne die
+ppin_comment_skip:
+    inc r12
+    cmp r12, r13
+    jae ppin_line_done
+    cmp byte [r12], 0xa
+    je short ppin_line_nl
+    jmp short ppin_comment_skip
+ppin_line_nl:
+    inc r12
+ppin_line_done:
+    mov r14, r12
+    mov rdi, [0x6103e0]
+    mov r8, rdi
+    cmp byte [rbx], 0x2f
+    je ppin_copy_inc
+    mov r9, [0x610170]
+    mov r10, [0x610178]
+    mov r11, r10
+ppin_find_slash:
+    test r11, r11
+    je ppin_copy_inc
+    dec r11
+    mov rax, r9
+    add rax, r11
+    cmp byte [rax], 0x2f
+    jne ppin_find_slash
+    inc r11
+    mov rsi, r9
+    mov rcx, r11
+ppin_copy_dir:
+    test rcx, rcx
+    je ppin_copy_inc
+    movzx eax, byte [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp ppin_copy_dir
+ppin_copy_inc:
+    mov rsi, rbx
+    mov rcx, r15
+ppin_copy_path:
+    test rcx, rcx
+    je ppin_path_built
+    movzx eax, byte [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp ppin_copy_path
+ppin_path_built:
+    xor eax, eax
+    mov [rdi], al
+    inc rdi
+    lea rax, [rdi - 0x1]
+    mov r9, rax
+    sub r9, r8
+    mov rcx, 0x820000
+    cmp rdi, rcx
+    ja die
+    mov [0x6103e0], rdi
+    mov rax, [0x610170]
+    push rax
+    mov rax, [0x610178]
+    push rax
+    mov [0x610170], r8
+    mov [0x610178], r9
+    mov rdi, r8
+    call pp_read_file
+    mov rdi, rax
+    mov rsi, rdx
+    add rsi, rdi
+    mov rdx, rbp
+    call pp_process
+    mov rbp, rax
+    pop rcx
+    pop rdx
+    mov [0x610170], rdx
+    mov [0x610178], rcx
+    mov rax, r14
+    mov rdx, rbp
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+ppin_none:
+    xor eax, eax
+    xor edx, edx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
 // ---- 自动机前端：词法 DFA + token 流 + 两趟解析 ----
 lex_init: // 设置词法范围并预读当前/下一个 token
     mov [0x610340], rdi
