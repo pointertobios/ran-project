@@ -1,4 +1,4 @@
-// rld — ranlang 目标文件链接器
+// rld — ran-project 目标文件链接器
 // 模块划分：rld.rasm（入口、参数解析与流程编排）、io.rasm、util.rasm、object.rasm、
 //           symbols.rasm、reloc.rasm、layout.rasm、ranlib.rasm、elf.rasm，共享定义为 defs.rasmh。
 // 构建方式：各 .rasm 模块分别汇编为 ROBJ 对象，再由 rld elf 链接为 ELF64 可执行文件。

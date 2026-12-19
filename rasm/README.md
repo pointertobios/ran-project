@@ -1,6 +1,6 @@
 # rasm
 
-`rasm` 是 ranlang 项目中的两趟式 x86-64 汇编器，无 libc，输出 ROBJ v2 可重定位目标文件，
+`rasm` 是 ran-project 项目中的两趟式 x86-64 汇编器，无 libc，输出 ROBJ v2 可重定位目标文件，
 供 `rld` 链接为 ELF64 可执行文件或原始二进制镜像。目标文件格式见 [`../rld/OBJECT_FORMAT.md`](../rld/OBJECT_FORMAT.md)。
 项目整体结构见 [`../README.md`](../README.md)，开发约束见 [`../.ai/rules.md`](../.ai/rules.md) 与 [`../AGENTS.md`](../AGENTS.md)。
 

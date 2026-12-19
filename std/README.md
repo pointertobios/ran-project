@@ -1,6 +1,6 @@
 # std
 
-`std` 是 ranlang 标准库，使用点分命名空间组织模块。
+`std` 是 ran-project 标准库，使用点分命名空间组织模块。
 
 ## 构建标准库 ranlib
 

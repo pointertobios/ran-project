@@ -1,6 +1,6 @@
 # metaverse
 
-`metaverse` 是基于 ranlang 自举工具链开发的 x86-64 操作系统内核，当前从 Multiboot2 32 位入口开始，并切换到 64 位长模式。
+`metaverse` 是基于 ran-project 自举工具链开发的 x86-64 操作系统内核，当前从 Multiboot2 32 位入口开始，并切换到 64 位长模式。
 
 ## 目录结构
 

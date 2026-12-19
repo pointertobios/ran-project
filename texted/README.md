@@ -1,6 +1,6 @@
 # texted
 
-`texted` 是 ranlang 项目中的行列号文本编辑器，使用 rasm 语法编写，用于通过自身工具链手工维护与写回文本源码。
+`texted` 是 ran-project 项目中的行列号文本编辑器，使用 rasm 语法编写，用于通过自身工具链手工维护与写回文本源码。
 项目整体结构见 [`../README.md`](../README.md)，开发约束见 [`../.ai/rules.md`](../.ai/rules.md) 与 [`../AGENTS.md`](../AGENTS.md)。
 
 行号与列号均从 1 开始并按字节计数。源码位于 `texted.rasm`，当前可执行文件为 `.install/texted`。

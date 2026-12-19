@@ -1,6 +1,6 @@
 # rld
 
-`rld` 是 ranlang 项目中的轻量链接器，使用 rasm 语法编写，将 `ROBJ` 目标文件按命令行顺序链接为
+`rld` 是 ran-project 项目中的轻量链接器，使用 rasm 语法编写，将 `ROBJ` 目标文件按命令行顺序链接为
 ELF64 可执行文件、原始二进制镜像，或合并为新的 `ROBJ` 库文件。目标文件格式规范见
 [`OBJECT_FORMAT.md`](OBJECT_FORMAT.md)。
 项目整体结构见 [`../README.md`](../README.md)，开发约束见 [`../.ai/rules.md`](../.ai/rules.md) 与
