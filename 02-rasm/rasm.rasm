@@ -21,164 +21,140 @@
 //     编码选择：mov r64, imm 在有符号 32 位可表示时用 C7 /0 imm32，否则用 B8 imm64；
 //               内存位移在 -128..127 内用 disp8，否则用 disp32
 //   - // 单行注释
-//   - 宏：#def <宏名称> <替换内容>（必须位于行首，前面可有空格/Tab）
-//     宏名称字符集与符号相同（0-9 A-Z a-z _ .，首字符不能是数字），最多 255 字符
-//     替换内容为行剩余部分，遇到 // 注释或换行结束，末尾空白会去掉
-//     替换内容按原样插入，不会再次展开其中的宏；宏必须先定义后使用
-//     只在后续非注释文本中按完整标识符 token 替换；重复定义同名宏时保留先定义的
+//   - 编译期别名：alias <名称> = <值>（必须位于行首，前面可有空格/Tab）
+//     纯文本替换（编译期常量），名称字符集同符号（0-9 A-Z a-z _ .，首字符不能是数字），最多 255 字符
+//     <值> 是 = 之后的剩余部分，遇到 // 注释或换行结束，末尾空白会去掉；= 两侧空白可省略
+//     值按原样插入，不会再次展开其中的别名；别名必须先定义后使用；只在后续非注释文本中按完整 token 替换
+//     同名重复定义时保留先定义的
 // rasm 暂时没有链接/生成 ELF 头的功能，因此 rasm 自身的源码用 .u8/.u16/.u32/.u64
 // 原始数据依次给出整个 ELF 文件；汇编 rasm.rasm 得到完整的、可直接运行的 ELF 文件。
 //
-// 内存布局（运行时）：
-//   INBUF   = 0x410000  输入文件缓冲区（最多 1 MiB）
-//   OUTBUF  = 0x510000  输出缓冲区（最多 1 MiB）
-//   OUTPTR  = 0x610000  当前输出位置（qword）
-//   OUTEND  = 0x610008  输出缓冲区上限（qword）
-//   CUR     = 0x610010  当前解析位置（qword）
-//   END     = 0x610020  输入结尾（qword）
-//   DIGITS  = 0x610030  每个值的十六进制位数（qword）
-//   WIDTH   = 0x610038  每个值的输出字节数（qword）
-//   OUTPATH = 0x610040  输出文件路径指针（qword）
-//   RDPOS   = 0x610048  读入位置（qword）
-//   OP1     = 0x610100  操作数 1 结构（type/size/reg/index/scale/disp/imm，各 qword）
-//   OP2     = 0x610200  操作数 2 结构
-//   MNEM    = 0x610300  当前指令编号（1=mov, 2=movzx, 3=movsx, 4=movsxd, 5=movabs）
-//   TOKLEN  = 0x610308  当前标识符长度（qword）
-//   TOKBUF  = 0x611000  当前标识符缓冲（256 字节；符号名最多 255 字符）
-//   TMP1    = 0x610338  内存项符号标记（qword）
-//   MEM_REG = 0x610350  ModRM.reg 字段（qword）
-//   SYMPTR  = 0x610358  符号表当前末尾指针（qword，0 表示空）
-//   EXPR_TERM=0x610360  内存常量项起始指针（qword）
-//   EXPR_SAVE=0x610368  操作数表达式起始指针（qword）
-//   SYMTAB  = 0x620000  符号表：变长项 [长度1字节, 名字(长度字节), 偏移 qword]（总容量 2 MiB）
-//   MACROPTR= 0x610370  宏表末尾指针（qword；0 表示空）
-//   MACROTAB= 0x612000  宏表：变长项 [名字长度 qword, 名字, 替换长度 qword, 替换指针 qword]
-//   EXPBUF  = 0x820000  宏展开后的源缓冲区（1 MiB；解析器从它读取）
+// 内存布局、结构字段偏移与编码常量见下面的 alias 定义。
 
-// ==== 命名常量（#def 宏；预处理阶段展开，不产生任何字节） ====
+// ==== 编译期别名（alias <名称> = <值>；纯文本替换，不产生字节） ====
 // 缓冲区与运行时数据布局
-#def BUF_SIZE 0x100000
-#def INBUF 0x410000
-#def OUTBUF 0x510000
-#def OUTPTR 0x610000
-#def OUTEND 0x610008
-#def CUR 0x610010
-#def END 0x610020
-#def DIGITS 0x610030
-#def WIDTH 0x610038
-#def OUTPATH 0x610040
-#def RDPOS 0x610048
-#def OP1 0x610100
-#def OP2 0x610200
-#def MNEM 0x610300
-#def TOKLEN 0x610308
-#def TMP0 0x610330
-#def TMP1 0x610338
-#def MEM_REG 0x610350
-#def SYMPTR 0x610358
-#def EXPR_TERM 0x610360
-#def EXPR_SAVE 0x610368
-#def MACROPTR 0x610370
-#def TOKBUF 0x611000
-#def MACROTAB 0x612000
-#def SYMTAB 0x620000
-#def SYMTAB_END 0x820000
-#def EXPBUF 0x820000
-#def EXPEND 0x920000
+alias BUF_SIZE = 0x100000
+alias INBUF = 0x410000
+alias OUTBUF = 0x510000
+alias OUTPTR = 0x610000
+alias OUTEND = 0x610008
+alias CUR = 0x610010
+alias END = 0x610020
+alias DIGITS = 0x610030
+alias WIDTH = 0x610038
+alias OUTPATH = 0x610040
+alias RDPOS = 0x610048
+alias OP1 = 0x610100
+alias OP2 = 0x610200
+alias MNEM = 0x610300
+alias TOKLEN = 0x610308
+alias TMP0 = 0x610330
+alias TMP1 = 0x610338
+alias MEM_REG = 0x610350
+alias SYMPTR = 0x610358
+alias EXPR_TERM = 0x610360
+alias EXPR_SAVE = 0x610368
+alias MACROPTR = 0x610370
+alias TOKBUF = 0x611000
+alias MACROTAB = 0x612000
+alias SYMTAB = 0x620000
+alias SYMTAB_END = 0x820000
+alias EXPBUF = 0x820000
+alias EXPEND = 0x920000
 // 结构字段与表项偏移
-#def OP_TYPE 0
-#def OP_SIZE 8
-#def OP_REG 16
-#def OP_INDEX 24
-#def OP_SCALE 32
-#def OP_DISP 40
-#def OP_IMM 48
-#def PTR_SIZE 8
-#def QWORD_SIZE 8
-#def SYM_OFF_FIELD 1
-#def REG_SIZE_OFF 5
-#def REG_NUM_OFF 6
+alias OP_TYPE = 0
+alias OP_SIZE = 8
+alias OP_REG = 16
+alias OP_INDEX = 24
+alias OP_SCALE = 32
+alias OP_DISP = 40
+alias OP_IMM = 48
+alias PTR_SIZE = 8
+alias QWORD_SIZE = 8
+alias SYM_OFF_FIELD = 1
+alias REG_SIZE_OFF = 5
+alias REG_NUM_OFF = 6
 // 系统调用、文件与进程
-#def SYS_WRITE 1
-#def SYS_OPEN 2
-#def SYS_CLOSE 3
-#def SYS_EXIT 60
-#def FD_STDERR 2
-#def EXIT_FAIL 1
-#def O_WRONLY 0o1
-#def O_CREAT 0o100
-#def O_TRUNC 0o1000
-#def FILE_MODE 0o644
-#def RET_FAIL -1
-#def ERRMSG_ADDR 0x400838
-#def ERRMSG_LEN 12
-#def USAGEMSG_ADDR 0x400844
-#def USAGEMSG_LEN 32
-#def REGTABLE_ADDR 0x40238a
+alias SYS_WRITE = 1
+alias SYS_OPEN = 2
+alias SYS_CLOSE = 3
+alias SYS_EXIT = 60
+alias FD_STDERR = 2
+alias EXIT_FAIL = 1
+alias O_WRONLY = 0o1
+alias O_CREAT = 0o100
+alias O_TRUNC = 0o1000
+alias FILE_MODE = 0o644
+alias RET_FAIL = -1
+alias ERRMSG_ADDR = 0x400838
+alias ERRMSG_LEN = 12
+alias USAGEMSG_ADDR = 0x400844
+alias USAGEMSG_LEN = 32
+alias REGTABLE_ADDR = 0x40238a
 // 数值范围与布尔值
-#def U8_MAX 0xff
-#def S8_MIN -0x80
-#def U16_MAX 0xffff
-#def S16_MIN -0x8000
-#def U32_MAX 0xffffffff
-#def S32_MAX 0x7fffffff
-#def S32_MIN -0x80000000
-#def TRUE 1
-#def FALSE 0
+alias U8_MAX = 0xff
+alias S8_MIN = -0x80
+alias U16_MAX = 0xffff
+alias S16_MIN = -0x8000
+alias U32_MAX = 0xffffffff
+alias S32_MAX = 0x7fffffff
+alias S32_MIN = -0x80000000
+alias TRUE = 1
+alias FALSE = 0
 // x86 编码常量
-#def PREFIX_66 0x66
-#def OP_ESCAPE 0x0f
-#def OP_MOV_RM_R 0x89
-#def OP_MOV_RM8_R8 0x88
-#def OP_MOV_RM_IMM 0xc7
-#def OP_MOV_RM8_IMM8 0xc6
-#def OP_MOV_R_IMM 0xb8
-#def OP_MOV8_R_IMM 0xb0
-#def OP_MOV_R_RM 0x8b
-#def OP_MOV8_R_RM 0x8a
-#def OP_MOVZX_BYTE 0xb6
-#def OP_MOVSX_BYTE 0xbe
-#def OP_MOVSXD 0x63
-#def MODRM_MOD0 0
-#def MODRM_MOD1 1
-#def MODRM_MOD2 2
-#def MODRM_MOD3 0xc0
-#def MODRM_RM_SIB 4
-#def SIB_NO_INDEX 4
-#def SIB_NO_BASE 5
-#def SIB_ABS 0x25
-#def REX_BASE 0x40
-#def REX_W_BIT 8
-#def REG_NONE 0x10
+alias PREFIX_66 = 0x66
+alias OP_ESCAPE = 0x0f
+alias OP_MOV_RM_R = 0x89
+alias OP_MOV_RM8_R8 = 0x88
+alias OP_MOV_RM_IMM = 0xc7
+alias OP_MOV_RM8_IMM8 = 0xc6
+alias OP_MOV_R_IMM = 0xb8
+alias OP_MOV8_R_IMM = 0xb0
+alias OP_MOV_R_RM = 0x8b
+alias OP_MOV8_R_RM = 0x8a
+alias OP_MOVZX_BYTE = 0xb6
+alias OP_MOVSX_BYTE = 0xbe
+alias OP_MOVSXD = 0x63
+alias MODRM_MOD0 = 0
+alias MODRM_MOD1 = 1
+alias MODRM_MOD2 = 2
+alias MODRM_MOD3 = 0xc0
+alias MODRM_RM_SIB = 4
+alias SIB_NO_INDEX = 4
+alias SIB_NO_BASE = 5
+alias SIB_ABS = 0x25
+alias REX_BASE = 0x40
+alias REX_W_BIT = 8
+alias REG_NONE = 0x10
 // 操作数种类、指令编号、大小、数字进制与位数
-#def OP_KIND_REG 1
-#def OP_KIND_IMM 2
-#def OP_KIND_MEM 3
-#def SCALE_IDX_1 0
-#def SCALE_IDX_2 1
-#def SCALE_IDX_4 2
-#def SCALE_IDX_8 3
-#def MNEM_MOV 1
-#def MNEM_MOVZX 2
-#def MNEM_MOVSX 3
-#def MNEM_MOVSXD 4
-#def MNEM_MOVABS 5
-#def SIZE_BYTE 1
-#def SIZE_WORD 2
-#def SIZE_DWORD 4
-#def SIZE_QWORD 8
-#def HEX_DIGITS_U8 2
-#def HEX_DIGITS_U16 4
-#def HEX_DIGITS_U32 8
-#def HEX_DIGITS_U64 16
-#def BASE_BIN 2
-#def BASE_OCT 8
-#def BASE_DEC 10
-#def BASE_HEX 16
-#def MAX_BIN_DIGITS 64
-#def MAX_OCT_DIGITS 22
-#def MAX_DEC_DIGITS 20
-#def MAX_HEX_DIGITS 16
+alias OP_KIND_REG = 1
+alias OP_KIND_IMM = 2
+alias OP_KIND_MEM = 3
+alias SCALE_IDX_1 = 0
+alias SCALE_IDX_2 = 1
+alias SCALE_IDX_4 = 2
+alias SCALE_IDX_8 = 3
+alias MNEM_MOV = 1
+alias MNEM_MOVZX = 2
+alias MNEM_MOVSX = 3
+alias MNEM_MOVSXD = 4
+alias MNEM_MOVABS = 5
+alias SIZE_BYTE = 1
+alias SIZE_WORD = 2
+alias SIZE_DWORD = 4
+alias SIZE_QWORD = 8
+alias HEX_DIGITS_U8 = 2
+alias HEX_DIGITS_U16 = 4
+alias HEX_DIGITS_U32 = 8
+alias HEX_DIGITS_U64 = 16
+alias BASE_BIN = 2
+alias BASE_OCT = 8
+alias BASE_DEC = 10
+alias BASE_HEX = 16
+alias MAX_BIN_DIGITS = 64
+alias MAX_OCT_DIGITS = 22
+alias MAX_DEC_DIGITS = 20
+alias MAX_HEX_DIGITS = 16
 
 // ==== ELF64 文件头 (Ehdr, 偏移 0x00, 64 字节) ====
 .u8 0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
@@ -202,58 +178,58 @@
 .u8 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 .u8 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00
 .u8 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00
-.u8 0x7f, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.u8 0x3e, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // p_filesz = 0x303e = 12350
 .u8 0x00, 0x00, 0x52, 0x00, 0x00, 0x00, 0x00, 0x00
 .u8 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 _start: // 程序入口
-mov rbx, rsp  // rbx = 初始栈指针（指向 argc）
-mov rax, qword [rbx]  // rax = argc
+mov rbx, rsp
+mov rax, qword [rbx]
 .u8 0x48, 0x83, 0xf8, 0x03
 .u8 0x0f, 0x82, 0x74, 0x00, 0x00, 0x00
-mov rdi, qword [rbx + 2 * PTR_SIZE]  // rdi = argv[1]（输入 .rasm 路径）
-mov rax, qword [rbx + 3 * PTR_SIZE]  // rax = argv[2]（输出二进制路径）
+mov rdi, qword [rbx + 2 * PTR_SIZE]
+mov rax, qword [rbx + 3 * PTR_SIZE]
 mov qword [OUTPATH], rax  // 保存输出路径供后面使用
 .u8 0xe8, 0xe5, 0x00, 0x00, 0x00
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x88, 0x80, 0x00, 0x00, 0x00
-mov rbx, INBUF  // rbx = INBUF
+mov rbx, INBUF
 mov qword [CUR], rbx  // CUR = INBUF
 .u8 0x48, 0x01, 0xc3
 mov qword [END], rbx  // END = 输入结尾
-mov rax, OUTBUF  // rax = OUTBUF
+mov rax, OUTBUF
 mov qword [OUTPTR], rax  // OUTPTR = OUTBUF
-mov rax, OUTBUF + BUF_SIZE  // rax = OUTBUF + 1 MiB（输出缓冲区上限）
+mov rax, OUTBUF + BUF_SIZE
 mov qword [OUTEND], rax  // OUTEND = 输出缓冲区上限
 .u8 0xe8, 0x7d, 0x2c, 0x00, 0x00
-mov rdi, qword [OUTPATH]  // rdi = 输出路径
+mov rdi, qword [OUTPATH]
 .u8 0xe8, 0x2e, 0x01, 0x00, 0x00
 .u8 0x48, 0x31, 0xff
-mov rax, SYS_EXIT  // rax = 60 (sys_exit)
+mov rax, SYS_EXIT
 .u8 0x0f, 0x05
 
 usage_exit:
-mov rdi, FD_STDERR  // fd = 2 (stderr)
-mov rsi, USAGEMSG_ADDR  // rsi = 用法提示字符串
-mov rdx, USAGEMSG_LEN  // rdx = 32（用法提示长度）
+mov rdi, FD_STDERR
+mov rsi, USAGEMSG_ADDR
+mov rdx, USAGEMSG_LEN
 .u8 0xe8, 0x3a, 0x00, 0x00, 0x00
 mov rdi, EXIT_FAIL  // 退出码 1
-mov rax, SYS_EXIT  // rax = 60 (sys_exit)
+mov rax, SYS_EXIT
 .u8 0x0f, 0x05
 
 die:
-mov rdi, FD_STDERR  // fd = 2 (stderr)
-mov rsi, ERRMSG_ADDR  // rsi = 错误提示字符串
-mov rdx, ERRMSG_LEN  // rdx = 12（错误提示长度）
+mov rdi, FD_STDERR
+mov rsi, ERRMSG_ADDR
+mov rdx, ERRMSG_LEN
 .u8 0xe8, 0x10, 0x00, 0x00, 0x00
 mov rdi, EXIT_FAIL  // 退出码 1
-mov rax, SYS_EXIT  // rax = 60 (sys_exit)
+mov rax, SYS_EXIT
 .u8 0x0f, 0x05
 
 write_all: // rdi=fd, rsi=buf, rdx=len
 wa_loop:
 .u8 0x48, 0x85, 0xd2
 .u8 0x0f, 0x84, 0x1d, 0x00, 0x00, 0x00
-mov rax, SYS_WRITE  // rax = 1 (sys_write)
+mov rax, SYS_WRITE
 .u8 0x0f, 0x05
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x8e, 0x0f, 0x00, 0x00, 0x00
@@ -266,28 +242,28 @@ wa_done:
 .u8 0xc3
 
 wa_err:
-mov rax, RET_FAIL  // rax = -1（失败）
+mov rax, RET_FAIL
 .u8 0xc3
 
 read_all: // rdi=path
-mov rax, SYS_OPEN  // rax = 2 (sys_open)
+mov rax, SYS_OPEN
 .u8 0x48, 0x31, 0xf6
 .u8 0x48, 0x31, 0xd2
 .u8 0x0f, 0x05
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x88, 0x7c, 0x00, 0x00, 0x00
-mov rbx, rax  // rbx = fd
-mov rax, INBUF  // rax = INBUF
+mov rbx, rax
+mov rax, INBUF
 mov qword [RDPOS], rax  // RDPOS = 当前读入位置（初值 INBUF）
 
 read_loop:
-mov rsi, qword [RDPOS]  // rsi = 当前读入位置
-mov rdi, INBUF + BUF_SIZE  // rdi = INBUF 末尾（INBUF + 1 MiB）
+mov rsi, qword [RDPOS]
+mov rdi, INBUF + BUF_SIZE
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x2a, 0x00, 0x00, 0x00
-mov rdx, rdi  // rdx = rdi
+mov rdx, rdi
 .u8 0x48, 0x29, 0xf2
-mov rdi, rbx  // rdi = fd
+mov rdi, rbx
 .u8 0x48, 0x31, 0xc0
 .u8 0x0f, 0x05
 .u8 0x48, 0x85, 0xc0
@@ -297,51 +273,51 @@ mov rdi, rbx  // rdi = fd
 .u8 0xe9, 0xbe, 0xff, 0xff, 0xff
 
 read_done:
-mov rdi, rbx  // rdi = fd
-mov rax, SYS_CLOSE  // rax = 3 (sys_close)
+mov rdi, rbx
+mov rax, SYS_CLOSE
 .u8 0x0f, 0x05
-mov rax, qword [RDPOS]  // rax = 读入位置
+mov rax, qword [RDPOS]
 .u8 0x48, 0x81, 0xe8, 0x00, 0x00, 0x41, 0x00
 .u8 0xc3
 
 read_fail_close:
-mov rdi, rbx  // rdi = rbx
-mov rax, SYS_CLOSE  // rax = 3 (sys_close)
+mov rdi, rbx
+mov rax, SYS_CLOSE
 .u8 0x0f, 0x05
 
 read_fail:
-mov rax, RET_FAIL  // rax = -1（失败）
+mov rax, RET_FAIL
 .u8 0xc3
 
 write_out: // rdi=path
-mov rax, SYS_OPEN  // rax = 2 (sys_open)
-mov rsi, O_WRONLY + O_CREAT + O_TRUNC  // flags = O_WRONLY|O_CREAT|O_TRUNC
-mov rdx, FILE_MODE  // mode = 0644
+mov rax, SYS_OPEN
+mov rsi, O_WRONLY + O_CREAT + O_TRUNC
+mov rdx, FILE_MODE
 .u8 0x0f, 0x05
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x88, 0xe8, 0xfe, 0xff, 0xff
-mov rbx, rax  // rbx = fd
-mov rdi, rbx  // rdi = rbx
-mov rsi, OUTBUF  // rsi = OUTBUF
-mov rdx, qword [OUTPTR]  // rdx = OUTPTR
+mov rbx, rax
+mov rdi, rbx
+mov rsi, OUTBUF
+mov rdx, qword [OUTPTR]
 .u8 0x48, 0x81, 0xea, 0x00, 0x00, 0x51, 0x00
 .u8 0xe8, 0xf1, 0xfe, 0xff, 0xff
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x88, 0xbe, 0xfe, 0xff, 0xff
-mov rdi, rbx  // rdi = rbx
-mov rax, SYS_CLOSE  // rax = 3 (sys_close)
+mov rdi, rbx
+mov rax, SYS_CLOSE
 .u8 0x0f, 0x05
 .u8 0xc3
 
 parse:
 p_top:
-mov rsi, qword [CUR]  // rsi = CUR
-mov rdi, qword [END]  // rdi = END
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x78, 0x01, 0x00, 0x00
 .u8 0xe8, 0x74, 0x01, 0x00, 0x00
-mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
-mov rdi, qword [END]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x5a, 0x01, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -352,7 +328,7 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0xe8, 0x04, 0x02, 0x00, 0x00
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x84, 0x54, 0xfe, 0xff, 0xff
-mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
+mov rsi, qword [CUR]
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x48, 0x83, 0xf8, 0x30
 .u8 0x0f, 0x82, 0x0a, 0x00, 0x00, 0x00
@@ -372,7 +348,7 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x0f, 0x85, 0xd8, 0xff, 0xff, 0xff
 
 p_not_symbol:
-mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
+mov rsi, qword [CUR]
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x48, 0x83, 0xf8, 0x2e
 .u8 0x0f, 0x85, 0xcd, 0x19, 0x00, 0x00
@@ -383,8 +359,8 @@ p_is_symbol:
 .u8 0x48, 0xff, 0xc6
 mov qword [CUR], rsi  // CUR = 冒号之后
 .u8 0xe8, 0xbd, 0x00, 0x00, 0x00
-mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
-mov rdi, qword [END]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0xa3, 0x00, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -402,7 +378,7 @@ mov qword [CUR], rsi  // CUR++（跳过换行）
 .u8 0xe9, 0xdb, 0xfe, 0xff, 0xff
 
 p_sym_comment:
-mov rax, rsi  // rax = rsi
+mov rax, rsi
 .u8 0x48, 0x83, 0xc0, 0x02
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0x7c, 0xfd, 0xff, 0xff
@@ -422,7 +398,7 @@ mov qword [CUR], rsi  // CUR++（跳过换行）
 .u8 0xe9, 0x98, 0xfe, 0xff, 0xff
 
 p_comment:
-mov rax, rsi  // rax = rsi
+mov rax, rsi
 .u8 0x48, 0x83, 0xc0, 0x02
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0x39, 0xfd, 0xff, 0xff
@@ -437,8 +413,8 @@ p_done:
 
 skip_ws:
 sw_loop:
-mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
-mov rdi, qword [END]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x37, 0x00, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -460,8 +436,8 @@ sw_done:
 
 skip_line:
 sl_loop:
-mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
-mov rdi, qword [END]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x29, 0x00, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -525,9 +501,9 @@ mov rax, TRUE  // 是合法符号字符
 .u8 0xc3
 
 parse_directive:
-mov rsi, qword [CUR]  // rsi = 指令起始 '.'
-mov rdi, qword [END]  // rdi = END
-mov rax, rsi  // rax = rsi
+mov rsi, qword [CUR]
+mov rdi, qword [END]
+mov rax, rsi
 .u8 0x48, 0x83, 0xc0, 0x03
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0xdd, 0xfb, 0xff, 0xff
@@ -537,7 +513,7 @@ movzx rax, byte [rsi + 1]  // 取第 2 个字符
 movzx rax, byte [rsi + 2]  // 取第 3 个字符
 .u8 0x48, 0x83, 0xf8, 0x38
 .u8 0x0f, 0x84, 0xa9, 0x00, 0x00, 0x00
-mov rax, rsi  // rax = rsi
+mov rax, rsi
 .u8 0x48, 0x83, 0xc0, 0x04
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0xaf, 0xfb, 0xff, 0xff
@@ -556,7 +532,7 @@ pd_chk16:
 .u8 0x0f, 0x85, 0x78, 0xfb, 0xff, 0xff
 mov rcx, HEX_DIGITS_U16  // 4 位十六进制数字
 mov rbp, SIZE_WORD  // 2 字节宽
-mov rax, rsi  // rax = rsi
+mov rax, rsi
 .u8 0x48, 0x83, 0xc0, 0x04
 .u8 0xe9, 0x5d, 0x00, 0x00, 0x00
 
@@ -565,7 +541,7 @@ pd_chk32:
 .u8 0x0f, 0x85, 0x54, 0xfb, 0xff, 0xff
 mov rcx, HEX_DIGITS_U32  // 8 位十六进制数字
 mov rbp, SIZE_DWORD  // 4 字节宽
-mov rax, rsi  // rax = rsi
+mov rax, rsi
 .u8 0x48, 0x83, 0xc0, 0x04
 .u8 0xe9, 0x39, 0x00, 0x00, 0x00
 
@@ -574,20 +550,20 @@ pd_chk64:
 .u8 0x0f, 0x85, 0x30, 0xfb, 0xff, 0xff
 mov rcx, HEX_DIGITS_U64  // 16 位十六进制数字
 mov rbp, SIZE_QWORD  // 8 字节宽
-mov rax, rsi  // rax = rsi
+mov rax, rsi
 .u8 0x48, 0x83, 0xc0, 0x04
 .u8 0xe9, 0x15, 0x00, 0x00, 0x00
 
 pd_is8:
 mov rcx, HEX_DIGITS_U8  // 2 位十六进制数字
 mov rbp, SIZE_BYTE  // 1 字节宽
-mov rax, rsi  // rax = rsi
+mov rax, rsi
 .u8 0x48, 0x83, 0xc0, 0x03
 
 pd_have:
 mov qword [DIGITS], rcx  // DIGITS = 每组十六进制位数
 mov qword [WIDTH], rbp  // WIDTH = 每组输出字节数
-mov rsi, rax  // rsi = 指令名之后的字符
+mov rsi, rax
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x0e, 0x01, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -605,8 +581,8 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 pd_wsok:
 mov qword [CUR], rsi  // CUR = 指令名后位置
 .u8 0xe8, 0x83, 0xfd, 0xff, 0xff
-mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
-mov rdi, qword [END]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0xb2, 0x00, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -619,8 +595,8 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 
 pd_after_value:
 .u8 0xe8, 0x43, 0xfd, 0xff, 0xff
-mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
-mov rdi, qword [END]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x72, 0x00, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -640,7 +616,7 @@ mov qword [CUR], rsi  // CUR++（跳过逗号）
 .u8 0xe9, 0xa1, 0xff, 0xff, 0xff
 
 pd_comment:
-mov rax, rsi  // rax = rsi
+mov rax, rsi
 .u8 0x48, 0x83, 0xc0, 0x02
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0xf8, 0xf9, 0xff, 0xff
@@ -656,27 +632,27 @@ mov qword [CUR], rsi  // CUR++（跳过换行）
 .u8 0xc3
 
 pd_enddir:
-mov rax, qword [END]  // rax = END
+mov rax, qword [END]
 mov qword [CUR], rax  // CUR = END（消费到文件末尾）
 .u8 0xc3
 
 parse_value:
 .u8 0xe9, 0x44, 0x20, 0x00, 0x00, 0x90, 0x90, 0x90
-mov rdi, qword [END]  // rdi = [END(0x610020)]
+mov rdi, qword [END]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0xad, 0xf9, 0xff, 0xff
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x48, 0x83, 0xf8, 0x30
 .u8 0x0f, 0x85, 0x9f, 0xf9, 0xff, 0xff
-mov rax, rsi  // rax = rsi
+mov rax, rsi
 .u8 0x48, 0x83, 0xc0, 0x02
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0x8f, 0xf9, 0xff, 0xff
 movzx rax, byte [rsi + 1]  // 取字节 [rsi+1] 零扩展到 rax
 .u8 0x48, 0x83, 0xf8, 0x78
 .u8 0x0f, 0x85, 0x80, 0xf9, 0xff, 0xff
-mov rcx, qword [DIGITS]  // rcx = 需要的十六进制位数
-mov rax, rsi  // rax = rsi
+mov rcx, qword [DIGITS]
+mov rax, rsi
 .u8 0x48, 0x83, 0xc0, 0x02
 .u8 0x48, 0x01, 0xc8
 .u8 0x48, 0x39, 0xf8
@@ -693,18 +669,18 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x48, 0xff, 0xc9
 .u8 0x0f, 0x85, 0xe4, 0xff, 0xff, 0xff
 mov qword [CUR], rsi  // CUR = 值之后位置
-mov rcx, qword [WIDTH]  // rcx = 输出字节数
+mov rcx, qword [WIDTH]
 .u8 0xe8, 0x01, 0x00, 0x00, 0x00
 .u8 0xc3
 
 emit_bytes: // rdx=value, rcx=width
-mov rdi, qword [OUTPTR]  // rdi = OUTPTR
+mov rdi, qword [OUTPTR]
 
 eb_loop:
-mov rax, qword [OUTEND]  // rax = 输出缓冲区上限
+mov rax, qword [OUTEND]
 .u8 0x48, 0x39, 0xc7
 .u8 0x0f, 0x83, 0x13, 0xf9, 0xff, 0xff
-mov rax, rdx  // rax = rdx
+mov rax, rdx
 .u8 0x48, 0x81, 0xe0, 0xff, 0x00, 0x00, 0x00
 mov byte [rdi], al  // 写入该字节
 .u8 0x48, 0xff, 0xc7
@@ -2424,7 +2400,7 @@ mov rcx, qword [WIDTH]
 .u32 0xffdff3e8
 .u16 0xc3ff
 
-// ==== 宏：#def <名称> <替换内容> 的预处理（追加在文件末尾） ====
+// ==== alias <名称> = <值>：宏表/纯文本替换预处理（追加在文件末尾） ====
 // 新代码追加在文件末尾；旧 _start 的 call parse 改为 call preprocess_and_parse。
 pp_ident_start: // 当前字符是否可作为标识符/宏名首字符（字母/_/.）
 .u64 0x000a820f41f88348
@@ -2507,7 +2483,7 @@ mov rax, qword [r10]
 lm_notfound: // 未找到
 mov rax, FALSE
 .u8 0xc3
-detect_def: // 识别行首 #def：解析宏定义、写入宏表并跳过该行；返回 rax=1/0
+detect_def: // 旧宏定义解析（已停用，保留原地址）
 mov r8, r14
 dd_skip: // 跳过行首空白
 .u64 0x000285830ff8394d
@@ -2519,7 +2495,7 @@ movzx rax, byte [r8]
 .u8 0x00
 dd_skip_inc:
 .u64 0xffffffd2e9c0ff49
-dd_after: // 检查 #def
+dd_after: // 检查旧语法
 .u64 0x0256850f23f88348
 .u16 0x0000
 mov rax, r8
@@ -2546,7 +2522,7 @@ movzx rax, byte [rcx]
 .u64 0x840f09f883480000
 .u64 0x0001f0e900000005
 .u8 0x00
-dd_wsok: // #def 后空白
+dd_wsok: // alias 后空白
 mov r8, rcx
 .u16 0xff49
 .u8 0xc0
@@ -2666,17 +2642,17 @@ dd_set_r14: // 更新源指针
 mov r14, rbx
 mov rax, TRUE
 .u8 0xc3
-dd_no: // 不是 #def 行
+dd_no: // 不是 alias 行
 mov rax, FALSE
 .u8 0xc3
-preprocess: // 宏预处理：从 INBUF 展开到 EXPBUF，处理 #def 并替换宏 token
+preprocess: // 别名预处理：从 INBUF 展开到 EXPBUF，处理 alias 并替换别名 token
 mov r14, qword [CUR]
 mov r15, qword [END]
 mov rsi, EXPBUF
 mov rdi, EXPEND
 pp_more: // 逐行处理
 .u64 0x00015a830ffe394d
-.u64 0x8548fffffd3be800
+.u64 0x85480000018ce800
 .u32 0xe9850fc0
 .u16 0xffff
 .u8 0xff
@@ -2779,4 +2755,179 @@ preprocess_and_parse: // 入口包装：保存 callee-saved 寄存器，先预�
 .u64 0x5d5c415d415e415f
 .u32 0xd4f7e85b
 .u16 0xffff
+.u8 0xc3
+
+// ==== alias <名称> = <值>：替换旧宏预处理 ====
+// 新代码追加在文件末尾；preprocess 里的 call detect_def 改为 call detect_alias。
+detect_alias: // 识别行首 alias：解析 alias <名称> = <值>，写入宏表并跳过该行；返回 rax=1/0
+mov r8, r14
+da_skip: // 跳过行首空白
+.u64 0x0002ab830ff8394d
+.u8 0x00
+movzx rax, byte [r8]
+.u64 0x000f840f20f88348
+.u64 0x840f09f883480000
+.u64 0x000008e900000005
+.u8 0x00
+da_skip_inc: // 跳空白
+.u64 0xffffffd2e9c0ff49
+da_after: // 检查 alias
+.u64 0x027c850f61f88348
+.u16 0x0000
+mov rax, r8
+.u64 0x0ff8394c06c08348
+.u32 0x00026c87
+.u8 0x00
+mov rcx, r8
+.u16 0xff48
+.u8 0xc1
+movzx rax, byte [rcx]
+.u64 0x0258850f6cf88348
+.u32 0xff480000
+.u8 0xc1
+movzx rax, byte [rcx]
+.u64 0x0247850f69f88348
+.u32 0xff480000
+.u8 0xc1
+movzx rax, byte [rcx]
+.u64 0x0236850f61f88348
+.u32 0xff480000
+.u8 0xc1
+movzx rax, byte [rcx]
+.u64 0x0225850f73f88348
+.u32 0xff480000
+.u8 0xc1
+movzx rax, byte [rcx]
+.u64 0x000f840f20f88348
+.u64 0x840f09f883480000
+.u64 0x000205e900000005
+.u8 0x00
+da_wsok: // alias 后空白
+mov r8, rcx
+.u16 0xff49
+.u8 0xc0
+da_skip2: // 跳过名称前空白
+.u64 0xffd2e6830ff8394d
+.u8 0xff
+movzx rax, byte [r8]
+.u64 0x000f840f20f88348
+.u64 0x840f09f883480000
+.u64 0x000008e900000005
+.u8 0x00
+da_skip2_inc: // 跳空白
+.u64 0xffffffd2e9c0ff49
+da_name_start: // 名称首字符
+.u64 0xc08548fffff99ee8
+.u32 0xd2b3840f
+.u16 0xffff
+mov r9, r8
+da_name_loop: // 扫描名称
+.u64 0x830ff8394dc0ff49
+.u32 0x00000012
+movzx rax, byte [r8]
+.u64 0xc08548fffff9c9e8
+.u32 0xffe2850f
+.u16 0xffff
+da_name_end: // 名称结束，跳过空白找 =
+mov r10, r8
+da_eq_skip: // 跳过 = 前空白
+.u64 0xffd286830ff8394d
+.u8 0xff
+movzx rax, byte [r8]
+.u64 0x000f840f20f88348
+.u64 0x840f09f883480000
+.u64 0x000008e900000005
+.u8 0x00
+da_eq_skip_inc: // 跳空白
+.u64 0xffffffd2e9c0ff49
+da_eq_chk: // 必须是 =
+.u64 0xd257850f3df88348
+.u32 0xff49ffff
+.u8 0xc0
+da_val_skip: // 跳过 = 后空白
+.u64 0x000025830ff8394d
+.u8 0x00
+movzx rax, byte [r8]
+.u64 0x000f840f20f88348
+.u64 0x840f09f883480000
+.u64 0x000008e900000005
+.u8 0x00
+da_val_skip_inc: // 跳空白
+.u64 0xffffffd2e9c0ff49
+da_repl_start: // 值起点
+mov r11, r8
+da_repl_loop: // 扫描值到行尾或 // 注释
+.u64 0x00003d830ff8394d
+.u8 0x00
+movzx rax, byte [r8]
+.u64 0x002f840f0af88348
+.u64 0x850f2ff883480000
+.u32 0x0000001d
+mov rcx, r8
+.u64 0x830ff9394cc1ff48
+.u32 0x0000000e
+movzx rdx, byte [rcx]
+.u64 0x0008840f2ffa8348
+.u16 0x0000
+da_repl_next: // 继续扫描值
+.u64 0xffffffbae9c0ff49
+da_repl_end: // 去掉值末尾空白
+mov rbx, r8
+mov rcx, r8
+da_trim: // 回溯末尾空白
+.u64 0x000028860fd9394c
+.u32 0xc9ff4800
+movzx rax, byte [rcx]
+.u64 0xffe6840f20f88348
+.u64 0x840f09f88348ffff
+.u64 0x0df88348ffffffdc
+.u64 0xff48ffffffd2840f
+.u8 0xc1
+da_trim_done: // 计算名称/值长度
+mov rdx, r10
+.u64 0x840fd28548ca294c
+.u64 0xfffa8148ffffd197
+.u64 0xffd18a870f000000
+.u32 0xd9294cff
+mov r10, qword [0x610370]
+.u64 0x000007850fd2854d
+.u8 0x00
+mov r10, 0x612000
+da_have: // 宏表位置
+mov rax, r10
+.u64 0x4818c08348d00148
+.u64 0x870f00620000f881
+.u32 0xffffd158
+mov qword [r10], rdx
+.u32 0x08c28349
+mov r8, rdx
+da_copy_name: // 复制名称
+.u64 0x000015840fc0854d
+.u8 0x00
+movzx rax, byte [r9]
+mov byte [r10], al
+.u64 0xff49c2ff49c1ff49
+.u32 0xffe2e9c8
+.u16 0xffff
+da_name_copied: // 写入值长度/指针
+mov qword [r10], rcx
+mov qword [r10+0x8], r11
+.u32 0x10c28349
+mov qword [0x610370], r10
+da_skip_nl: // 跳到下一行
+.u64 0x000019830ffb394c
+.u8 0x00
+movzx rax, byte [rbx]
+.u64 0x0008840f0af88348
+.u64 0xffe1e9c3ff480000
+.u16 0xffff
+da_nl_found: // 跳过换行
+.u16 0xff48
+.u8 0xc3
+da_set_r14: // 更新源指针
+mov r14, rbx
+mov rax, 0x1
+.u8 0xc3
+da_no: // 不是 alias 行
+mov rax, 0x0
 .u8 0xc3
