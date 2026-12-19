@@ -55,6 +55,131 @@
 //   MACROTAB= 0x612000  宏表：变长项 [名字长度 qword, 名字, 替换长度 qword, 替换指针 qword]
 //   EXPBUF  = 0x820000  宏展开后的源缓冲区（1 MiB；解析器从它读取）
 
+// ==== 命名常量（#def 宏；预处理阶段展开，不产生任何字节） ====
+// 缓冲区与运行时数据布局
+#def BUF_SIZE 0x100000
+#def INBUF 0x410000
+#def OUTBUF 0x510000
+#def OUTPTR 0x610000
+#def OUTEND 0x610008
+#def CUR 0x610010
+#def END 0x610020
+#def DIGITS 0x610030
+#def WIDTH 0x610038
+#def OUTPATH 0x610040
+#def RDPOS 0x610048
+#def OP1 0x610100
+#def OP2 0x610200
+#def MNEM 0x610300
+#def TOKLEN 0x610308
+#def TMP0 0x610330
+#def TMP1 0x610338
+#def MEM_REG 0x610350
+#def SYMPTR 0x610358
+#def EXPR_TERM 0x610360
+#def EXPR_SAVE 0x610368
+#def MACROPTR 0x610370
+#def TOKBUF 0x611000
+#def MACROTAB 0x612000
+#def SYMTAB 0x620000
+#def SYMTAB_END 0x820000
+#def EXPBUF 0x820000
+#def EXPEND 0x920000
+// 结构字段与表项偏移
+#def OP_TYPE 0
+#def OP_SIZE 8
+#def OP_REG 16
+#def OP_INDEX 24
+#def OP_SCALE 32
+#def OP_DISP 40
+#def OP_IMM 48
+#def PTR_SIZE 8
+#def QWORD_SIZE 8
+#def SYM_OFF_FIELD 1
+#def REG_SIZE_OFF 5
+#def REG_NUM_OFF 6
+// 系统调用、文件与进程
+#def SYS_WRITE 1
+#def SYS_OPEN 2
+#def SYS_CLOSE 3
+#def SYS_EXIT 60
+#def FD_STDERR 2
+#def EXIT_FAIL 1
+#def O_WRONLY 0o1
+#def O_CREAT 0o100
+#def O_TRUNC 0o1000
+#def FILE_MODE 0o644
+#def RET_FAIL -1
+#def ERRMSG_ADDR 0x400838
+#def ERRMSG_LEN 12
+#def USAGEMSG_ADDR 0x400844
+#def USAGEMSG_LEN 32
+#def REGTABLE_ADDR 0x40238a
+// 数值范围与布尔值
+#def U8_MAX 0xff
+#def S8_MIN -0x80
+#def U16_MAX 0xffff
+#def S16_MIN -0x8000
+#def U32_MAX 0xffffffff
+#def S32_MAX 0x7fffffff
+#def S32_MIN -0x80000000
+#def TRUE 1
+#def FALSE 0
+// x86 编码常量
+#def PREFIX_66 0x66
+#def OP_ESCAPE 0x0f
+#def OP_MOV_RM_R 0x89
+#def OP_MOV_RM8_R8 0x88
+#def OP_MOV_RM_IMM 0xc7
+#def OP_MOV_RM8_IMM8 0xc6
+#def OP_MOV_R_IMM 0xb8
+#def OP_MOV8_R_IMM 0xb0
+#def OP_MOV_R_RM 0x8b
+#def OP_MOV8_R_RM 0x8a
+#def OP_MOVZX_BYTE 0xb6
+#def OP_MOVSX_BYTE 0xbe
+#def OP_MOVSXD 0x63
+#def MODRM_MOD0 0
+#def MODRM_MOD1 1
+#def MODRM_MOD2 2
+#def MODRM_MOD3 0xc0
+#def MODRM_RM_SIB 4
+#def SIB_NO_INDEX 4
+#def SIB_NO_BASE 5
+#def SIB_ABS 0x25
+#def REX_BASE 0x40
+#def REX_W_BIT 8
+#def REG_NONE 0x10
+// 操作数种类、指令编号、大小、数字进制与位数
+#def OP_KIND_REG 1
+#def OP_KIND_IMM 2
+#def OP_KIND_MEM 3
+#def SCALE_IDX_1 0
+#def SCALE_IDX_2 1
+#def SCALE_IDX_4 2
+#def SCALE_IDX_8 3
+#def MNEM_MOV 1
+#def MNEM_MOVZX 2
+#def MNEM_MOVSX 3
+#def MNEM_MOVSXD 4
+#def MNEM_MOVABS 5
+#def SIZE_BYTE 1
+#def SIZE_WORD 2
+#def SIZE_DWORD 4
+#def SIZE_QWORD 8
+#def HEX_DIGITS_U8 2
+#def HEX_DIGITS_U16 4
+#def HEX_DIGITS_U32 8
+#def HEX_DIGITS_U64 16
+#def BASE_BIN 2
+#def BASE_OCT 8
+#def BASE_DEC 10
+#def BASE_HEX 16
+#def MAX_BIN_DIGITS 64
+#def MAX_OCT_DIGITS 22
+#def MAX_DEC_DIGITS 20
+#def MAX_HEX_DIGITS 16
+
 // ==== ELF64 文件头 (Ehdr, 偏移 0x00, 64 字节) ====
 .u8 0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 .u8 0x02, 0x00
@@ -85,50 +210,50 @@ mov rbx, rsp  // rbx = 初始栈指针（指向 argc）
 mov rax, qword [rbx]  // rax = argc
 .u8 0x48, 0x83, 0xf8, 0x03
 .u8 0x0f, 0x82, 0x74, 0x00, 0x00, 0x00
-mov rdi, qword [rbx+0x10]  // rdi = argv[1]（输入 .rasm 路径）
-mov rax, qword [rbx+0x18]  // rax = argv[2]（输出二进制路径）
-mov qword [0x610040], rax  // 保存输出路径供后面使用
+mov rdi, qword [rbx + 2 * PTR_SIZE]  // rdi = argv[1]（输入 .rasm 路径）
+mov rax, qword [rbx + 3 * PTR_SIZE]  // rax = argv[2]（输出二进制路径）
+mov qword [OUTPATH], rax  // 保存输出路径供后面使用
 .u8 0xe8, 0xe5, 0x00, 0x00, 0x00
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x88, 0x80, 0x00, 0x00, 0x00
-mov rbx, 0x410000  // rbx = INBUF
-mov qword [0x610010], rbx  // CUR = INBUF
+mov rbx, INBUF  // rbx = INBUF
+mov qword [CUR], rbx  // CUR = INBUF
 .u8 0x48, 0x01, 0xc3
-mov qword [0x610020], rbx  // END = 输入结尾
-mov rax, 0x510000  // rax = OUTBUF
-mov qword [0x610000], rax  // OUTPTR = OUTBUF
-mov rax, 0x610000  // rax = OUTBUF + 1 MiB（输出缓冲区上限）
-mov qword [0x610008], rax  // OUTEND = 输出缓冲区上限
+mov qword [END], rbx  // END = 输入结尾
+mov rax, OUTBUF  // rax = OUTBUF
+mov qword [OUTPTR], rax  // OUTPTR = OUTBUF
+mov rax, OUTBUF + BUF_SIZE  // rax = OUTBUF + 1 MiB（输出缓冲区上限）
+mov qword [OUTEND], rax  // OUTEND = 输出缓冲区上限
 .u8 0xe8, 0x7d, 0x2c, 0x00, 0x00
-mov rdi, qword [0x610040]  // rdi = 输出路径
+mov rdi, qword [OUTPATH]  // rdi = 输出路径
 .u8 0xe8, 0x2e, 0x01, 0x00, 0x00
 .u8 0x48, 0x31, 0xff
-mov rax, 0x3c  // rax = 60 (sys_exit)
+mov rax, SYS_EXIT  // rax = 60 (sys_exit)
 .u8 0x0f, 0x05
 
 usage_exit:
-mov rdi, 0x2  // fd = 2 (stderr)
-mov rsi, 0x400844  // rsi = 用法提示字符串
-mov rdx, 0x20  // rdx = 32（用法提示长度）
+mov rdi, FD_STDERR  // fd = 2 (stderr)
+mov rsi, USAGEMSG_ADDR  // rsi = 用法提示字符串
+mov rdx, USAGEMSG_LEN  // rdx = 32（用法提示长度）
 .u8 0xe8, 0x3a, 0x00, 0x00, 0x00
-mov rdi, 0x1  // 退出码 1
-mov rax, 0x3c  // rax = 60 (sys_exit)
+mov rdi, EXIT_FAIL  // 退出码 1
+mov rax, SYS_EXIT  // rax = 60 (sys_exit)
 .u8 0x0f, 0x05
 
 die:
-mov rdi, 0x2  // fd = 2 (stderr)
-mov rsi, 0x400838  // rsi = 错误提示字符串
-mov rdx, 0xc  // rdx = 12（错误提示长度）
+mov rdi, FD_STDERR  // fd = 2 (stderr)
+mov rsi, ERRMSG_ADDR  // rsi = 错误提示字符串
+mov rdx, ERRMSG_LEN  // rdx = 12（错误提示长度）
 .u8 0xe8, 0x10, 0x00, 0x00, 0x00
-mov rdi, 0x1  // 退出码 1
-mov rax, 0x3c  // rax = 60 (sys_exit)
+mov rdi, EXIT_FAIL  // 退出码 1
+mov rax, SYS_EXIT  // rax = 60 (sys_exit)
 .u8 0x0f, 0x05
 
 write_all: // rdi=fd, rsi=buf, rdx=len
 wa_loop:
 .u8 0x48, 0x85, 0xd2
 .u8 0x0f, 0x84, 0x1d, 0x00, 0x00, 0x00
-mov rax, 0x1  // rax = 1 (sys_write)
+mov rax, SYS_WRITE  // rax = 1 (sys_write)
 .u8 0x0f, 0x05
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x8e, 0x0f, 0x00, 0x00, 0x00
@@ -141,23 +266,23 @@ wa_done:
 .u8 0xc3
 
 wa_err:
-mov rax, 0xffffffffffffffff  // rax = -1（失败）
+mov rax, RET_FAIL  // rax = -1（失败）
 .u8 0xc3
 
 read_all: // rdi=path
-mov rax, 0x2  // rax = 2 (sys_open)
+mov rax, SYS_OPEN  // rax = 2 (sys_open)
 .u8 0x48, 0x31, 0xf6
 .u8 0x48, 0x31, 0xd2
 .u8 0x0f, 0x05
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x88, 0x7c, 0x00, 0x00, 0x00
 mov rbx, rax  // rbx = fd
-mov rax, 0x410000  // rax = INBUF
-mov qword [0x610048], rax  // RDPOS = 当前读入位置（初值 INBUF）
+mov rax, INBUF  // rax = INBUF
+mov qword [RDPOS], rax  // RDPOS = 当前读入位置（初值 INBUF）
 
 read_loop:
-mov rsi, qword [0x610048]  // rsi = 当前读入位置
-mov rdi, 0x510000  // rdi = INBUF 末尾（INBUF + 1 MiB）
+mov rsi, qword [RDPOS]  // rsi = 当前读入位置
+mov rdi, INBUF + BUF_SIZE  // rdi = INBUF 末尾（INBUF + 1 MiB）
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x2a, 0x00, 0x00, 0x00
 mov rdx, rdi  // rdx = rdi
@@ -173,50 +298,50 @@ mov rdi, rbx  // rdi = fd
 
 read_done:
 mov rdi, rbx  // rdi = fd
-mov rax, 0x3  // rax = 3 (sys_close)
+mov rax, SYS_CLOSE  // rax = 3 (sys_close)
 .u8 0x0f, 0x05
-mov rax, qword [0x610048]  // rax = 读入位置
+mov rax, qword [RDPOS]  // rax = 读入位置
 .u8 0x48, 0x81, 0xe8, 0x00, 0x00, 0x41, 0x00
 .u8 0xc3
 
 read_fail_close:
 mov rdi, rbx  // rdi = rbx
-mov rax, 0x3  // rax = 3 (sys_close)
+mov rax, SYS_CLOSE  // rax = 3 (sys_close)
 .u8 0x0f, 0x05
 
 read_fail:
-mov rax, 0xffffffffffffffff  // rax = -1（失败）
+mov rax, RET_FAIL  // rax = -1（失败）
 .u8 0xc3
 
 write_out: // rdi=path
-mov rax, 0x2  // rax = 2 (sys_open)
-mov rsi, 0x241  // flags = O_WRONLY|O_CREAT|O_TRUNC
-mov rdx, 0x1a4  // mode = 0644
+mov rax, SYS_OPEN  // rax = 2 (sys_open)
+mov rsi, O_WRONLY + O_CREAT + O_TRUNC  // flags = O_WRONLY|O_CREAT|O_TRUNC
+mov rdx, FILE_MODE  // mode = 0644
 .u8 0x0f, 0x05
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x88, 0xe8, 0xfe, 0xff, 0xff
 mov rbx, rax  // rbx = fd
 mov rdi, rbx  // rdi = rbx
-mov rsi, 0x510000  // rsi = OUTBUF
-mov rdx, qword [0x610000]  // rdx = OUTPTR
+mov rsi, OUTBUF  // rsi = OUTBUF
+mov rdx, qword [OUTPTR]  // rdx = OUTPTR
 .u8 0x48, 0x81, 0xea, 0x00, 0x00, 0x51, 0x00
 .u8 0xe8, 0xf1, 0xfe, 0xff, 0xff
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x88, 0xbe, 0xfe, 0xff, 0xff
 mov rdi, rbx  // rdi = rbx
-mov rax, 0x3  // rax = 3 (sys_close)
+mov rax, SYS_CLOSE  // rax = 3 (sys_close)
 .u8 0x0f, 0x05
 .u8 0xc3
 
 parse:
 p_top:
-mov rsi, qword [0x610010]  // rsi = CUR
-mov rdi, qword [0x610020]  // rdi = END
+mov rsi, qword [CUR]  // rsi = CUR
+mov rdi, qword [END]  // rdi = END
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x78, 0x01, 0x00, 0x00
 .u8 0xe8, 0x74, 0x01, 0x00, 0x00
-mov rsi, qword [0x610010]  // rsi = [CUR(0x610010)]
-mov rdi, qword [0x610020]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
+mov rdi, qword [END]  // rdi = [END(0x610020)]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x5a, 0x01, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -227,7 +352,7 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0xe8, 0x04, 0x02, 0x00, 0x00
 .u8 0x48, 0x85, 0xc0
 .u8 0x0f, 0x84, 0x54, 0xfe, 0xff, 0xff
-mov rsi, qword [0x610010]  // rsi = [CUR(0x610010)]
+mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x48, 0x83, 0xf8, 0x30
 .u8 0x0f, 0x82, 0x0a, 0x00, 0x00, 0x00
@@ -247,7 +372,7 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x0f, 0x85, 0xd8, 0xff, 0xff, 0xff
 
 p_not_symbol:
-mov rsi, qword [0x610010]  // rsi = [CUR(0x610010)]
+mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x48, 0x83, 0xf8, 0x2e
 .u8 0x0f, 0x85, 0xcd, 0x19, 0x00, 0x00
@@ -256,10 +381,10 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 
 p_is_symbol:
 .u8 0x48, 0xff, 0xc6
-mov qword [0x610010], rsi  // CUR = 冒号之后
+mov qword [CUR], rsi  // CUR = 冒号之后
 .u8 0xe8, 0xbd, 0x00, 0x00, 0x00
-mov rsi, qword [0x610010]  // rsi = [CUR(0x610010)]
-mov rdi, qword [0x610020]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
+mov rdi, qword [END]  // rdi = [END(0x610020)]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0xa3, 0x00, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -273,7 +398,7 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 
 p_sym_eol:
 .u8 0x48, 0xff, 0xc6
-mov qword [0x610010], rsi  // CUR++（跳过换行）
+mov qword [CUR], rsi  // CUR++（跳过换行）
 .u8 0xe9, 0xdb, 0xfe, 0xff, 0xff
 
 p_sym_comment:
@@ -281,7 +406,7 @@ mov rax, rsi  // rax = rsi
 .u8 0x48, 0x83, 0xc0, 0x02
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0x7c, 0xfd, 0xff, 0xff
-movzx rax, byte [rsi+0x1]  // 取第二个字符
+movzx rax, byte [rsi + 1]  // 取第二个字符
 .u8 0x48, 0x83, 0xf8, 0x2f
 .u8 0x0f, 0x85, 0x6d, 0xfd, 0xff, 0xff
 .u8 0xe8, 0x9a, 0x00, 0x00, 0x00
@@ -293,7 +418,7 @@ p_sym_dir:
 
 p_empty:
 .u8 0x48, 0xff, 0xc6
-mov qword [0x610010], rsi  // CUR++（跳过换行）
+mov qword [CUR], rsi  // CUR++（跳过换行）
 .u8 0xe9, 0x98, 0xfe, 0xff, 0xff
 
 p_comment:
@@ -301,7 +426,7 @@ mov rax, rsi  // rax = rsi
 .u8 0x48, 0x83, 0xc0, 0x02
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0x39, 0xfd, 0xff, 0xff
-movzx rax, byte [rsi+0x1]  // 取第二个字符
+movzx rax, byte [rsi + 1]  // 取第二个字符
 .u8 0x48, 0x83, 0xf8, 0x2f
 .u8 0x0f, 0x85, 0x2a, 0xfd, 0xff, 0xff
 .u8 0xe8, 0x57, 0x00, 0x00, 0x00
@@ -312,8 +437,8 @@ p_done:
 
 skip_ws:
 sw_loop:
-mov rsi, qword [0x610010]  // rsi = [CUR(0x610010)]
-mov rdi, qword [0x610020]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
+mov rdi, qword [END]  // rdi = [END(0x610020)]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x37, 0x00, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -327,7 +452,7 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 
 sw_adv:
 .u8 0x48, 0xff, 0xc6
-mov qword [0x610010], rsi  // CUR++
+mov qword [CUR], rsi  // CUR++
 .u8 0xe9, 0xb0, 0xff, 0xff, 0xff
 
 sw_done:
@@ -335,20 +460,20 @@ sw_done:
 
 skip_line:
 sl_loop:
-mov rsi, qword [0x610010]  // rsi = [CUR(0x610010)]
-mov rdi, qword [0x610020]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
+mov rdi, qword [END]  // rdi = [END(0x610020)]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x29, 0x00, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x48, 0x83, 0xf8, 0x0a
 .u8 0x0f, 0x84, 0x10, 0x00, 0x00, 0x00
 .u8 0x48, 0xff, 0xc6
-mov qword [0x610010], rsi  // CUR++
+mov qword [CUR], rsi  // CUR++
 .u8 0xe9, 0xc9, 0xff, 0xff, 0xff
 
 sl_nl:
 .u8 0x48, 0xff, 0xc6
-mov qword [0x610010], rsi  // CUR++（跳过换行）
+mov qword [CUR], rsi  // CUR++（跳过换行）
 
 sl_done:
 .u8 0xc3
@@ -396,28 +521,28 @@ sc_chk3:
 .u8 0xc3
 
 sc_yes:
-mov rax, 0x1  // 是合法符号字符
+mov rax, TRUE  // 是合法符号字符
 .u8 0xc3
 
 parse_directive:
-mov rsi, qword [0x610010]  // rsi = 指令起始 '.'
-mov rdi, qword [0x610020]  // rdi = END
+mov rsi, qword [CUR]  // rsi = 指令起始 '.'
+mov rdi, qword [END]  // rdi = END
 mov rax, rsi  // rax = rsi
 .u8 0x48, 0x83, 0xc0, 0x03
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0xdd, 0xfb, 0xff, 0xff
-movzx rax, byte [rsi+0x1]  // 取第 2 个字符
+movzx rax, byte [rsi + 1]  // 取第 2 个字符
 .u8 0x48, 0x83, 0xf8, 0x75
 .u8 0x0f, 0x85, 0xce, 0xfb, 0xff, 0xff
-movzx rax, byte [rsi+0x2]  // 取第 3 个字符
+movzx rax, byte [rsi + 2]  // 取第 3 个字符
 .u8 0x48, 0x83, 0xf8, 0x38
 .u8 0x0f, 0x84, 0xa9, 0x00, 0x00, 0x00
 mov rax, rsi  // rax = rsi
 .u8 0x48, 0x83, 0xc0, 0x04
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0xaf, 0xfb, 0xff, 0xff
-movzx rax, byte [rsi+0x2]  // 取字节 [rsi+2] 零扩展到 rax
-movzx rdx, byte [rsi+0x3]  // 取第 4 个字符
+movzx rax, byte [rsi + 2]  // 取字节 [rsi+2] 零扩展到 rax
+movzx rdx, byte [rsi + 3]  // 取第 4 个字符
 .u8 0x48, 0x83, 0xf8, 0x31
 .u8 0x0f, 0x84, 0x19, 0x00, 0x00, 0x00
 .u8 0x48, 0x83, 0xf8, 0x33
@@ -429,8 +554,8 @@ movzx rdx, byte [rsi+0x3]  // 取第 4 个字符
 pd_chk16:
 .u8 0x48, 0x83, 0xfa, 0x36
 .u8 0x0f, 0x85, 0x78, 0xfb, 0xff, 0xff
-mov rcx, 0x4  // 4 位十六进制数字
-mov rbp, 0x2  // 2 字节宽
+mov rcx, HEX_DIGITS_U16  // 4 位十六进制数字
+mov rbp, SIZE_WORD  // 2 字节宽
 mov rax, rsi  // rax = rsi
 .u8 0x48, 0x83, 0xc0, 0x04
 .u8 0xe9, 0x5d, 0x00, 0x00, 0x00
@@ -438,8 +563,8 @@ mov rax, rsi  // rax = rsi
 pd_chk32:
 .u8 0x48, 0x83, 0xfa, 0x32
 .u8 0x0f, 0x85, 0x54, 0xfb, 0xff, 0xff
-mov rcx, 0x8  // 8 位十六进制数字
-mov rbp, 0x4  // 4 字节宽
+mov rcx, HEX_DIGITS_U32  // 8 位十六进制数字
+mov rbp, SIZE_DWORD  // 4 字节宽
 mov rax, rsi  // rax = rsi
 .u8 0x48, 0x83, 0xc0, 0x04
 .u8 0xe9, 0x39, 0x00, 0x00, 0x00
@@ -447,21 +572,21 @@ mov rax, rsi  // rax = rsi
 pd_chk64:
 .u8 0x48, 0x83, 0xfa, 0x34
 .u8 0x0f, 0x85, 0x30, 0xfb, 0xff, 0xff
-mov rcx, 0x10  // 16 位十六进制数字
-mov rbp, 0x8  // 8 字节宽
+mov rcx, HEX_DIGITS_U64  // 16 位十六进制数字
+mov rbp, SIZE_QWORD  // 8 字节宽
 mov rax, rsi  // rax = rsi
 .u8 0x48, 0x83, 0xc0, 0x04
 .u8 0xe9, 0x15, 0x00, 0x00, 0x00
 
 pd_is8:
-mov rcx, 0x2  // 2 位十六进制数字
-mov rbp, 0x1  // 1 字节宽
+mov rcx, HEX_DIGITS_U8  // 2 位十六进制数字
+mov rbp, SIZE_BYTE  // 1 字节宽
 mov rax, rsi  // rax = rsi
 .u8 0x48, 0x83, 0xc0, 0x03
 
 pd_have:
-mov qword [0x610030], rcx  // DIGITS = 每组十六进制位数
-mov qword [0x610038], rbp  // WIDTH = 每组输出字节数
+mov qword [DIGITS], rcx  // DIGITS = 每组十六进制位数
+mov qword [WIDTH], rbp  // WIDTH = 每组输出字节数
 mov rsi, rax  // rsi = 指令名之后的字符
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x0e, 0x01, 0x00, 0x00
@@ -478,10 +603,10 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x0f, 0x85, 0xaf, 0xfa, 0xff, 0xff
 
 pd_wsok:
-mov qword [0x610010], rsi  // CUR = 指令名后位置
+mov qword [CUR], rsi  // CUR = 指令名后位置
 .u8 0xe8, 0x83, 0xfd, 0xff, 0xff
-mov rsi, qword [0x610010]  // rsi = [CUR(0x610010)]
-mov rdi, qword [0x610020]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
+mov rdi, qword [END]  // rdi = [END(0x610020)]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0xb2, 0x00, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -494,8 +619,8 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 
 pd_after_value:
 .u8 0xe8, 0x43, 0xfd, 0xff, 0xff
-mov rsi, qword [0x610010]  // rsi = [CUR(0x610010)]
-mov rdi, qword [0x610020]  // rdi = [END(0x610020)]
+mov rsi, qword [CUR]  // rsi = [CUR(0x610010)]
+mov rdi, qword [END]  // rdi = [END(0x610020)]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0x72, 0x00, 0x00, 0x00
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -509,7 +634,7 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 
 pd_comma:
 .u8 0x48, 0xff, 0xc6
-mov qword [0x610010], rsi  // CUR++（跳过逗号）
+mov qword [CUR], rsi  // CUR++（跳过逗号）
 .u8 0xe8, 0xf3, 0xfc, 0xff, 0xff
 .u8 0xe8, 0x47, 0x00, 0x00, 0x00
 .u8 0xe9, 0xa1, 0xff, 0xff, 0xff
@@ -519,7 +644,7 @@ mov rax, rsi  // rax = rsi
 .u8 0x48, 0x83, 0xc0, 0x02
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0xf8, 0xf9, 0xff, 0xff
-movzx rax, byte [rsi+0x1]  // 取字节 [rsi+1] 零扩展到 rax
+movzx rax, byte [rsi + 1]  // 取字节 [rsi+1] 零扩展到 rax
 .u8 0x48, 0x83, 0xf8, 0x2f
 .u8 0x0f, 0x85, 0xe9, 0xf9, 0xff, 0xff
 .u8 0xe8, 0x16, 0xfd, 0xff, 0xff
@@ -527,17 +652,17 @@ movzx rax, byte [rsi+0x1]  // 取字节 [rsi+1] 零扩展到 rax
 
 pd_eol:
 .u8 0x48, 0xff, 0xc6
-mov qword [0x610010], rsi  // CUR++（跳过换行）
+mov qword [CUR], rsi  // CUR++（跳过换行）
 .u8 0xc3
 
 pd_enddir:
-mov rax, qword [0x610020]  // rax = END
-mov qword [0x610010], rax  // CUR = END（消费到文件末尾）
+mov rax, qword [END]  // rax = END
+mov qword [CUR], rax  // CUR = END（消费到文件末尾）
 .u8 0xc3
 
 parse_value:
 .u8 0xe9, 0x44, 0x20, 0x00, 0x00, 0x90, 0x90, 0x90
-mov rdi, qword [0x610020]  // rdi = [END(0x610020)]
+mov rdi, qword [END]  // rdi = [END(0x610020)]
 .u8 0x48, 0x39, 0xfe
 .u8 0x0f, 0x83, 0xad, 0xf9, 0xff, 0xff
 movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
@@ -547,10 +672,10 @@ mov rax, rsi  // rax = rsi
 .u8 0x48, 0x83, 0xc0, 0x02
 .u8 0x48, 0x39, 0xf8
 .u8 0x0f, 0x87, 0x8f, 0xf9, 0xff, 0xff
-movzx rax, byte [rsi+0x1]  // 取字节 [rsi+1] 零扩展到 rax
+movzx rax, byte [rsi + 1]  // 取字节 [rsi+1] 零扩展到 rax
 .u8 0x48, 0x83, 0xf8, 0x78
 .u8 0x0f, 0x85, 0x80, 0xf9, 0xff, 0xff
-mov rcx, qword [0x610030]  // rcx = 需要的十六进制位数
+mov rcx, qword [DIGITS]  // rcx = 需要的十六进制位数
 mov rax, rsi  // rax = rsi
 .u8 0x48, 0x83, 0xc0, 0x02
 .u8 0x48, 0x01, 0xc8
@@ -567,16 +692,16 @@ movzx rax, byte [rsi]  // 取字节 [rsi] 零扩展到 rax
 .u8 0x48, 0xff, 0xc6
 .u8 0x48, 0xff, 0xc9
 .u8 0x0f, 0x85, 0xe4, 0xff, 0xff, 0xff
-mov qword [0x610010], rsi  // CUR = 值之后位置
-mov rcx, qword [0x610038]  // rcx = 输出字节数
+mov qword [CUR], rsi  // CUR = 值之后位置
+mov rcx, qword [WIDTH]  // rcx = 输出字节数
 .u8 0xe8, 0x01, 0x00, 0x00, 0x00
 .u8 0xc3
 
 emit_bytes: // rdx=value, rcx=width
-mov rdi, qword [0x610000]  // rdi = OUTPTR
+mov rdi, qword [OUTPTR]  // rdi = OUTPTR
 
 eb_loop:
-mov rax, qword [0x610008]  // rax = 输出缓冲区上限
+mov rax, qword [OUTEND]  // rax = 输出缓冲区上限
 .u8 0x48, 0x39, 0xc7
 .u8 0x0f, 0x83, 0x13, 0xf9, 0xff, 0xff
 mov rax, rdx  // rax = rdx
@@ -586,7 +711,7 @@ mov byte [rdi], al  // 写入该字节
 .u8 0x48, 0xc1, 0xea, 0x08
 .u8 0x48, 0xff, 0xc9
 .u8 0x0f, 0x85, 0xd3, 0xff, 0xff, 0xff
-mov qword [0x610000], rdi  // OUTPTR 更新到新位置
+mov qword [OUTPTR], rdi  // OUTPTR 更新到新位置
 .u8 0xc3
 
 errmsg: // "rasm: error\n"（12 字节）
@@ -599,21 +724,21 @@ usagemsg: // "usage: rasm <in.rasm> <out.bin>\n"（32 字节）
 // 非 mov 指令仍用 .u64/.u32/.u16/.u8 紧凑给出；mov 族指令写成汇编语句。
 
 out_byte: // al = 要输出的字节
-mov rdi, qword [0x610000]
-mov rcx, qword [0x610008]
+mov rdi, qword [OUTPTR]
+mov rcx, qword [OUTEND]
 .u64 0xfff8a9830fcf3948
 .u8 0xff
 mov byte [rdi], al
 .u16 0xff48
 .u8 0xc7
-mov qword [0x610000], rdi
+mov qword [OUTPTR], rdi
 .u8 0xc3
 read_token: // 读取一个标识符到 TOKBUF/TOKLEN
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u16 0x3148
 .u8 0xc9
-mov r8, 0x611000
+mov r8, TOKBUF
 rt_loop:
 .u64 0x000072830ffe3948
 .u8 0x00
@@ -642,18 +767,18 @@ mov byte [r8], al
 .u32 0xff85e9c1
 .u16 0xffff
 rt_done:
-mov qword [0x610308], rcx
-mov qword [0x610010], rsi
+mov qword [TOKLEN], rcx
+mov qword [CUR], rsi
 .u8 0xc3
 parse_number: // 解析 可选负号 + 0x十六进制 -> rax
 .u8 0xe9, 0x99, 0x1d, 0x00, 0x00, 0x90, 0x90, 0x90
-mov rdi, qword [0x610020]
+mov rdi, qword [END]
 .u64 0x830ffe3948c0314d
 .u32 0xfffff7d9
 movzx rax, byte [rsi]
 .u64 0x000a850f2df88348
 .u16 0x0000
-mov r8, 0x1
+mov r8, TRUE
 .u16 0xff48
 .u8 0xc6
 pn_noneg:
@@ -664,7 +789,7 @@ mov rax, rsi
 movzx rax, byte [rsi]
 .u64 0xf7a3850f30f88348
 .u16 0xffff
-movzx rax, byte [rsi+0x1]
+movzx rax, byte [rsi + 1]
 .u64 0xf794850f78f88348
 .u64 0x314802c68348ffff
 .u32 0xc93148d2
@@ -709,20 +834,20 @@ pn_delim_ok:
 .u32 0xdaf74800
 pn_done:
 mov rax, rdx
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u8 0xc3
 lookup_reg: // 查寄存器表 -> rax=大小, rdx=编号；0 表示未找到
-mov rsi, 0x40238a
+mov rsi, REGTABLE_ADDR
 lr_loop:
 movzx rax, byte [rsi]
 .u64 0x00005e840fc08548
 .u8 0x00
-mov r8, qword [0x610308]
+mov r8, qword [TOKLEN]
 .u64 0x000044850fc0394c
 .u8 0x00
 mov r9, rsi
 .u32 0x01c18349
-mov rdi, 0x611000
+mov rdi, TOKBUF
 mov rcx, r8
 lr_cmp:
 .u64 0x00001f840fc98548
@@ -735,8 +860,8 @@ movzx rdx, byte [r9]
 .u16 0xffff
 .u8 0xff
 lr_match:
-movzx rax, byte [rsi+0x5]
-movzx rdx, byte [rsi+0x6]
+movzx rax, byte [rsi + REG_SIZE_OFF]
+movzx rdx, byte [rsi + REG_NUM_OFF]
 .u8 0xc3
 lr_next:
 .u64 0xffff95e908c68348
@@ -744,90 +869,90 @@ lr_next:
 lr_fail:
 .u32 0xc3c03148
 try_size_prefix: // 识别 byte/word/dword/qword 大小前缀 -> rax=大小
-mov rax, qword [0x610308]
+mov rax, qword [TOKLEN]
 .u64 0x00a8850f04f88348
 .u16 0x0000
-movzx rax, byte [0x611000]
+movzx rax, byte [TOKBUF]
 .u64 0x0041850f62f88348
 .u16 0x0000
-movzx rax, byte [0x611001]
+movzx rax, byte [TOKBUF + 1]
 .u64 0x015a850f79f88348
 .u16 0x0000
-movzx rax, byte [0x611002]
+movzx rax, byte [TOKBUF + 2]
 .u64 0x0147850f74f88348
 .u16 0x0000
-movzx rax, byte [0x611003]
+movzx rax, byte [TOKBUF + 3]
 .u64 0x0134850f65f88348
 .u16 0x0000
-mov rax, 0x1
+mov rax, SIZE_BYTE
 .u8 0xc3
 ts_chk4w:
-movzx rax, byte [0x611000]
+movzx rax, byte [TOKBUF]
 .u64 0x0119850f77f88348
 .u16 0x0000
-movzx rax, byte [0x611001]
+movzx rax, byte [TOKBUF + 1]
 .u64 0x0106850f6ff88348
 .u16 0x0000
-movzx rax, byte [0x611002]
+movzx rax, byte [TOKBUF + 2]
 .u64 0x00f3850f72f88348
 .u16 0x0000
-movzx rax, byte [0x611003]
+movzx rax, byte [TOKBUF + 3]
 .u64 0x00e0850f64f88348
 .u16 0x0000
-mov rax, 0x2
+mov rax, SIZE_WORD
 .u8 0xc3
 ts_chk5:
 .u64 0x00ce850f05f88348
 .u16 0x0000
-movzx rax, byte [0x611000]
+movzx rax, byte [TOKBUF]
 .u64 0x0054850f64f88348
 .u16 0x0000
-movzx rax, byte [0x611001]
+movzx rax, byte [TOKBUF + 1]
 .u64 0x00a8850f77f88348
 .u16 0x0000
-movzx rax, byte [0x611002]
+movzx rax, byte [TOKBUF + 2]
 .u64 0x0095850f6ff88348
 .u16 0x0000
-movzx rax, byte [0x611003]
+movzx rax, byte [TOKBUF + 3]
 .u64 0x0082850f72f88348
 .u16 0x0000
-movzx rax, byte [0x611004]
+movzx rax, byte [TOKBUF + 4]
 .u64 0x006f850f64f88348
 .u16 0x0000
-mov rax, 0x4
+mov rax, SIZE_DWORD
 .u8 0xc3
 ts_chk5q:
-movzx rax, byte [0x611000]
+movzx rax, byte [TOKBUF]
 .u64 0x0054850f71f88348
 .u16 0x0000
-movzx rax, byte [0x611001]
+movzx rax, byte [TOKBUF + 1]
 .u64 0x0041850f77f88348
 .u16 0x0000
-movzx rax, byte [0x611002]
+movzx rax, byte [TOKBUF + 2]
 .u64 0x002e850f6ff88348
 .u16 0x0000
-movzx rax, byte [0x611003]
+movzx rax, byte [TOKBUF + 3]
 .u64 0x001b850f72f88348
 .u16 0x0000
-movzx rax, byte [0x611004]
+movzx rax, byte [TOKBUF + 4]
 .u64 0x0008850f64f88348
 .u16 0x0000
-mov rax, 0x8
+mov rax, SIZE_QWORD
 .u8 0xc3
 ts_no:
 .u32 0xc3c03148
 parse_mem: // 解析内存操作数 [ ... ]（r12=操作数结构，r13=大小）
-mov rsi, qword [0x610010]
+mov rsi, qword [CUR]
 .u16 0xff48
 .u8 0xc6
-mov qword [0x610010], rsi
-mov r14, 0x10
-mov r15, 0x10
+mov qword [CUR], rsi
+mov r14, REG_NONE
+mov r15, REG_NONE
 .u64 0x3ce8ed3148db3148
 .u16 0xfff7
 .u8 0xff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0xfff442830ffe3948
 .u8 0xff
 movzx rax, byte [rsi]
@@ -836,38 +961,38 @@ movzx rax, byte [rsi]
 mem_loop:
 .u32 0xfff710e8
 .u8 0xff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0xfff416830ffe3948
 .u8 0xff
 movzx rax, byte [rsi]
 .u64 0x01e1840f5df88348
 .u16 0x0000
-mov qword [0x610360], rsi
+mov qword [EXPR_TERM], rsi
 .u16 0x3148
 .u8 0xc0
-mov qword [0x610330], rax
+mov qword [TMP0], rax
 movzx rax, byte [rsi]
 .u64 0x0010850f2bf88348
 .u32 0xff480000
 .u8 0xc6
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u32 0x000024e9
 .u8 0x00
 mem_chk_minus:
 .u64 0x001a850f2df88348
 .u16 0x0000
-mov rax, 0x1
-mov qword [0x610330], rax
+mov rax, TRUE
+mov qword [TMP0], rax
 .u16 0xff48
 .u8 0xc6
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 mem_after_sign:
 .u64 0x1378e8fffff68fe8
 .u64 0x1c840fc085480000
 .u16 0x0001
 .u8 0x00
-mov rax, qword [0x610330]
+mov rax, qword [TMP0]
 .u64 0xfff38f850fc08548
 .u64 0xf2e8fffffaefe8ff
 .u64 0x840fc08548fffffc
@@ -875,37 +1000,37 @@ mov rax, qword [0x610330]
 mov r11, rdx
 .u32 0xfff655e8
 .u8 0xff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0x00007b830ffe3948
 .u8 0x00
 movzx rax, byte [rsi]
 .u64 0x006d850f2af88348
 .u32 0xff480000
 .u8 0xc6
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u64 0x13d3e8fffff61ee8
 .u64 0x850f01f883480000
 .u32 0x0000000c
-mov r10, 0x0
+mov r10, SCALE_IDX_1
 .u32 0x00003de9
 .u8 0x00
 mrs_chk2:
 .u64 0x000c850f02f88348
 .u16 0x0000
-mov r10, 0x1
+mov r10, SCALE_IDX_2
 .u32 0x000027e9
 .u8 0x00
 mrs_chk4:
 .u64 0x000c850f04f88348
 .u16 0x0000
-mov r10, 0x2
+mov r10, SCALE_IDX_4
 .u32 0x000011e9
 .u8 0x00
 mrs_chk8:
 .u64 0xf2ec850f08f88348
 .u16 0xffff
-mov r10, 0x3
+mov r10, SCALE_IDX_8
 mrs_got:
 .u32 0x000003e9
 .u8 0x00
@@ -937,14 +1062,14 @@ mov rbx, r10
 .u32 0x000018e9
 .u8 0x00
 mem_const_expr:
-mov rsi, qword [0x610360]
-mov qword [0x610010], rsi
+mov rsi, qword [EXPR_TERM]
+mov qword [CUR], rsi
 .u64 0xc5014800001260e8
 mem_after_term:
 .u32 0xfff548e8
 .u8 0xff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0xfff24e830ffe3948
 .u8 0xff
 movzx rax, byte [rsi]
@@ -955,23 +1080,23 @@ movzx rax, byte [rsi]
 .u16 0xfff2
 .u8 0xff
 mem_done:
-mov rsi, qword [0x610010]
+mov rsi, qword [CUR]
 .u16 0xff48
 .u8 0xc6
-mov qword [0x610010], rsi
-mov rax, 0x3
+mov qword [CUR], rsi
+mov rax, OP_KIND_MEM
 mov qword [r12], rax
-mov qword [r12+0x8], r13
-mov qword [r12+0x10], r14
-mov qword [r12+0x18], r15
-mov qword [r12+0x20], rbx
-mov qword [r12+0x28], rbp
+mov qword [r12 + OP_SIZE], r13
+mov qword [r12 + OP_REG], r14
+mov qword [r12 + OP_INDEX], r15
+mov qword [r12 + OP_SCALE], rbx
+mov qword [r12 + OP_DISP], rbp
 .u8 0xc3
 parse_operand: // 解析一个操作数到 [r12]
 .u32 0xfff4cbe8
 .u8 0xff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0xfff1d1830ffe3948
 .u8 0xff
 movzx rax, byte [rsi]
@@ -987,8 +1112,8 @@ po_notdigit:
 .u64 0xc08548fffff533e8
 .u32 0xf183840f
 .u16 0xffff
-mov rax, qword [0x610010]
-mov qword [0x610368], rax
+mov rax, qword [CUR]
+mov qword [EXPR_SAVE], rax
 .u64 0xfb4ce8fffff8d3e8
 .u64 0x35840fc08548ffff
 .u16 0x0000
@@ -996,8 +1121,8 @@ mov qword [0x610368], rax
 mov r13, rax
 .u32 0xfff439e8
 .u8 0xff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0xfff13f830ffe3948
 .u8 0xff
 movzx rax, byte [rsi]
@@ -1007,25 +1132,25 @@ po_reg:
 .u64 0xc08548fffffa93e8
 .u32 0x0016840f
 .u16 0x0000
-mov qword [r12+0x8], rax
-mov qword [r12+0x10], rdx
-mov rcx, 0x1
+mov qword [r12 + OP_SIZE], rax
+mov qword [r12 + OP_REG], rdx
+mov rcx, OP_KIND_REG
 mov qword [r12], rcx
 .u8 0xc3
 po_expr:
-mov rax, qword [0x610368]
-mov qword [0x610010], rax
+mov rax, qword [EXPR_SAVE]
+mov qword [CUR], rax
 .u32 0x0010e3e8
 .u8 0x00
-mov qword [r12+0x30], rax
-mov rcx, 0x2
+mov qword [r12 + OP_IMM], rax
+mov rcx, OP_KIND_IMM
 mov qword [r12], rcx
 .u8 0xc3
 po_imm:
 .u32 0x0010cde8
 .u8 0x00
-mov qword [r12+0x30], rax
-mov rcx, 0x2
+mov qword [r12 + OP_IMM], rax
+mov rcx, OP_KIND_IMM
 mov qword [r12], rcx
 .u8 0xc3
 po_mem0:
@@ -1034,8 +1159,8 @@ po_mem0:
 finish_line: // 消费行尾空白/注释/换行
 .u32 0xfff39ee8
 .u8 0xff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0x00004e830ffe3948
 .u8 0x00
 movzx rax, byte [rsi]
@@ -1046,23 +1171,23 @@ movzx rax, byte [rsi]
 fl_nl:
 .u16 0xff48
 .u8 0xc6
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u8 0xc3
 fl_comment:
 mov rax, rsi
 .u64 0x0ff8394802c08348
 .u32 0xfff06b87
 .u8 0xff
-movzx rax, byte [rsi+0x1]
+movzx rax, byte [rsi + 1]
 .u64 0xf05c850f2ff88348
 .u64 0xc3fffff389e8ffff
 fl_done:
 .u8 0xc3
 emit_rex_auto: // 发射 REX（r8=W, r9=reg, r10=index, r11=base, rdx=force）
-mov rax, 0x40
+mov rax, REX_BASE
 .u64 0x00000a840fc0854d
 .u8 0x00
-mov rcx, 0x8
+mov rcx, REX_W_BIT
 .u16 0x0948
 .u8 0xc8
 era_no_w:
@@ -1094,16 +1219,16 @@ era_emit:
 era_done:
 .u8 0xc3
 emit_mem_operand: // 发射 ModRM/SIB/disp（r12=内存操作数，MEM_REG=reg 字段）
-mov r8, qword [r12+0x10]
-mov r9, qword [r12+0x18]
-mov r10, qword [r12+0x20]
-mov r11, qword [r12+0x28]
+mov r8, qword [r12 + OP_REG]
+mov r9, qword [r12 + OP_INDEX]
+mov r10, qword [r12 + OP_SCALE]
+mov r11, qword [r12 + OP_DISP]
 .u64 0x0150840f10f88349
 .u16 0x0000
-mov rax, 0x7fffffff
+mov rax, S32_MAX
 .u64 0xffefae8f0fc33949
 .u8 0xff
-movabs rax, 0xffffffff80000000
+movabs rax, S32_MIN
 .u64 0xffef9b8c0fc33949
 .u8 0xff
 mov rax, r8
@@ -1118,28 +1243,28 @@ emo_chk_disp8:
 .u64 0x002e8c0f80fb8349
 .u64 0x8f0f7ffb83490000
 .u32 0x00000024
-mov rsi, 0x1
+mov rsi, MODRM_MOD1
 .u32 0x00001fe9
 .u8 0x00
 emo_mod0:
-mov rsi, 0x0
+mov rsi, MODRM_MOD0
 .u32 0x000013e9
 .u8 0x00
 emo_mod1:
-mov rsi, 0x1
+mov rsi, MODRM_MOD1
 .u32 0x000007e9
 .u8 0x00
 emo_mod2:
-mov rsi, 0x2
+mov rsi, MODRM_MOD2
 emo_after_mod:
 mov rdi, r8
 .u64 0x04ff834807e78348
 .u64 0x83490000000a840f
 .u64 0x00000007840f10f9
 emo_use_rm4:
-mov rdi, 0x4
+mov rdi, MODRM_RM_SIB
 emo_rm_ok:
-mov rax, qword [0x610350]
+mov rax, qword [MEM_REG]
 .u64 0x03e0c14807e08348
 mov rcx, rsi
 .u64 0x48c8094806e1c148
@@ -1157,7 +1282,7 @@ mov rax, r9
 .u64 0x000007e907e08348
 .u8 0x00
 emo_idx_none:
-mov rax, 0x4
+mov rax, SIB_NO_INDEX
 emo_idx_set:
 .u32 0x03e0c148
 mov rcx, r10
@@ -1177,21 +1302,21 @@ emo_chk2:
 .u64 0x000f850f02fe8348
 .u16 0x0000
 mov rdx, r11
-mov rcx, 0x4
+mov rcx, SIZE_DWORD
 .u32 0xfff543e8
 .u8 0xff
 emo_done:
 .u8 0xc3
 emo_nobase:
-mov rax, 0x7fffffff
+mov rax, S32_MAX
 .u64 0xffee5e8f0fc33949
 .u8 0xff
-movabs rax, 0xffffffff80000000
+movabs rax, S32_MIN
 .u64 0xffee4b8c0fc33949
 .u8 0xff
-mov rax, qword [0x610350]
+mov rax, qword [MEM_REG]
 .u64 0x03e0c14807e08348
-mov rcx, 0x4
+mov rcx, SIZE_DWORD
 .u64 0xfffff56ae8c80948
 .u64 0x0029840f10f98349
 .u16 0x0000
@@ -1201,17 +1326,17 @@ mov rcx, r10
 .u32 0x06e1c148
 .u16 0x0948
 .u8 0xc8
-mov rcx, 0x5
+mov rcx, SIB_NO_BASE
 .u64 0xfffff53ce8c80948
 .u32 0x00000ce9
 .u8 0x00
 emo_abs_sib:
-mov rax, 0x25
+mov rax, SIB_ABS
 .u32 0xfff52be8
 .u8 0xff
 emo_no_base_disp:
 mov rdx, r11
-mov rcx, 0x4
+mov rcx, SIZE_DWORD
 .u32 0xfff4b2e8
 .u16 0xc3ff
 check_imm_width: // 检查立即数是否适合宽度（rdi=值，rsi=宽度）
@@ -1223,93 +1348,93 @@ check_imm_width: // 检查立即数是否适合宽度（rdi=值，rsi=宽度）
 .u32 0xffedb0e9
 .u8 0xff
 ciw_w1:
-movabs rax, 0xff
+movabs rax, U8_MAX
 .u64 0x00006e860fc73948
 .u8 0x00
-movabs rax, 0xffffffffffffff80
+movabs rax, S8_MIN
 .u64 0x00005b830fc73948
 .u32 0xed85e900
 .u16 0xffff
 ciw_w2:
-movabs rax, 0xffff
+movabs rax, U16_MAX
 .u64 0x000043860fc73948
 .u8 0x00
-movabs rax, 0xffffffffffff8000
+movabs rax, S16_MIN
 .u64 0x000030830fc73948
 .u32 0xed5ae900
 .u16 0xffff
 ciw_w4:
-movabs rax, 0xffffffff
+movabs rax, U32_MAX
 .u64 0x000018860fc73948
 .u8 0x00
-movabs rax, 0xffffffff80000000
+movabs rax, S32_MIN
 .u64 0x000005830fc73948
 .u32 0xed2fe900
 .u16 0xffff
 ciw_ok:
 .u8 0xc3
 check_signed32: // 检查 rdi 是否为有符号 32 位数
-mov rax, 0x7fffffff
+mov rax, S32_MAX
 .u64 0xffed1e8f0fc73948
 .u8 0xff
-movabs rax, 0xffffffff80000000
+movabs rax, S32_MIN
 .u64 0xffed0b8c0fc73948
 .u16 0xc3ff
 encode_mov: // 编码 mov
-mov rax, qword [0x610100]
+mov rax, qword [OP1]
 .u64 0x01fb840f01f88348
 .u64 0x840f03f883480000
 .u64 0xffece9e900000005
 .u8 0xff
 em_dst_mem:
-mov rax, qword [0x610200]
+mov rax, qword [OP2]
 .u64 0x000f840f01f88348
 .u64 0x840f02f883480000
 .u64 0xffecc8e9000000cc
 .u8 0xff
 em_mem_reg:
-mov r13, qword [0x610208]
-mov rax, qword [0x610108]
+mov r13, qword [OP2 + OP_SIZE]
+mov rax, qword [OP1 + OP_SIZE]
 .u64 0x000009840fc08548
 .u64 0xeca6850fe8394c00
 .u16 0xffff
 em_mr_szok:
 .u64 0x000c850f02fd8349
 .u16 0x0000
-mov rax, 0x66
+mov rax, PREFIX_66
 .u32 0xfff3cee8
 .u8 0xff
 em_mr_no66:
-mov r8, 0x0
+mov r8, FALSE
 .u64 0x0007850f08fd8349
 .u16 0x0000
-mov r8, 0x1
+mov r8, TRUE
 em_mr_w0:
-mov r9, qword [0x610210]
-mov r10, qword [0x610118]
-mov r11, qword [0x610110]
+mov r9, qword [OP2 + OP_REG]
+mov r10, qword [OP1 + OP_INDEX]
+mov r11, qword [OP1 + OP_REG]
 .u64 0x0f01fd8349d23148
 .u64 0xf983490000001b85
 .u64 0x4900000011820f04
 .u64 0x000007830f08f983
 .u8 0x00
-mov rdx, 0x1
+mov rdx, TRUE
 em_mr_force_done:
 .u32 0xfffbdee8
 .u8 0xff
-mov rax, 0x89
+mov rax, OP_MOV_RM_R
 .u64 0x0007850f01fd8349
 .u16 0x0000
-mov rax, 0x88
+mov rax, OP_MOV_RM8_R8
 em_mr_op:
 .u32 0xfff354e8
 .u8 0xff
-mov qword [0x610350], r9
-mov r12, 0x610100
+mov qword [MEM_REG], r9
+mov r12, OP1
 .u32 0xfffc26e8
 .u16 0xc3ff
 em_mem_imm:
-mov r13, qword [0x610108]
+mov r13, qword [OP1 + OP_SIZE]
 .u64 0xffebf0840fed854d
 .u64 0x23840f01fd8349ff
 .u64 0x0f02fd8349000000
@@ -1319,52 +1444,52 @@ mov r13, qword [0x610108]
 .u32 0xebc3e900
 .u16 0xffff
 em_mi_szok:
-mov rdi, qword [0x610230]
+mov rdi, qword [OP2 + OP_IMM]
 mov rsi, r13
 .u64 0xfd8349fffffdd6e8
 .u32 0x0d850f08
 .u16 0x0000
 .u8 0x00
-mov rdi, qword [0x610230]
+mov rdi, qword [OP2 + OP_IMM]
 .u32 0xfffe6ee8
 .u8 0xff
 em_mi_no_s32:
 .u64 0x000c850f02fd8349
 .u16 0x0000
-mov rax, 0x66
+mov rax, PREFIX_66
 .u32 0xfff2c4e8
 .u8 0xff
 em_mi_no66:
-mov r8, 0x0
+mov r8, FALSE
 .u64 0x0007850f08fd8349
 .u16 0x0000
-mov r8, 0x1
+mov r8, TRUE
 em_mi_w0:
 .u16 0x314d
 .u8 0xc9
-mov r10, qword [0x610118]
-mov r11, qword [0x610110]
+mov r10, qword [OP1 + OP_INDEX]
+mov r11, qword [OP1 + OP_REG]
 .u64 0xfffffafee8d23148
-mov rax, 0xc7
+mov rax, OP_MOV_RM_IMM
 .u64 0x0007850f01fd8349
 .u16 0x0000
-mov rax, 0xc6
+mov rax, OP_MOV_RM8_IMM8
 em_mi_op:
 .u64 0xc03148fffff274e8
-mov qword [0x610350], rax
-mov r12, 0x610100
+mov qword [MEM_REG], rax
+mov r12, OP1
 .u32 0xfffb43e8
 .u8 0xff
-mov rdx, qword [0x610230]
+mov rdx, qword [OP2 + OP_IMM]
 mov rcx, r13
 .u64 0x0007850f08fd8349
 .u16 0x0000
-mov rcx, 0x4
+mov rcx, SIZE_DWORD
 em_mi_emitimm:
 .u32 0xfff1d2e8
 .u16 0xc3ff
 em_dst_reg:
-mov rax, qword [0x610200]
+mov rax, qword [OP2]
 .u64 0x0019840f01f88348
 .u64 0x840f02f883480000
 .u64 0x03f88348000000f0
@@ -1372,24 +1497,24 @@ mov rax, qword [0x610200]
 .u16 0xffea
 .u8 0xff
 em_reg_reg:
-mov r13, qword [0x610108]
-mov rax, qword [0x610208]
+mov r13, qword [OP1 + OP_SIZE]
+mov rax, qword [OP2 + OP_SIZE]
 .u64 0xffeab9850fe8394c
 .u64 0x0c850f02fd8349ff
 .u16 0x0000
 .u8 0x00
-mov rax, 0x66
+mov rax, PREFIX_66
 .u32 0xfff1e1e8
 .u8 0xff
 em_rr_no66:
-mov r8, 0x0
+mov r8, FALSE
 .u64 0x0007850f08fd8349
 .u16 0x0000
-mov r8, 0x1
+mov r8, TRUE
 em_rr_w0:
-mov r9, qword [0x610210]
-mov r11, qword [0x610110]
-mov r10, 0x10
+mov r9, qword [OP2 + OP_REG]
+mov r11, qword [OP1 + OP_REG]
+mov r10, REG_NONE
 .u64 0x0f01fd8349d23148
 .u64 0xf983490000002f85
 .u64 0x490000000a820f04
@@ -1400,14 +1525,14 @@ em_rr_chk_b:
 .u64 0x830f08fb83490000
 .u32 0x00000007
 em_rr_force:
-mov rdx, 0x1
+mov rdx, TRUE
 em_rr_force_done:
 .u32 0xfff9dee8
 .u8 0xff
-mov rax, 0x89
+mov rax, OP_MOV_RM_R
 .u64 0x0007850f01fd8349
 .u16 0x0000
-mov rax, 0x88
+mov rax, OP_MOV_RM8_R8
 em_rr_op:
 .u32 0xfff154e8
 .u8 0xff
@@ -1417,145 +1542,145 @@ mov rcx, r11
 .u32 0x07e18348
 .u16 0x0948
 .u8 0xc8
-mov rcx, 0xc0
+mov rcx, MODRM_MOD3
 .u64 0xfffff130e8c80948
 .u8 0xc3
 em_reg_imm:
-mov r13, qword [0x610108]
-mov rdi, qword [0x610230]
+mov r13, qword [OP1 + OP_SIZE]
+mov rdi, qword [OP2 + OP_IMM]
 mov rsi, r13
 .u64 0xfd8349fffffbfce8
 .u32 0xd4850f08
 .u16 0x0000
 .u8 0x00
-mov rdi, qword [0x610230]
-mov rax, 0x7fffffff
+mov rdi, qword [OP2 + OP_IMM]
+mov rax, S32_MAX
 .u64 0x0000188e0fc73948
 .u8 0x00
-movabs rax, 0xffffffff80000000
+movabs rax, S32_MIN
 .u64 0x000005830fc73948
 .u32 0x0058e900
 .u16 0x0000
 em_ri_c7:
-mov r8, 0x1
+mov r8, TRUE
 .u16 0x314d
 .u8 0xc9
-mov r10, 0x10
-mov r11, qword [0x610110]
+mov r10, REG_NONE
+mov r11, qword [OP1 + OP_REG]
 .u64 0xfffff929e8d23148
-mov rax, 0xc7
+mov rax, OP_MOV_RM_IMM
 .u32 0xfff0b0e8
 .u8 0xff
 mov rax, r11
 .u32 0x07e08348
-mov rcx, 0xc0
+mov rcx, MODRM_MOD3
 .u64 0xfffff09ae8c80948
-mov rdx, qword [0x610230]
-mov rcx, 0x4
+mov rdx, qword [OP2 + OP_IMM]
+mov rcx, SIZE_DWORD
 .u32 0xfff01ce8
 .u16 0xc3ff
 em_ri_b8:
-mov r8, 0x1
+mov r8, TRUE
 .u16 0x314d
 .u8 0xc9
-mov r10, 0x10
-mov r11, qword [0x610110]
+mov r10, REG_NONE
+mov r11, qword [OP1 + OP_REG]
 .u64 0xfffff8d1e8d23148
-mov rax, 0xb8
+mov rax, OP_MOV_R_IMM
 mov rcx, r11
 .u64 0xe8c8094807e18348
 .u32 0xfffff04e
-mov rdx, qword [0x610230]
-mov rcx, 0x8
+mov rdx, qword [OP2 + OP_IMM]
+mov rcx, SIZE_QWORD
 .u32 0xffefd0e8
 .u16 0xc3ff
 em_ri_narrow:
 .u64 0x000c850f02fd8349
 .u16 0x0000
-mov rax, 0x66
+mov rax, PREFIX_66
 .u32 0xfff023e8
 .u8 0xff
 em_ri_no66:
-mov r8, 0x0
+mov r8, FALSE
 .u16 0x314d
 .u8 0xc9
-mov r10, 0x10
-mov r11, qword [0x610110]
+mov r10, REG_NONE
+mov r11, qword [OP1 + OP_REG]
 .u64 0x0f01fd8349d23148
 .u64 0xfb83490000001b85
 .u64 0x4900000011820f04
 .u64 0x000007830f08fb83
 .u8 0x00
-mov rdx, 0x1
+mov rdx, TRUE
 em_ri_force_done:
 .u32 0xfff84ae8
 .u8 0xff
-mov rax, 0xb8
+mov rax, OP_MOV_R_IMM
 .u64 0x0007850f01fd8349
 .u16 0x0000
-mov rax, 0xb0
+mov rax, OP_MOV8_R_IMM
 em_ri_op:
 mov rcx, r11
 .u64 0xe8c8094807e18348
 .u32 0xffffefb6
-mov rdx, qword [0x610230]
+mov rdx, qword [OP2 + OP_IMM]
 mov rcx, r13
 .u32 0xffef3ce8
 .u16 0xc3ff
 em_reg_mem:
-mov r13, qword [0x610108]
-mov rax, qword [0x610208]
+mov r13, qword [OP1 + OP_SIZE]
+mov rax, qword [OP2 + OP_SIZE]
 .u64 0x000009840fc08548
 .u64 0xe845850fe8394c00
 .u16 0xffff
 em_rm_szok:
 .u64 0x000c850f02fd8349
 .u16 0x0000
-mov rax, 0x66
+mov rax, PREFIX_66
 .u32 0xffef6de8
 .u8 0xff
 em_rm_no66:
-mov r8, 0x0
+mov r8, FALSE
 .u64 0x0007850f08fd8349
 .u16 0x0000
-mov r8, 0x1
+mov r8, TRUE
 em_rm_w0:
-mov r9, qword [0x610110]
-mov r10, qword [0x610218]
-mov r11, qword [0x610210]
+mov r9, qword [OP1 + OP_REG]
+mov r10, qword [OP2 + OP_INDEX]
+mov r11, qword [OP2 + OP_REG]
 .u64 0x0f01fd8349d23148
 .u64 0xf983490000001b85
 .u64 0x4900000011820f04
 .u64 0x000007830f08f983
 .u8 0x00
-mov rdx, 0x1
+mov rdx, TRUE
 em_rm_force_done:
 .u32 0xfff77de8
 .u8 0xff
-mov rax, 0x8b
+mov rax, OP_MOV_R_RM
 .u64 0x0007850f01fd8349
 .u16 0x0000
-mov rax, 0x8a
+mov rax, OP_MOV8_R_RM
 em_rm_op:
 .u32 0xffeef3e8
 .u8 0xff
-mov qword [0x610350], r9
-mov r12, 0x610200
+mov qword [MEM_REG], r9
+mov r12, OP2
 .u32 0xfff7c5e8
 .u16 0xc3ff
 encode_movzx: // 编码 movzx/movsx（MNEM=2 为 movzx，3 为 movsx）
-mov rax, qword [0x610100]
+mov rax, qword [OP1]
 .u64 0xe78e850f01f88348
 .u16 0xffff
-mov rax, qword [0x610200]
+mov rax, qword [OP2]
 .u64 0x000f840f01f88348
 .u64 0x840f03f883480000
 .u64 0xffe76de900000005
 .u8 0xff
 zx_src_ok:
-mov r13, qword [0x610108]
-mov r14, qword [0x610208]
-mov rax, qword [0x610200]
+mov r13, qword [OP1 + OP_SIZE]
+mov r14, qword [OP2 + OP_SIZE]
+mov rax, qword [OP2]
 .u64 0x0009850f03f88348
 .u64 0x42840ff6854d0000
 .u16 0xffe7
@@ -1575,14 +1700,14 @@ zx_srcsz_ok:
 zx_dsz_ok:
 .u64 0xffe6fd8e0ff5394d
 .u8 0xff
-mov rax, qword [0x610300]
+mov rax, qword [MNEM]
 .u64 0x000c850f02f88348
 .u16 0x0000
-mov r15, 0xb6
+mov r15, OP_MOVZX_BYTE
 .u32 0x000007e9
 .u8 0x00
 zx_is_sx:
-mov r15, 0xbe
+mov r15, OP_MOVSX_BYTE
 zx_op2_ready:
 .u64 0x0004850f02fe8349
 .u32 0x83490000
@@ -1590,143 +1715,143 @@ zx_op2_ready:
 zx_op2_byte:
 .u64 0x000c850f02fd8349
 .u16 0x0000
-mov rax, 0x66
+mov rax, PREFIX_66
 .u32 0xffedf2e8
 .u8 0xff
 zx_no66:
-mov r8, 0x0
+mov r8, FALSE
 .u64 0x0007850f08fd8349
 .u16 0x0000
-mov r8, 0x1
+mov r8, TRUE
 zx_w0:
-mov r9, qword [0x610110]
-mov rax, qword [0x610200]
+mov r9, qword [OP1 + OP_REG]
+mov rax, qword [OP2]
 .u64 0x003c840f03f88348
 .u16 0x0000
-mov r10, 0x10
-mov r11, qword [0x610210]
+mov r10, REG_NONE
+mov r11, qword [OP2 + OP_REG]
 .u64 0x0f01fe8349d23148
 .u64 0xfb83490000001b85
 .u64 0x4900000011820f04
 .u64 0x000007830f08fb83
 .u8 0x00
-mov rdx, 0x1
+mov rdx, TRUE
 zx_reg_force_done:
 .u32 0x000013e9
 .u8 0x00
 zx_mem_rex:
-mov r10, qword [0x610218]
-mov r11, qword [0x610210]
+mov r10, qword [OP2 + OP_INDEX]
+mov r11, qword [OP2 + OP_REG]
 .u16 0x3148
 .u8 0xd2
 zx_rex_go:
 .u32 0xfff5d9e8
 .u8 0xff
-mov rax, 0xf
+mov rax, OP_ESCAPE
 .u32 0xffed60e8
 .u8 0xff
 mov rax, r15
 .u32 0xffed58e8
 .u8 0xff
-mov rax, qword [0x610200]
+mov rax, qword [OP2]
 .u64 0x002f840f03f88348
 .u16 0x0000
-mov rax, qword [0x610110]
+mov rax, qword [OP1 + OP_REG]
 .u64 0x03e0c14807e08348
-mov rcx, qword [0x610210]
+mov rcx, qword [OP2 + OP_REG]
 .u32 0x07e18348
 .u16 0x0948
 .u8 0xc8
-mov rcx, 0xc0
+mov rcx, MODRM_MOD3
 .u64 0xffffed18e8c80948
 .u8 0xc3
 zx_mem_out:
-mov rax, qword [0x610110]
-mov qword [0x610350], rax
-mov r12, 0x610200
+mov rax, qword [OP1 + OP_REG]
+mov qword [MEM_REG], rax
+mov r12, OP2
 .u32 0xfff5e1e8
 .u16 0xc3ff
 encode_movsxd: // 编码 movsxd
-mov rax, qword [0x610100]
+mov rax, qword [OP1]
 .u64 0xe5aa850f01f88348
 .u16 0xffff
-mov rax, qword [0x610108]
+mov rax, qword [OP1 + OP_SIZE]
 .u64 0xe598850f08f88348
 .u16 0xffff
-mov rax, qword [0x610200]
+mov rax, qword [OP2]
 .u64 0x000f840f01f88348
 .u64 0x840f03f883480000
 .u64 0xffe577e900000005
 .u8 0xff
 sxd_src_ok:
-mov rax, qword [0x610208]
+mov rax, qword [OP2 + OP_SIZE]
 .u64 0xe565850f04f88348
 .u16 0xffff
-mov r8, 0x1
-mov r9, qword [0x610110]
-mov rax, qword [0x610200]
+mov r8, TRUE
+mov r9, qword [OP1 + OP_REG]
+mov rax, qword [OP2]
 .u64 0x0017840f03f88348
 .u16 0x0000
-mov r10, 0x10
-mov r11, qword [0x610210]
+mov r10, REG_NONE
+mov r11, qword [OP2 + OP_REG]
 .u64 0x00000013e9d23148
 sxd_mem_rex:
-mov r10, qword [0x610218]
-mov r11, qword [0x610210]
+mov r10, qword [OP2 + OP_INDEX]
+mov r11, qword [OP2 + OP_REG]
 .u16 0x3148
 .u8 0xd2
 sxd_rex_go:
 .u32 0xfff4c0e8
 .u8 0xff
-mov rax, 0x63
+mov rax, OP_MOVSXD
 .u32 0xffec47e8
 .u8 0xff
-mov rax, qword [0x610200]
+mov rax, qword [OP2]
 .u64 0x002f840f03f88348
 .u16 0x0000
-mov rax, qword [0x610110]
+mov rax, qword [OP1 + OP_REG]
 .u64 0x03e0c14807e08348
-mov rcx, qword [0x610210]
+mov rcx, qword [OP2 + OP_REG]
 .u32 0x07e18348
 .u16 0x0948
 .u8 0xc8
-mov rcx, 0xc0
+mov rcx, MODRM_MOD3
 .u64 0xffffec07e8c80948
 .u8 0xc3
 sxd_mem_out:
-mov rax, qword [0x610110]
-mov qword [0x610350], rax
-mov r12, 0x610200
+mov rax, qword [OP1 + OP_REG]
+mov qword [MEM_REG], rax
+mov r12, OP2
 .u32 0xfff4d0e8
 .u16 0xc3ff
 encode_movabs: // 编码 movabs（B8 imm64）
-mov rax, qword [0x610100]
+mov rax, qword [OP1]
 .u64 0xe499850f01f88348
 .u16 0xffff
-mov rax, qword [0x610108]
+mov rax, qword [OP1 + OP_SIZE]
 .u64 0xe487850f08f88348
 .u16 0xffff
-mov rax, qword [0x610200]
+mov rax, qword [OP2]
 .u64 0xe475850f02f88348
 .u16 0xffff
-mov r8, 0x1
+mov r8, TRUE
 .u16 0x314d
 .u8 0xc9
-mov r10, 0x10
-mov r11, qword [0x610110]
+mov r10, REG_NONE
+mov r11, qword [OP1 + OP_REG]
 .u64 0xfffff3ffe8d23148
-mov rax, 0xb8
+mov rax, OP_MOV_R_IMM
 mov rcx, r11
 .u64 0xe8c8094807e18348
 .u32 0xffffeb7c
-mov rdx, qword [0x610230]
-mov rcx, 0x8
+mov rdx, qword [OP2 + OP_IMM]
+mov rcx, SIZE_QWORD
 .u32 0xffeafee8
 .u16 0xc3ff
 parse_instr: // 解析一条指令（mov 族）
 .u64 0xeb84e8ffffe705e8
 .u16 0xffff
-mov rax, qword [0x610308]
+mov rax, qword [TOKLEN]
 .u64 0x0019840f03f88348
 .u64 0x840f05f883480000
 .u64 0x06f883480000005c
@@ -1734,106 +1859,106 @@ mov rax, qword [0x610308]
 .u16 0xffe3
 .u8 0xff
 pi_len3:
-movzx rax, byte [0x611000]
+movzx rax, byte [TOKBUF]
 .u64 0xe3e1850f6df88348
 .u16 0xffff
-movzx rax, byte [0x611001]
+movzx rax, byte [TOKBUF + 1]
 .u64 0xe3ce850f6ff88348
 .u16 0xffff
-movzx rax, byte [0x611002]
+movzx rax, byte [TOKBUF + 2]
 .u64 0xe3bb850f76f88348
 .u16 0xffff
-mov rax, 0x1
-mov qword [0x610300], rax
+mov rax, MNEM_MOV
+mov qword [MNEM], rax
 .u32 0x000169e9
 .u8 0x00
 pi_len5:
-movzx rax, byte [0x611000]
+movzx rax, byte [TOKBUF]
 .u64 0xe394850f6df88348
 .u16 0xffff
-movzx rax, byte [0x611001]
+movzx rax, byte [TOKBUF + 1]
 .u64 0xe381850f6ff88348
 .u16 0xffff
-movzx rax, byte [0x611002]
+movzx rax, byte [TOKBUF + 2]
 .u64 0xe36e850f76f88348
 .u16 0xffff
-movzx rax, byte [0x611003]
+movzx rax, byte [TOKBUF + 3]
 .u64 0x0031840f7af88348
 .u64 0x850f73f883480000
 .u32 0xffffe351
-movzx rax, byte [0x611004]
+movzx rax, byte [TOKBUF + 4]
 .u64 0xe33e850f78f88348
 .u16 0xffff
-mov rax, 0x3
-mov qword [0x610300], rax
+mov rax, MNEM_MOVSX
+mov qword [MNEM], rax
 .u32 0x0000ece9
 .u8 0x00
 pi_movzx:
-movzx rax, byte [0x611004]
+movzx rax, byte [TOKBUF + 4]
 .u64 0xe317850f78f88348
 .u16 0xffff
-mov rax, 0x2
-mov qword [0x610300], rax
+mov rax, MNEM_MOVZX
+mov qword [MNEM], rax
 .u32 0x0000c5e9
 .u8 0x00
 pi_len6:
-movzx rax, byte [0x611000]
+movzx rax, byte [TOKBUF]
 .u64 0xe2f0850f6df88348
 .u16 0xffff
-movzx rax, byte [0x611001]
+movzx rax, byte [TOKBUF + 1]
 .u64 0xe2dd850f6ff88348
 .u16 0xffff
-movzx rax, byte [0x611002]
+movzx rax, byte [TOKBUF + 2]
 .u64 0xe2ca850f76f88348
 .u16 0xffff
-movzx rax, byte [0x611003]
+movzx rax, byte [TOKBUF + 3]
 .u64 0x0044840f73f88348
 .u64 0x850f61f883480000
 .u32 0xffffe2ad
-movzx rax, byte [0x611004]
+movzx rax, byte [TOKBUF + 4]
 .u64 0xe29a850f62f88348
 .u16 0xffff
-movzx rax, byte [0x611005]
+movzx rax, byte [TOKBUF + 5]
 .u64 0xe287850f73f88348
 .u16 0xffff
-mov rax, 0x5
-mov qword [0x610300], rax
+mov rax, MNEM_MOVABS
+mov qword [MNEM], rax
 .u32 0x000035e9
 .u8 0x00
 pi_movsxd:
-movzx rax, byte [0x611004]
+movzx rax, byte [TOKBUF + 4]
 .u64 0xe260850f78f88348
 .u16 0xffff
-movzx rax, byte [0x611005]
+movzx rax, byte [TOKBUF + 5]
 .u64 0xe24d850f64f88348
 .u16 0xffff
-mov rax, 0x4
-mov qword [0x610300], rax
+mov rax, MNEM_MOVSXD
+mov qword [MNEM], rax
 pi_mnem_ok:
 .u32 0xffe51ae8
 .u8 0xff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0xffe220830ffe3948
 .u8 0xff
-mov r12, 0x610100
+mov r12, OP1
 .u64 0xe4f0e8fffff025e8
 .u16 0xffff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0xffe1f6830ffe3948
 .u8 0xff
 movzx rax, byte [rsi]
 .u64 0xe1e8850f2cf88348
 .u32 0xff48ffff
 .u8 0xc6
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u32 0xffe4b9e8
 .u8 0xff
-mov r12, 0x610200
+mov r12, OP2
 .u64 0xf105e8ffffefdde8
 .u16 0xffff
-mov rax, qword [0x610300]
+mov rax, qword [MNEM]
 .u64 0x002d840f01f88348
 .u64 0x840f02f883480000
 .u64 0x03f883480000002d
@@ -1859,22 +1984,22 @@ p_is_symbol_hook: // 符号定义钩子：记录符号后跳回旧解析逻辑
 .u64 0xe36ae900000005e8
 .u16 0xffff
 sym_define: // 把当前符号名与输出偏移追加到符号表（变长项）
-mov rax, qword [0x610010]
+mov rax, qword [CUR]
 mov rcx, rsi
 .u64 0x840fc98548c12948
 .u64 0xfff98148ffffe13f
 .u64 0xffe132870f000000
 .u8 0xff
-mov r9, qword [0x610358]
+mov r9, qword [SYMPTR]
 .u64 0x000007850fc9854d
 .u8 0x00
-mov r9, 0x620000
+mov r9, SYMTAB
 sd_have:
 mov r11, r9
 .u32 0x49cb0149
 .u16 0xc383
 .u8 0x09
-mov r10, 0x820000
+mov r10, SYMTAB_END
 .u64 0xffe100870fd3394d
 .u8 0xff
 mov byte [r9], cl
@@ -1889,18 +2014,18 @@ mov byte [r11], dl
 .u64 0xff49c3ff49c2ff49
 .u64 0xffe7850fc0854dc8
 .u16 0xffff
-mov rax, qword [0x610000]
-mov rdx, 0x510000
+mov rax, qword [OUTPTR]
+mov rdx, OUTBUF
 .u16 0x2948
 .u8 0xd0
 mov qword [r11], rax
 .u32 0x08c38349
-mov qword [0x610358], r11
+mov qword [SYMPTR], r11
 .u8 0xc3
 lookup_symbol: // 按 TOKBUF/TOKLEN 查符号表 -> rax=文件偏移；找不到则报错
-mov rdi, 0x620000
-mov rdx, qword [0x610358]
-mov r8, qword [0x610308]
+mov rdi, SYMTAB
+mov rdx, qword [SYMPTR]
+mov r8, qword [TOKLEN]
 ls_loop:
 .u64 0x000060830fd73948
 .u8 0x00
@@ -1910,7 +2035,7 @@ movzx rax, byte [rdi]
 mov r9, rdi
 .u16 0xff49
 .u8 0xc1
-mov rsi, 0x611000
+mov rsi, TOKBUF
 mov r10, r8
 ls_cmp:
 .u64 0x00001f840fd2854d
@@ -1926,7 +2051,7 @@ ls_found:
 mov r9, rdi
 .u16 0x014d
 .u8 0xc1
-mov rax, qword [r9+0x1]
+mov rax, qword [r9 + SYM_OFF_FIELD]
 .u8 0xc3
 ls_next:
 movzx rax, byte [rdi]
@@ -1936,11 +2061,11 @@ ls_fail:
 .u32 0xffe031e9
 .u8 0xff
 reg_ahead: // 判断下一个标识符是否为寄存器（不改变 CUR）
-mov rax, qword [0x610010]
+mov rax, qword [CUR]
 .u64 0x83e8ffffe304e850
 .u64 0xffffe986e8ffffe7
 .u8 0x59
-mov qword [0x610010], rcx
+mov qword [CUR], rcx
 .u8 0xc3
 parse_expression: // 常量表达式：加减（遇到后跟寄存器的 +/- 停止）
 .u32 0x0000a5e8
@@ -1948,15 +2073,15 @@ parse_expression: // 常量表达式：加减（遇到后跟寄存器的 +/- 停
 expr_loop:
 .u32 0xe2e5e850
 .u16 0xffff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0x000078830ffe3948
 .u8 0x00
 movzx rax, byte [rsi]
 .u64 0x0016840f2bf88348
 .u64 0x850f2df883480000
 .u32 0x00000060
-mov rcx, 0x1
+mov rcx, TRUE
 .u32 0x000003e9
 .u8 0x00
 expr_plus:
@@ -1964,9 +2089,9 @@ expr_plus:
 .u8 0xc9
 expr_have_op:
 .u8 0x51
-mov rdx, qword [0x610010]
+mov rdx, qword [CUR]
 .u32 0xc6ff4852
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u64 0xff74e8ffffe28be8
 .u64 0x2b850fc08548ffff
 .u64 0x2fe851595a000000
@@ -1987,7 +2112,7 @@ expr_no_op:
 expr_stop_reg:
 .u16 0x595a
 .u8 0x58
-mov qword [0x610010], rdx
+mov qword [CUR], rdx
 .u8 0xc3
 parse_term: // 常量表达式：乘除
 .u32 0x0000afe8
@@ -1995,8 +2120,8 @@ parse_term: // 常量表达式：乘除
 term_loop:
 .u32 0xe23be850
 .u16 0xffff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0x00008e830ffe3948
 .u8 0x00
 movzx rax, byte [rsi]
@@ -2006,21 +2131,21 @@ movzx rax, byte [rsi]
 mov rax, rsi
 .u64 0x830ff83948c0ff48
 .u32 0x0000000f
-movzx rax, byte [rsi+0x1]
+movzx rax, byte [rsi + 1]
 .u64 0x0058840f2ff88348
 .u16 0x0000
 term_div_ok:
-mov rcx, 0x1
+mov rcx, TRUE
 .u32 0x000003e9
 .u8 0x00
 term_mul:
 .u16 0x3148
 .u8 0xc9
 term_have_op:
-mov rsi, qword [0x610010]
+mov rsi, qword [CUR]
 .u16 0xff48
 .u8 0xc6
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u64 0x5a5900000032e851
 .u64 0x00000c850fc98548
 .u32 0xaf0f4800
@@ -2040,41 +2165,41 @@ term_no_op:
 parse_factor: // 常量表达式：数/符号/括号/一元 +/-
 .u32 0xffe18de8
 .u8 0xff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0xffde93830ffe3948
 .u8 0xff
 movzx rax, byte [rsi]
 .u64 0x0011850f2bf88348
 .u32 0xff480000
 .u8 0xc6
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u32 0xffffc4e8
 .u16 0xc3ff
 pf_chk_minus:
 .u64 0x0014850f2df88348
 .u32 0xff480000
 .u8 0xc6
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u64 0xd8f748ffffffa9e8
 .u8 0xc3
 pf_chk_paren:
 .u64 0x004a850f28f88348
 .u32 0xff480000
 .u8 0xc6
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u64 0x17e850fffffe2de8
 .u16 0xffe1
 .u8 0xff
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0xffde1d830ffe3948
 .u8 0xff
 movzx rdx, byte [rsi]
 .u64 0xde0f850f29fa8348
 .u32 0xff48ffff
 .u8 0xc6
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u16 0xc358
 pf_chk_num:
 .u64 0x000a820f30f88348
@@ -2172,9 +2297,9 @@ regtable: // 寄存器表：每项 8 字节 [长度, 名字(4), 大小, 编号, 
 // ==== 数字常量扩展：0x 十六进制 / 0b 二进制 / 0o 八进制 / 无前缀十进制 ====
 // 新代码追加在文件末尾；旧 parse_number / parse_value 入口改为跳转到这里。
 parse_literal: // 解析一个无符号整数常量：0x十六进制/0b二进制/0o八进制/十进制 -> rdx=值, rsi=值后位置
-mov rdi, qword [0x610020]
-mov rdx, 0x0
-mov r8, 0x0
+mov rdi, qword [END]
+mov rdx, FALSE
+mov r8, FALSE
 .u64 0xffdb75830ffe3948
 .u8 0xff
 movzx rax, byte [rsi]
@@ -2191,23 +2316,23 @@ movzx rax, byte [r11]
 .u16 0x0000
 .u8 0x00
 pl_hex: // 十六进制：基数16，最多16位
-mov r9, 0x10
-mov r10, 0x10
+mov r9, BASE_HEX
+mov r10, MAX_HEX_DIGITS
 .u64 0x00003ce902c68348
 .u8 0x00
 pl_bin: // 二进制：基数2，最多64位
-mov r9, 0x2
-mov r10, 0x40
+mov r9, BASE_BIN
+mov r10, MAX_BIN_DIGITS
 .u64 0x000025e902c68348
 .u8 0x00
 pl_oct: // 八进制：基数8，最多22位
-mov r9, 0x8
-mov r10, 0x16
+mov r9, BASE_OCT
+mov r10, MAX_OCT_DIGITS
 .u64 0x00000ee902c68348
 .u8 0x00
 pl_dec: // 十进制：基数10，最多20位
-mov r9, 0xa
-mov r10, 0x14
+mov r9, BASE_DEC
+mov r10, MAX_DEC_DIGITS
 pl_loop: // 逐字符解析数字；不是当前进制数字则结束
 .u64 0x000074830ffe3948
 .u8 0x00
@@ -2239,17 +2364,17 @@ pl_end: // 至少要有一位数字
 .u64 0xffda58840fc0854d
 .u16 0xc3ff
 new_parse_number: // 表达式数字常量：可选负号，支持0x/0b/0o/十进制
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0xffda3e830ffe3948
 .u8 0xff
 movzx rax, byte [rsi]
 .u64 0x000f850f2df88348
 .u16 0x0000
-mov rcx, 0x1
+mov rcx, TRUE
 .u64 0x00000007e9c6ff48
 pnn_nosign: // 没有负号
-mov rcx, 0x0
+mov rcx, FALSE
 pnn_go: // 调用 parse_literal 后检查后续字符是否为合法分隔符
 .u64 0xfe3948fffffe81e8
 .u32 0x0077830f
@@ -2276,15 +2401,15 @@ pnn_ok: // 分隔符合法：按需取负，返回 rax=值并更新 CUR
 .u32 0xdaf74800
 pnn_pos: // 正值返回
 mov rax, rdx
-mov qword [0x610010], rsi
+mov qword [CUR], rsi
 .u8 0xc3
 new_parse_value: // .u8/.u16/.u32/.u64 的值解析：支持0x/0b/0o/十进制并按宽度检查范围
-mov rsi, qword [0x610010]
-mov rdi, qword [0x610020]
+mov rsi, qword [CUR]
+mov rdi, qword [END]
 .u64 0xffd964830ffe3948
 .u32 0xfdcbe8ff
 .u16 0xffff
-mov rcx, qword [0x610038]
+mov rcx, qword [WIDTH]
 .u64 0x0019840f08f98348
 .u16 0x0000
 mov r10, rcx
@@ -2294,8 +2419,8 @@ mov rcx, r10
 .u64 0x850fdb854debd349
 .u32 0xffffd934
 pv_ok: // 范围合法：更新 CUR，按 WIDTH 输出字节
-mov qword [0x610010], rsi
-mov rcx, qword [0x610038]
+mov qword [CUR], rsi
+mov rcx, qword [WIDTH]
 .u32 0xffdff3e8
 .u16 0xc3ff
 
@@ -2313,10 +2438,10 @@ pis_us: // 下划线/点
 .u64 0x0012840f5ff88348
 .u64 0x840f2ef883480000
 .u32 0x00000008
-mov rax, 0x0
+mov rax, FALSE
 .u8 0xc3
 pis_yes: // 是
-mov rax, 0x1
+mov rax, TRUE
 .u8 0xc3
 pp_ident_char: // 当前字符是否可作为标识符字符（字母/数字/_/.）
 .u64 0x000a820f30f88348
@@ -2326,7 +2451,7 @@ pic_h: // 非数字：复用首字符判断
 .u32 0xffff9be8
 .u16 0xc3ff
 pic_yes: // 是数字
-mov rax, 0x1
+mov rax, TRUE
 .u8 0xc3
 pp_put_al: // 把 al 写入展开缓冲区（检查 1 MiB 上限）
 .u64 0xffd8a7830ffe3948
@@ -2345,8 +2470,8 @@ mov byte [rsi], al
 pcb_done: // 复制结束
 .u8 0xc3
 lookup_macro: // 按 r8/r9 的 token 查宏表 -> rax=替换指针(0=未找到), rcx=替换长度
-mov r10, 0x612000
-mov r11, qword [0x610370]
+mov r10, MACROTAB
+mov r11, qword [MACROPTR]
 lm_loop: // 遍历宏表
 .u64 0x000062830fda394d
 .u8 0x00
@@ -2373,14 +2498,14 @@ mov rbx, r10
 .u16 0xc383
 .u8 0x08
 mov rcx, qword [rbx]
-mov rax, qword [rbx+0x8]
+mov rax, qword [rbx + QWORD_SIZE]
 .u8 0xc3
 lm_next: // 下一项
 mov rax, qword [r10]
 .u64 0xe918c28349c20149
 .u32 0xffffff95
 lm_notfound: // 未找到
-mov rax, 0x0
+mov rax, FALSE
 .u8 0xc3
 detect_def: // 识别行首 #def：解析宏定义、写入宏表并跳过该行；返回 rax=1/0
 mov r8, r14
@@ -2502,10 +2627,10 @@ mov rdx, r10
 .u64 0xfffa8148ffffd60e
 .u64 0xffd601870f000000
 .u32 0xd9294cff
-mov r10, qword [0x610370]
+mov r10, qword [MACROPTR]
 .u64 0x000007850fd2854d
 .u8 0x00
-mov r10, 0x612000
+mov r10, MACROTAB
 dd_have: // 宏表位置
 mov rax, r10
 .u64 0x4818c08348d00148
@@ -2524,9 +2649,9 @@ mov byte [r10], al
 .u16 0xffff
 dd_name_copied: // 写入替换长度/指针
 mov qword [r10], rcx
-mov qword [r10+0x8], r11
+mov qword [r10 + QWORD_SIZE], r11
 .u32 0x10c28349
-mov qword [0x610370], r10
+mov qword [MACROPTR], r10
 dd_skip_nl: // 跳到下一行
 .u64 0x000019830ffb394c
 .u8 0x00
@@ -2539,16 +2664,16 @@ dd_nl_found: // 跳过换行
 .u8 0xc3
 dd_set_r14: // 更新源指针
 mov r14, rbx
-mov rax, 0x1
+mov rax, TRUE
 .u8 0xc3
 dd_no: // 不是 #def 行
-mov rax, 0x0
+mov rax, FALSE
 .u8 0xc3
 preprocess: // 宏预处理：从 INBUF 展开到 EXPBUF，处理 #def 并替换宏 token
-mov r14, qword [0x610010]
-mov r15, qword [0x610020]
-mov rsi, 0x820000
-mov rdi, 0x920000
+mov r14, qword [CUR]
+mov r15, qword [END]
+mov rsi, EXPBUF
+mov rdi, EXPEND
 pp_more: // 逐行处理
 .u64 0x00015a830ffe394d
 .u64 0x8548fffffd3be800
@@ -2644,9 +2769,9 @@ movzx rax, byte [r14]
 .u32 0xfffeb4e9
 .u8 0xff
 pp_done: // 预处理完成：CUR=EXPBUF, END=展开结束
-mov rax, 0x820000
-mov qword [0x610010], rax
-mov qword [0x610020], rsi
+mov rax, EXPBUF
+mov qword [CUR], rax
+mov qword [END], rsi
 .u8 0xc3
 preprocess_and_parse: // 入口包装：保存 callee-saved 寄存器，先预处理再调用旧 parse
 .u64 0x5641554154415553
