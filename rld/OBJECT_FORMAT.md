@@ -114,7 +114,7 @@
 3. 仍未命中或全局符号重名时报错。
 
 记最终解析出的符号地址为 `S = link_base + out_off_i + value`，回填字段地址为
-`P = link_base + out_off_i + reloc.offset`，回填值为 `V`。
+`P = link_base + out_off_i + reloc.offset`，回填值为 `V`。ROBJ 不保存 `.extern` 声明或导入表；源码中的 `.extern` 仅由 `rasm` 在汇编期校验，不写入对象文件，外部符号仍按上述重定位名称规则解析。
 
 | 值 | 名称 | 写入宽度 | 计算与范围 |
 | --- | --- | --- | --- |
