@@ -1,0 +1,47 @@
+# rld
+
+`rld` 是 ranlang 项目中的轻量链接器，使用 rasm 语法编写，将 `ROBJ` 目标文件按命令行顺序链接为
+ELF64 可执行文件或原始二进制镜像。目标文件格式规范见 [`OBJECT_FORMAT.md`](OBJECT_FORMAT.md)。
+项目整体结构见 [`../README.md`](../README.md)，开发约束见 [`../.ai/rules.md`](../.ai/rules.md) 与
+[`../AGENTS.md`](../AGENTS.md)。
+
+## 使用
+
+```sh
+./rld/rld <elf|raw> [--entry <sym>] <out> <obj>...
+```
+
+- 第一个参数为输出格式：`elf` 生成单 `PT_LOAD` 的 ELF64 可执行文件，`raw` 生成不带头的原始镜像。
+- `--entry <sym>` 用于指定 ELF64 入口符号，默认使用 `_start`；仅 `elf` 模式可用，且入口符号
+  在所有对象的 `GLOBAL` 导出符号中解析。
+- 输出路径之后的参数为按链接顺序排列的 `ROBJ` 目标文件。
+- 对象内所有地址均只是镜像区相对偏移；链接时按参数顺序直接拼接各对象镜像并回填重定位。
+- 输出基址由模式决定：`elf` 固定使用 `0x400000`，`raw` 使用 `0`。
+- 对象镜像之间不插入对齐填充；`raw` 模式下后一对象的地址从上个对象的末尾地址顺延。
+- 链接到 `elf` 时禁止 `.address` 导致的地址跳跃，导出符号值必须落在本对象镜像范围内。
+- 符号先在当前对象导出表中解析，再解析其他对象的 `GLOBAL` 导出符号；同一对象内重复导出名与
+  跨对象重复全局符号定义均报错。
+- 检查重定位类型、字段越界以及同一对象内重定位字段地址重叠；镜像按顺序直接拼接并检查累计
+  长度溢出与缓冲区上限。
+- 错误时向 stderr 输出 `rld: error` 并退出 1；参数不足或模式非法时输出 usage 并退出 1。
+
+## 构建
+
+```sh
+./rasm/rasm rld/src/rld.rasm rld/rld
+```
+
+## 测试对象
+
+`tests/` 下的 `.rasm` 文件用于生成最小 `ROBJ` 测试输入与期望输出：
+
+- `obj_a.rasm`、`obj_b.rasm`：跨对象 `R_PC32` 重定位、入口与 ELF 执行验证
+- `obj_reloc.rasm`：全部重定位类型与本地符号解析
+- `obj_default_entry.rasm`：默认入口 `_start` 与 ELF 基址 `0x400000`
+- `obj_abs.rasm`：绝对重定位、本地符号解析与多对象连续拼接
+- `obj_elf_abs.rasm`：ELF 基址 `0x400000` 下的绝对重定位执行验证
+- `obj_entry.rasm`：自定义入口符号 `--entry my_entry` 验证
+- `obj_bad_addr.rasm`：导出符号值超出镜像范围的非法对象，用于验证地址跳跃拒绝
+- `obj_dup_sym.rasm`：同对象重复导出符号的非法对象
+- `obj_overlap.rasm`：重定位字段地址重叠的非法对象
+- `expected_*.rasm`：对应的 raw 逐字节期望输出

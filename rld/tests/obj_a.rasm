@@ -1,0 +1,42 @@
+// ROBJ 测试对象 A：入口 _start 调用外部 func，并以返回值退出
+obj_start:
+    .u32 0x4a424f52
+    .u16 1
+    .u16 0x38
+    .u32 0
+    .u32 image_data - obj_start
+    .u64 image_end - image_data
+    .u32 exports - obj_start
+    .u32 1
+    .u32 relocs - obj_start
+    .u32 1
+    .u32 strings - obj_start
+    .u32 strings_end - strings
+    .u64 0
+
+image_data:
+    .u8 0xe8, 0x00, 0x00, 0x00, 0x00
+    .u8 0x89, 0xc7
+    .u8 0xb8, 0x3c, 0x00, 0x00, 0x00
+    .u8 0x0f, 0x05
+image_end:
+
+exports:
+    .u32 0
+    .u32 6
+    .u64 0
+    .u32 1
+    .u32 0
+
+relocs:
+    .u64 1
+    .u32 6
+    .u32 6
+    .u32 4
+    .u32 0
+    .u64 -4
+
+strings:
+    .str "_start"
+    .str "func"
+strings_end:
