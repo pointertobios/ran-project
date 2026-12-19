@@ -1,7 +1,7 @@
 // rasm — 手写汇编器
 //
 // 当前语言支持：
-//   - .u8 / .u16 / .u32 / .u64 原始数据定义
+//   - .u8 / .u16 / .u32 / .u64 原始数据定义：逗号分隔的一组数字，按指定位宽小端输出
 //   - 程序符号定义 symbol: ：合法符号字符为 0-9 A-Z a-z _ .，首字符不能是数字；
 //     一行中从第一个非空格开始到 ':' 之前都是符号内容；冒号后可跟数据指令、
 //     指令、注释或不写。符号记录名与定义时的当前输出偏移（相对文件开头）。
@@ -15,7 +15,7 @@
 //       movsx dst, src    同上，符号扩展
 //       movsxd dst, src   目的 = 64 位寄存器；源 = 32 位寄存器或内存
 //     寄存器：rax..r15、eax..r15d、ax..r15w、al..r15b（含 spl/bpl/sil/dil；不含 ah/ch/dh/bh）
-//     立即数：0x 十六进制（表达式内可用）或单个常量表达式
+//     数字：0x 十六进制、0b 二进制、0o 八进制、无前缀十进制（立即数/内存常量/数据指令都可用）
 //     内存：[expr]，支持寄存器、寄存器*scale(0x1/0x2/0x4/0x8) 与常量表达式（位移）
 //           可带大小前缀 byte / word / dword / qword
 //     编码选择：mov r64, imm 在有符号 32 位可表示时用 C7 /0 imm32，否则用 B8 imm64；
@@ -69,7 +69,7 @@
 .u8 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // p_offset = 0
 .u8 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00  // p_vaddr = 0x400000
 .u8 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00  // p_paddr = 0x400000
-.u8 0x92, 0x25, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // p_filesz = 0x2592 = 9618
+.u8 0x08, 0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // p_filesz = 0x2808 = 10248
 .u8 0x00, 0x00, 0x42, 0x00, 0x00, 0x00, 0x00, 0x00  // p_memsz = 0x420000（为符号表等 BSS 扩容）
 .u8 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // p_align = 0x1000
 _start: // 程序入口
@@ -528,7 +528,7 @@ mov qword [0x610010], rax  // CUR = END（消费到文件末尾）
 .u8 0xc3  // ret ; 返回调用者
 
 parse_value:
-mov rsi, qword [0x610010]  // rsi = [CUR(0x610010)]
+.u8 0xe9, 0x44, 0x20, 0x00, 0x00, 0x90, 0x90, 0x90  // jmp new_parse_value ; 原指令位置改跳转 + 3 字节 nop，保持后续地址不变
 mov rdi, qword [0x610020]  // rdi = [END(0x610020)]
 .u8 0x48, 0x39, 0xfe  // cmp rsi, rdi ; 比较 rsi 与 rdi（rsi-rdi）
 .u8 0x0f, 0x83, 0xad, 0xf9, 0xff, 0xff  // jae 0x400126 ; 若大于等于(无符号)则跳转到 die
@@ -638,7 +638,7 @@ mov qword [0x610308], rcx
 mov qword [0x610010], rsi
 .u8 0xc3
 parse_number: // 解析 可选负号 + 0x十六进制 -> rax
-mov rsi, qword [0x610010]
+.u8 0xe9, 0x99, 0x1d, 0x00, 0x00, 0x90, 0x90, 0x90  // jmp new_parse_number ; 原指令位置改跳转 + 3 字节 nop，保持后续地址不变
 mov rdi, qword [0x610020]
 .u64 0x830ffe3948c0314d
 .u32 0xfffff7d9
@@ -2160,3 +2160,133 @@ regtable: // 寄存器表：每项 8 字节 [长度, 名字(4), 大小, 编号, 
 .u64 0x000e016234317204
 .u64 0x000f016235317204
 .u64 0x0000000000000000
+
+// ==== 数字常量扩展：0x 十六进制 / 0b 二进制 / 0o 八进制 / 无前缀十进制 ====
+// 新代码追加在文件末尾；旧 parse_number / parse_value 入口改为跳转到这里。
+parse_literal: // 解析一个无符号整数常量：0x十六进制/0b二进制/0o八进制/十进制 -> rdx=值, rsi=值后位置
+mov rdi, qword [0x610020]
+mov rdx, 0x0
+mov r8, 0x0
+.u64 0xffdb75830ffe3948
+.u8 0xff
+movzx rax, byte [rsi]
+.u64 0x007b850f30f88348
+.u16 0x0000
+mov r11, rsi
+.u64 0x830ffb3949c3ff49
+.u32 0x0000006c
+movzx rax, byte [r11]
+.u64 0x0019840f78f88348
+.u64 0x840f62f883480000
+.u64 0x6ff8834800000026
+.u64 0x45e900000033840f
+.u16 0x0000
+.u8 0x00
+pl_hex: // 十六进制：基数16，最多16位
+mov r9, 0x10
+mov r10, 0x10
+.u64 0x00003ce902c68348
+.u8 0x00
+pl_bin: // 二进制：基数2，最多64位
+mov r9, 0x2
+mov r10, 0x40
+.u64 0x000025e902c68348
+.u8 0x00
+pl_oct: // 八进制：基数8，最多22位
+mov r9, 0x8
+mov r10, 0x16
+.u64 0x00000ee902c68348
+.u8 0x00
+pl_dec: // 十进制：基数10，最多20位
+mov r9, 0xa
+mov r10, 0x14
+pl_loop: // 逐字符解析数字；不是当前进制数字则结束
+.u64 0x000074830ffe3948
+.u8 0x00
+movzx rax, byte [rsi]
+.u64 0x0066820f30f88348
+.u64 0x860f39f883480000
+.u64 0x61f883480000001d
+.u64 0x834800000052820f
+.u64 0x00000048870f66f8
+.u64 0x000004e957e88348
+.u8 0x00
+pl_digit: // 0-9 转数字值
+.u32 0x30e88348
+pl_chk: // 检查数字 < 进制；按累加值*基数+数字，溢出则报错
+.u64 0x000032830fc8394c
+.u64 0xda8a830fd0394d00
+.u16 0xffff
+mov r11, rax
+mov rax, rdx
+.u64 0x850fd28548e1f749
+.u64 0x0fd8014cffffda78
+.u32 0xffda6f82
+.u8 0xff
+mov rdx, rax
+.u64 0x83e9c0ff49c6ff48
+.u16 0xffff
+.u8 0xff
+pl_end: // 至少要有一位数字
+.u64 0xffda58840fc0854d
+.u16 0xc3ff
+new_parse_number: // 表达式数字常量：可选负号，支持0x/0b/0o/十进制
+mov rsi, qword [0x610010]
+mov rdi, qword [0x610020]
+.u64 0xffda3e830ffe3948
+.u8 0xff
+movzx rax, byte [rsi]
+.u64 0x000f850f2df88348
+.u16 0x0000
+mov rcx, 0x1
+.u64 0x00000007e9c6ff48
+pnn_nosign: // 没有负号
+mov rcx, 0x0
+pnn_go: // 调用 parse_literal 后检查后续字符是否为合法分隔符
+.u64 0xfe3948fffffe81e8
+.u32 0x0077830f
+.u16 0x0000
+movzx rax, byte [rsi]
+.u64 0x0069840f20f88348
+.u64 0x840f09f883480000
+.u64 0x0df883480000005f
+.u64 0x834800000055840f
+.u64 0x0000004b840f2cf8
+.u64 0x0041840f5df88348
+.u64 0x840f2bf883480000
+.u64 0x2df8834800000037
+.u64 0x83480000002d840f
+.u64 0x00000023840f0af8
+.u64 0x0019840f2ff88348
+.u64 0x840f2af883480000
+.u64 0x29f883480000000f
+.u64 0x95e900000005840f
+.u16 0xffd9
+.u8 0xff
+pnn_ok: // 分隔符合法：按需取负，返回 rax=值并更新 CUR
+.u64 0x000003840fc98548
+.u32 0xdaf74800
+pnn_pos: // 正值返回
+mov rax, rdx
+mov qword [0x610010], rsi
+.u8 0xc3
+new_parse_value: // .u8/.u16/.u32/.u64 的值解析：支持0x/0b/0o/十进制并按宽度检查范围
+mov rsi, qword [0x610010]
+mov rdi, qword [0x610020]
+.u64 0xffd964830ffe3948
+.u32 0xfdcbe8ff
+.u16 0xffff
+mov rcx, qword [0x610038]
+.u64 0x0019840f08f98348
+.u16 0x0000
+mov r10, rcx
+.u32 0x03e2c149
+mov r11, rdx
+mov rcx, r10
+.u64 0x850fdb854debd349
+.u32 0xffffd934
+pv_ok: // 范围合法：更新 CUR，按 WIDTH 输出字节
+mov qword [0x610010], rsi
+mov rcx, qword [0x610038]
+.u32 0xffdff3e8
+.u16 0xc3ff
