@@ -10,7 +10,7 @@
 00-hello-world/   手写 ELF64 hello world（文档 + 二进制）
 01-hex-writer/    手写交互式十六进制写入/加载工具（文档 + 二进制）
 02-rasm/          手写汇编器 rasm 的源码 rasm.rasm
-rasm              当前版 rasm 可执行文件（14276 字节，支持别名、符号表、常量表达式、数字常量、mov/jmp/jcc/call/ret/syscall/sysret）
+rasm              当前版 rasm 可执行文件（16969 字节，支持完整 x86-64 内存寻址、lea、别名、符号表、常量表达式、数字常量、mov/jmp/jcc/call/ret/syscall/sysret）
 texted/           用 rasm 源码编写的行列号文本编辑器（源码 texted.rasm + 可执行文件 texted）
 ```
 
@@ -39,7 +39,7 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
 
 - 文件：`02-rasm/rasm.rasm`（对应的汇编源码）、`rasm`（当前版二进制）。
   原 `rasm.hex.txt` 文本描述已删除。
-- 内容：当前为 14276 字节 ELF64 程序（Linux 系统调用，无 libc，除字节数据外全用 64 位寄存器）；
+- 内容：当前为 16969 字节 ELF64 程序（Linux 系统调用，无 libc，除字节数据外全用 64 位寄存器）；
   最初始版本按 x86-64 指令编码手工写出，之后通过自举逐步扩展。当前语言支持：
   - `.u8` / `.u16` / `.u32` / `.u64` 原始数据定义：逗号分隔的一组数字，按指定位宽
     （1/2/4/8 字节）小端序输出；值必须能放进指定位宽
@@ -64,11 +64,19 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
     - 寄存器：`rax..r15`、`eax..r15d`、`ax..r15w`、`al..r15b`（含 `spl/bpl/sil/dil`；
       不支持 `ah/ch/dh/bh`）
     - 立即数：常量表达式（数字支持 `0x` / `0b` / `0o` / 十进制，可用 `+ - * /`、括号、一元符号、符号名）
-    - 内存：`[expr]`，expr 可由寄存器、`reg*scale`（scale 可为常量表达式，结果须为 0x1/0x2/0x4/0x8）、
-      常量表达式（位移）组合而成；可带大小前缀 `byte` / `word` / `dword` / `qword`
+    - 内存：完整 x86-64 寻址语法：64 位 GPR 基址/变址（也可用 32 位 GPR 并自动加 `0x67` 地址大小前缀，
+      不可混用 64/32 位地址寄存器）；支持 `[base]`、`[base + disp]`、
+      `[base + index*scale + disp]`、`[index*scale + disp]`、`[disp32]`；scale 为常量表达式且须为
+      0x1/0x2/0x4/0x8；变址不能是 `rsp/r12`（或 `esp/r12d`）；位移可用常量表达式/符号；
+      支持 `[rip]`、`[rip ± disp]`（字面位移）、`[rip + expr]`（表达式含符号时按目标偏移计算）、
+      `[rel expr]`（RIP 相对目标，支持前向符号）；可带大小前缀 `byte` / `word` / `dword` / `qword`
     - 具体编码规则与限制见 `02-rasm/rasm.rasm` 开头注释
-    - 已知限制：不支持 `ah/ch/dh/bh` 与 RIP 相对寻址；表达式常量只支持已定义符号；
+    - 已知限制：不支持 `ah/ch/dh/bh`；表达式常量只支持已定义符号（RIP 相对目标除外，支持前向符号）；
       `qword` 内存目标配立即数时，立即数必须是有符号 32 位可表示的值
+  - lea 指令：
+    - `lea dst, mem`：目标为 16/32/64 位寄存器（分别使用 `0x66`/默认/`REX.W`），源必须为内存操作数
+    - 支持上述完整内存寻址语法（含 32 位地址 `0x67` 前缀与 RIP 相对寻址，RIP 目标支持前向符号）
+    - 不支持 8 位目标寄存器
   - jmp/jcc 族指令（Intel 风格，相对跳转）：
     - `jmp <目标表达式>`：near 相对跳转 `E9 rel32`；`jmp short <目标表达式>`：short 相对跳转 `EB rel8`
     - `jcc <目标表达式>`：near 条件跳转 `0F 8x rel32`；`jcc short <目标表达式>`：short 条件跳转 `7x rel8`
@@ -142,7 +150,7 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
     `[位移写入地址, 表达式指针, 表达式长度, 位移大小(1/4)]`），ELF `p_memsz` 扩到 `0x620000`
     （映射到 `0xa20000`）；`preprocess_and_parse` 的 `call parse` 改为 `call parse_with_fixups`，
     解析结束后统一求值分支目标并回填 relative 位移。
-  - 源码当前 137689 字节；当前根目录 `./rasm` 为 14276 字节可执行文件（含别名、符号表、常量表达式、
+  - 源码当前 162924 字节；当前根目录 `./rasm` 为 16969 字节可执行文件（含别名、符号表、常量表达式、
     数字常量、mov 族、jmp/jcc 族与 call/ret/syscall/sysret）。已验证全部 jcc 助记符/同义写法、near/short、前向/后向、
     表达式目标、short 越界、未定义符号与非法语法；新 `rasm` 汇编自身源码与自身逐字节一致（自举保持）。
 - 已用 `texted` 更新 `02-rasm/rasm.rasm` 与 `texted/texted.rasm`，把全部相对跳转指令替换为
@@ -167,11 +175,34 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
     新 `rasm` 汇编自身源码仍逐字节一致（自举保持）。
   - 已清理文本指令行上仅重复指令本身的注释，保留补充说明；源码大小：`rasm.rasm` 117463 字节，
     `texted.rasm` 27129 字节。
+- 已用 `texted` 给 `02-rasm/rasm.rasm` 增加完整 x86-64 内存寻址支持（追加 2415 字节）：
+  - `call parse_mem` 改为 `call parse_mem_full`，`call emit_mem_operand` 改为 `call emit_mem_operand_full`；
+    在 4 个编码入口插入 `emit_addr_prefix_hook`（检测 32 位地址并发射 `0x67` 前缀）；
+    操作数结构新增 `OP_REL` / `OP_EXPR_PTR` / `OP_EXPR_LEN` / `OP_ADDR32` 字段。
+  - 支持 64/32 位 GPR base/index/scale/disp、无基址/绝对 disp32、REX 扩展、特殊基址 `rsp/r12/rbp/r13`；
+    修复 scale 解析与基址+变址编码；拒绝非法 scale、`rsp/r12` 变址、混用 64/32 位地址寄存器等。
+  - 支持 `[rip]`/`[rip ± disp]`/`[rip + expr]`/`[rel expr]`；含符号的 RIP 目标复用修复表，
+    按 `target - 下一条指令偏移` 回填 disp32，支持前向符号，并正确处理 mem,imm 尾部立即数字节。
+  - ELF `p_filesz` 更新为 `0x4133 = 16691`；源码 145360 字节；已验证各种寻址编码、32 位地址前缀、
+    RIP/rel 前向与后向、错误用例；新 `rasm` 自举一致，`texted.rasm` 汇编结果仍与原 3259 字节一致。
+- 已用 `texted` 给 `02-rasm/rasm.rasm` 增加 lea 指令支持（追加 278 字节）：
+  - `extra_dispatch` 的回退改为 `jmp lea_dispatch`，匹配 `lea` 后设置 `MNEM_LEA=6` 并跳 `pi_mnem_ok`；
+    操作数分发尾部 `jmp die` 改为 `jmp lea_mnem_dispatch`，调用 `encode_lea`。
+  - `encode_lea` 生成 `0x66`(16 位目标)、`0x67`(32 位地址)、REX 与 `8D /r`，复用完整内存编码器；
+    拒绝 8 位目标、非内存源等错误形式。
+  - ELF `p_filesz` 更新为 `0x4249 = 16969`；已验证 16/32/64 位目标、32 位地址前缀、RIP/rel 前向等及错误用例；
+    新 `rasm` 自举一致，`texted.rasm` 汇编结果仍与原 3259 字节一致。
+- 已用 `texted` 把源码中已有 lea 指令替换为 `lea` 语句：`rasm.rasm` 9 条（含 `[rel branch_table]`），
+  `texted.rasm` 13 条（RIP 相对统一改为 `[rel label]` 形式）；重新汇编后 `rasm`（16969 字节）与
+  `texted/texted`（3259 字节）均逐字节不变。
+- 已为 `rasm.rasm` 与 `texted.rasm` 引入 4 空格缩进：标签、注释和 `alias` 顶格，指令与 `.uXX` 行缩进
+  4 空格；重新汇编输出逐字节不变。并在函数/顶层标签与段注释之间补充适当空行（局部标签保持紧凑）。
+  当前源码：`rasm.rasm` 162982 字节，`texted.rasm` 30040 字节。
 - 当前状态：`02-rasm/` 只保留源码 `rasm.rasm`；中间产物已清理。
 
 ### 步骤 3：texted（用 rasm 编写的行列号文本编辑器）
 
-- 文件：`texted/texted.rasm`（27129 字节 rasm 源码）、`texted/texted`（3259 字节 ELF64 可执行文件）。
+- 文件：`texted/texted.rasm`（30040 字节 rasm 源码）、`texted/texted`（3259 字节 ELF64 可执行文件）。
 - 交互：循环打印 `texted> `，从标准输入读取命令；命令行列号均从 1 开始并按字节计数；
   当前实现已放宽载入校验，允许任意字节（包括 UTF-8 中文注释）。
 - 命令：
@@ -186,7 +217,7 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
 - 数据模型：文本缓冲区 `0x410000`（容量 1 MiB）用 `\n` 分隔各行；行数 = 换行数 + 1；
   行缓冲 `0x510000`（64 KiB）；状态 `0x520000`（含 `TLEN`）；载入缓冲 `0x530000`（1 MiB）；
   ELF `p_memsz = 0x240000`。
-- 源码由 rasm 语法写成：mov 族、jmp/jcc 族、call/ret/syscall 为文本指令，其余为 `.uXX` 原始数据并带反汇编注释；已用
+- 源码由 rasm 语法写成：mov 族、lea、jmp/jcc 族、call/ret/syscall 为文本指令，其余为 `.uXX` 原始数据并带反汇编注释；已用
   `./rasm texted/texted.rasm out` 验证与本目录可执行文件逐字节一致。
 - 已验证：插入/删除行、按行列插入/删除字符、显示、文件读写、空文件/尾换行、非法命令与越界行列报错等。
 - 当前状态：`texted/texted` 可直接运行；源文件与二进制均已通过 hex-writer 写入。
@@ -197,6 +228,8 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
   `02-rasm/rasm.rasm` 和 `texted/texted.rasm` 中对应的原始字节/旧写法替换为汇编语句，
   再用新 `rasm` 重新汇编两者并验证输出逐字节一致、自举保持。
 - 汇编语句的注释不要重复指令本身，只写补充说明。
+- 汇编源码统一使用 4 空格缩进：标签、注释和 `alias` 顶格，指令与 `.uXX` 数据行缩进 4 空格。
+- 函数/顶层标签之间及段注释前后使用空行分隔，局部标签保持紧凑。
 
 ## 下一步
 
