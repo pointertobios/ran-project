@@ -1,6 +1,6 @@
 // rasm — 两趟式 x86-64 汇编器
 // 编写方式：源码只使用 rasm 自身语法（汇编语句 + .uXX 数据 + alias + 符号 + 表达式），
-// 不依赖外部汇编器、链接器或反汇编器；输出 ROBJ v1 可重定位目标文件（格式见 rld/OBJECT_FORMAT.md）。
+// 不依赖外部汇编器、链接器或反汇编器；输出 ROBJ v2 可重定位目标文件（格式见 rld/OBJECT_FORMAT.md）。
 // 模块划分：rasm.rasm（入口与文件 I/O）、preprocess.rasm、front.rasm、encode.rasm、actions.rasm、
 //           parser.rasm、object.rasm、directives.rasm、instructions.rasm、tables.rasm，共享定义为 defs.rasmh。
 // 构建方式：各 .rasm 模块分别汇编为 ROBJ 对象，再由 rld elf 链接为 ELF64 可执行文件。
@@ -175,10 +175,7 @@ write_out: // rdi=path, rsi=path_len；写出 ROBJ：文件头、镜像、导出
     mov rdi, rbx
     mov rsi, 0x410000
     mov rdx, [0x610120]
-    mov rcx, rdx
-    shl rdx, 0x4
-    shl rcx, 0x3
-    add rdx, rcx
+    shl rdx, 0x5
     call write_all
     mov rdi, rbx
     mov rsi, 0x820000

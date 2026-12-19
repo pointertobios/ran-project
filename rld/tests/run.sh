@@ -44,7 +44,7 @@ expect_status() {
 }
 
 for name in expected_pair_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw \
-            raw_bad_addr raw_dup_sym raw_overlap; do
+            raw_bad_addr raw_dup_sym raw_overlap raw_bad_len raw_overlap_sym; do
     extract_raw "$name"
 done
 
@@ -82,5 +82,7 @@ expect_error "duplicate global symbol" "$RLD" elf "$TMP/dup.elf" "$TMP/obj_b.obj
 expect_error "address jump" "$RLD" raw "$TMP/bad_addr.bin" "$TMP/raw_bad_addr.obj"
 expect_error "duplicate local export" "$RLD" raw "$TMP/dup_sym.bin" "$TMP/raw_dup_sym.obj"
 expect_error "overlapping reloc" "$RLD" raw "$TMP/overlap.bin" "$TMP/raw_overlap.obj"
+expect_error "symbol length out of image" "$RLD" raw "$TMP/bad_len.bin" "$TMP/raw_bad_len.obj"
+expect_error "overlapping symbol ranges" "$RLD" raw "$TMP/overlap_sym.bin" "$TMP/raw_overlap_sym.obj"
 
 echo "rld tests: ok"

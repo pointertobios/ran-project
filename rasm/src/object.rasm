@@ -41,6 +41,20 @@ bo_sym_loop:
     jne die
     call exp_mark
     mov rbp, rax
+// 符号长度：到下一个符号地址或镜像末尾
+    mov r11, [0x610148]
+    sub r11, rbx
+    lea rax, [r15 + r14 + 0x8]
+    cmp rax, r13
+    jae short bo_sym_len_ok
+    movzx r10, byte [rax]
+    lea r10, [rax + r10 + 0x1]
+    mov r10, [r10]
+    cmp r10, rbx
+    jb die
+    mov r11, r10
+    sub r11, rbx
+bo_sym_len_ok:
     mov rdi, [0x610138]
     mov rcx, [0x610130]
     mov rdx, r14
@@ -48,8 +62,9 @@ bo_sym_loop:
     or rcx, rdx
     mov [rdi], rcx
     mov [rdi + 0x8], rbx
-    mov [rdi + 0x10], rbp
-    add rdi, 0x18
+    mov [rdi + 0x10], r11
+    mov [rdi + 0x18], rbp
+    add rdi, 0x20
     mov rax, 0x510000
     cmp rdi, rax
     ja die
@@ -224,17 +239,14 @@ bo_rel_done:
     add rax, 0x38
     mov [0x610150], rax
     mov rcx, [0x610120]
-    mov rdx, rcx
-    shl rdx, 0x4
-    shl rcx, 0x3
-    add rdx, rcx
-    add rax, rdx
+    shl rcx, 0x5
+    add rax, rcx
     mov [0x610158], rax
     mov rcx, [0x610128]
     shl rcx, 0x5
     add rax, rcx
     mov [0x610160], rax
-    mov rax, 0x003800014a424f52
+    mov rax, 0x003800024a424f52
     mov [0x610400], rax
     mov rax, 0x0000003800000000
     mov [0x610408], rax

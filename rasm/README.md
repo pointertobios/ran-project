@@ -1,6 +1,6 @@
 # rasm
 
-`rasm` 是 ranlang 项目中的两趟式 x86-64 汇编器，无 libc，输出 ROBJ v1 可重定位目标文件，
+`rasm` 是 ranlang 项目中的两趟式 x86-64 汇编器，无 libc，输出 ROBJ v2 可重定位目标文件，
 供 `rld` 链接为 ELF64 可执行文件或原始二进制镜像。目标文件格式见 [`../rld/OBJECT_FORMAT.md`](../rld/OBJECT_FORMAT.md)。
 项目整体结构见 [`../README.md`](../README.md)，开发约束见 [`../.ai/rules.md`](../.ai/rules.md) 与 [`../AGENTS.md`](../AGENTS.md)。
 
@@ -63,8 +63,8 @@ cp build/rasm/rasm .install/rasm
 
 ## 目标文件输出
 
-- 输出内容为 ROBJ v1 目标文件：文件头、连续镜像、导出表、重定位表与字符串表。
-- 所有 `label:` 均进入导出表，`value` 为镜像内相对偏移；默认 `flags = 0`，通过 `.export` 标记为 `GLOBAL`。
+- 输出内容为 ROBJ v2 目标文件：文件头、连续镜像、导出表、重定位表与字符串表。
+- 所有 `label:` 均进入导出表，`value` 为镜像内相对偏移，`size` 为到下一个符号或镜像末尾的长度；默认 `flags = 0`，通过 `.export` 标记为 `GLOBAL`。
 - `.extern` 不进入导出表，只用于汇编期声明与校验；链接阶段仍由 `rld` 按重定位目标符号名解析其他对象的 `GLOBAL` 导出符号。
 - 含符号修复表达式必须化简为“单个符号 + 常量加数”，再按修复类型生成 `R_ABS*`、`R_S32`、`R_PC8` 或 `R_PC32` 重定位；
   多符号或无法化简的形式报错。

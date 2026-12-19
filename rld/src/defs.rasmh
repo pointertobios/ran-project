@@ -51,7 +51,7 @@ alias OUTBUF_LIMIT = 0x200000
 // ==== ROBJ 常量 ====
 alias ROBJ_MAGIC = 0x4a424f52
 alias ROBJ_HDRSIZE = 0x38
-alias EXPORT_SIZE = 0x18
+alias EXPORT_SIZE = 0x20
 alias RELOC_SIZE = 0x20
 
 // ==== 重定位类型 ====
