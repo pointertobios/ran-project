@@ -10,7 +10,7 @@
 00-hello-world/   手写 ELF64 hello world（文档 + 二进制）
 01-hex-writer/    手写交互式十六进制写入/加载工具（文档 + 二进制）
 02-rasm/          手写汇编器 rasm 的源码 rasm.rasm
-rasm              当前版 rasm 可执行文件（17273 字节，两趟式解析/前向符号表达式；支持完整 x86-64 内存寻址、lea、别名、符号表、常量表达式、数字常量、.str/.rstr、mov/jmp/jcc/call/ret/syscall/sysret）
+rasm              当前版 rasm 可执行文件（17986 字节，两趟式解析/前向符号表达式；支持完整 x86-64 内存寻址、lea、别名、符号表、常量表达式、数字常量、.str/.rstr、push/pop、mov/jmp/jcc/call/ret/syscall/sysret）
 texted/           用 rasm 源码编写的行列号文本编辑器（源码 texted.rasm + 可执行文件 texted）
 ```
 
@@ -39,7 +39,7 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
 
 - 文件：`02-rasm/rasm.rasm`（对应的汇编源码）、`rasm`（当前版二进制）。
   原 `rasm.hex.txt` 文本描述已删除。
-- 内容：当前为 17273 字节 ELF64 两趟式程序（Linux 系统调用，无 libc，除字节数据外全用 64 位寄存器）；
+- 内容：当前为 17986 字节 ELF64 两趟式程序（Linux 系统调用，无 libc，除字节数据外全用 64 位寄存器）；
   最初始版本按 x86-64 指令编码手工写出，之后通过自举逐步扩展。当前语言支持：
   - `.u8` / `.u16` / `.u32` / `.u64` 原始数据定义：逗号分隔的表达式，按指定位宽
     （1/2/4/8 字节）小端序输出；值必须能放进指定位宽（含符号表达式在第二趟检查并回填）
@@ -80,6 +80,12 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
     - `lea dst, mem`：目标为 16/32/64 位寄存器（分别使用 `0x66`/默认/`REX.W`），源必须为内存操作数
     - 支持上述完整内存寻址语法（含 32 位地址 `0x67` 前缀与 RIP 相对寻址，RIP 目标支持前向符号）
     - 不支持 8 位目标寄存器
+  - push/pop 指令：
+    - `push rax..r15`（`50+rd` + REX.B）、`push ax..r15w`（`66` + `50+rd`）；
+      `pop rax..r15`（`58+rd` + REX.B）、`pop ax..r15w`（`66` + `58+rd`）；拒绝 8/32 位寄存器
+    - `push imm`：有符号 8 位内用 `6A ib`，否则 `68 id`（imm32 符号扩展）；含符号表达式按 `68 id` 占位并第二趟回填
+    - `push qword [mem]`（默认）/`push word [mem]`：`FF /6`，复用完整内存寻址；`pop qword/word [mem]`：`8F /0`
+    - 拒绝 `pop` 立即数及非法操作数大小
   - jmp/jcc 族指令（Intel 风格，相对跳转）：
     - `jmp <目标表达式>`：near 相对跳转 `E9 rel32`；`jmp short <目标表达式>`：short 相对跳转 `EB rel8`
     - `jcc <目标表达式>`：near 条件跳转 `0F 8x rel32`；`jcc short <目标表达式>`：short 条件跳转 `7x rel8`
@@ -245,11 +251,17 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
   - 已把 `rasm.rasm` 的 `err_msg`/`usage_msg` 与 `texted.rasm` 的 `prompt`/`errmsg`/`nl_char`/`colon_sp`/`helpmsg` 原始字节替换为 `.str`；
     ELF `p_filesz` 更新为 `0x4379 = 17273`；新 `rasm` 汇编自身源码与自身逐字节一致（自举保持），
     `texted.rasm` 输出仍与原 `texted`（3259 字节）逐字节一致；已验证简单/八进制/十六进制/Unicode 转义、原始字符串与错误用例。
+- 已用 `texted` 给 `rasm.rasm` 增加 push/pop 指令支持（追加编码器，二进制 17986 字节）：
+  - `push/pop` 支持 64/16 位寄存器（`50+rd`/`58+rd`，REX.B 与 `66` 前缀）；
+    `push imm`（有符号 8 位内用 `6A ib`，否则 `68 id`，含前向符号修复）；`push/pop qword/word [mem]`（`FF /6` / `8F /0`，复用完整寻址与符号/rip 修复）。
+  - 已把 `rasm.rasm` 中 241 条及 `texted.rasm` 中 70 条原始 push/pop 字节全部替换为汇编语句；
+    ELF `p_filesz` 更新为 `0x4642 = 17986`；新 `rasm` 汇编自身源码与自身逐字节一致（自举保持），
+    `texted.rasm` 输出仍与原 `texted`（3259 字节）逐字节一致；已验证寄存器/立即数/内存全部形式与错误用例。
 - 当前状态：`02-rasm/` 只保留源码 `rasm.rasm`；中间产物已清理。
 
 ### 步骤 3：texted（用 rasm 编写的行列号文本编辑器）
 
-- 文件：`texted/texted.rasm`（27390 字节 rasm 源码）、`texted/texted`（3259 字节 ELF64 可执行文件）。
+- 文件：`texted/texted.rasm`（26318 字节 rasm 源码）、`texted/texted`（3259 字节 ELF64 可执行文件）。
 - 交互：循环打印 `texted> `，从标准输入读取命令；命令行列号均从 1 开始并按字节计数；
   当前实现已放宽载入校验，允许任意字节（包括 UTF-8 中文注释）。
 - 命令：
