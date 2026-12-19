@@ -10,7 +10,7 @@
 00-hello-world/   手写 ELF64 hello world（文档 + 二进制）
 01-hex-writer/    手写交互式十六进制写入/加载工具（文档 + 二进制）
 02-rasm/          手写汇编器 rasm 的源码 rasm.rasm
-rasm              当前版 rasm 可执行文件（13453 字节，支持别名、符号表、常量表达式、数字常量、mov 族与 jmp/jcc 族指令）
+rasm              当前版 rasm 可执行文件（14276 字节，支持别名、符号表、常量表达式、数字常量、mov/jmp/jcc/call/ret/syscall/sysret）
 texted/           用 rasm 源码编写的行列号文本编辑器（源码 texted.rasm + 可执行文件 texted）
 ```
 
@@ -39,7 +39,7 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
 
 - 文件：`02-rasm/rasm.rasm`（对应的汇编源码）、`rasm`（当前版二进制）。
   原 `rasm.hex.txt` 文本描述已删除。
-- 内容：当前为 13453 字节 ELF64 程序（Linux 系统调用，无 libc，除字节数据外全用 64 位寄存器）；
+- 内容：当前为 14276 字节 ELF64 程序（Linux 系统调用，无 libc，除字节数据外全用 64 位寄存器）；
   最初始版本按 x86-64 指令编码手工写出，之后通过自举逐步扩展。当前语言支持：
   - `.u8` / `.u16` / `.u32` / `.u64` 原始数据定义：逗号分隔的一组数字，按指定位宽
     （1/2/4/8 字节）小端序输出；值必须能放进指定位宽
@@ -79,6 +79,12 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
     - `jmp/jcc` 目标支持前向符号：解析时先记录修复表项，解析结束后统一求值并回填位移；
       short 位移超出 -128..127、未定义符号、空目标或非法表达式均报 `rasm: error`
       （前向符号支持仅限 jmp/jcc 目标表达式，其它操作数仍要求符号先定义）
+  - call/ret/syscall/sysret 指令：
+    - `call [near] <目标表达式>`：near 相对调用 `E8 rel32`；目标表达式语义同 `jmp`
+      （符号求值为文件偏移），目标支持前向符号（复用修复表）；不接受 `short`
+    - `ret`：near 返回 `C3`；`ret <imm16>`：`C2 imm16`（立即数须为 0..0xffff）
+    - `syscall`：`0F 05`；`sysret`：`0F 07`
+    - 已知限制：暂不支持间接 `call`（寄存器/内存目标）
   - 编译期别名：`alias <名称> = <值>` 必须位于行首（前面可有空格/Tab）；本质是纯文本替换（编译期常量），
     不是真正的常量符号；名称字符集同符号，首字符不能是数字，最多 255 字符；`<值>` 为 `=` 后的剩余部分，
     遇到 `//` 注释或换行结束，末尾空白会去掉，`=` 两侧空白可省略；别名会在后续非注释文本中按完整
@@ -136,8 +142,8 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
     `[位移写入地址, 表达式指针, 表达式长度, 位移大小(1/4)]`），ELF `p_memsz` 扩到 `0x620000`
     （映射到 `0xa20000`）；`preprocess_and_parse` 的 `call parse` 改为 `call parse_with_fixups`，
     解析结束后统一求值分支目标并回填 relative 位移。
-  - 源码当前 129309 字节；当前根目录 `./rasm` 为 13453 字节可执行文件（含别名、符号表、常量表达式、
-    数字常量、mov 族与 jmp/jcc 族）。已验证全部 jcc 助记符/同义写法、near/short、前向/后向、
+  - 源码当前 137689 字节；当前根目录 `./rasm` 为 14276 字节可执行文件（含别名、符号表、常量表达式、
+    数字常量、mov 族、jmp/jcc 族与 call/ret/syscall/sysret）。已验证全部 jcc 助记符/同义写法、near/short、前向/后向、
     表达式目标、short 越界、未定义符号与非法语法；新 `rasm` 汇编自身源码与自身逐字节一致（自举保持）。
 - 已用 `texted` 更新 `02-rasm/rasm.rasm` 与 `texted/texted.rasm`，把全部相对跳转指令替换为
   `jmp`/`jcc` 汇编语句：`rasm.rasm` 共 687 条（另新增目标标签 `parse_instr_cont`），
@@ -146,11 +152,26 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
     `texted/texted` 3259 字节）；新增 `rasm` 汇编自身源码仍逐字节一致（自举保持），
     `texted/texted.rasm` 也已用新 `rasm` 重新汇编并写回可执行文件。
   - 当前源码：`02-rasm/rasm.rasm` 129309 字节，`texted/texted.rasm` 36951 字节。
+- 已用 `texted` 给 `02-rasm/rasm.rasm` 增加 call/ret/syscall/sysret 支持（追加 823 字节）：
+  - `branch_dispatch` 未匹配 jmp/jcc 时的回退由 `jmp parse_instr_cont` 改为 `jmp extra_dispatch`；
+    `extra_dispatch` 匹配 `call` / `ret` / `syscall` / `sysret`，都不是时再跳回 `parse_instr_cont`。
+  - `call` 解析可选 `near` 与目标表达式，编码 `E8 rel32` 并写入修复表，支持前向符号；
+    `ret`/`ret imm16` 编码 `C3`/`C2 iw`；`syscall`/`sysret` 编码 `0F 05`/`0F 07`。
+  - ELF `p_filesz` 更新为 `0x37c4 = 14276`；源码 138666 字节；已验证 call 前向/后向、ret/ret imm16、
+    syscall/sysret 以及非法操作数、short call、越界 imm16、未定义符号等错误用例；
+    新 `rasm` 汇编自身源码逐字节一致（自举保持），`texted.rasm` 仍能汇编出原 `texted/texted`。
+- 已用 `texted` 把新增支持的指令替换进两份源码：
+  - `02-rasm/rasm.rasm`：替换 call 188 条、ret 94 条、syscall 10 条（无 sysret 实例）；
+  - `texted/texted.rasm`：替换 call 68 条、ret 28 条、syscall 12 条；
+  - 重新汇编后 `rasm`（14276 字节）与 `texted/texted`（3259 字节）均与替换前逐字节一致，
+    新 `rasm` 汇编自身源码仍逐字节一致（自举保持）。
+  - 已清理文本指令行上仅重复指令本身的注释，保留补充说明；源码大小：`rasm.rasm` 117463 字节，
+    `texted.rasm` 27129 字节。
 - 当前状态：`02-rasm/` 只保留源码 `rasm.rasm`；中间产物已清理。
 
 ### 步骤 3：texted（用 rasm 编写的行列号文本编辑器）
 
-- 文件：`texted/texted.rasm`（35449 字节 rasm 源码）、`texted/texted`（3259 字节 ELF64 可执行文件）。
+- 文件：`texted/texted.rasm`（27129 字节 rasm 源码）、`texted/texted`（3259 字节 ELF64 可执行文件）。
 - 交互：循环打印 `texted> `，从标准输入读取命令；命令行列号均从 1 开始并按字节计数；
   当前实现已放宽载入校验，允许任意字节（包括 UTF-8 中文注释）。
 - 命令：
@@ -165,10 +186,17 @@ texted/           用 rasm 源码编写的行列号文本编辑器（源码 text
 - 数据模型：文本缓冲区 `0x410000`（容量 1 MiB）用 `\n` 分隔各行；行数 = 换行数 + 1；
   行缓冲 `0x510000`（64 KiB）；状态 `0x520000`（含 `TLEN`）；载入缓冲 `0x530000`（1 MiB）；
   ELF `p_memsz = 0x240000`。
-- 源码由 rasm 语法写成：mov 族与 jmp/jcc 族为文本指令，其余为 `.uXX` 原始数据并带反汇编注释；已用
+- 源码由 rasm 语法写成：mov 族、jmp/jcc 族、call/ret/syscall 为文本指令，其余为 `.uXX` 原始数据并带反汇编注释；已用
   `./rasm texted/texted.rasm out` 验证与本目录可执行文件逐字节一致。
 - 已验证：插入/删除行、按行列插入/删除字符、显示、文件读写、空文件/尾换行、非法命令与越界行列报错等。
 - 当前状态：`texted/texted` 可直接运行；源文件与二进制均已通过 hex-writer 写入。
+
+## 开发约定
+
+- 每次修改 rasm、增加新的指令/语法支持并汇编出新的 `rasm` 后，必须立即用新支持把
+  `02-rasm/rasm.rasm` 和 `texted/texted.rasm` 中对应的原始字节/旧写法替换为汇编语句，
+  再用新 `rasm` 重新汇编两者并验证输出逐字节一致、自举保持。
+- 汇编语句的注释不要重复指令本身，只写补充说明。
 
 ## 下一步
 
