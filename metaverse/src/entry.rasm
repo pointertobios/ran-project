@@ -6,6 +6,9 @@ alias HIGH_DELTA = 0xffff800000000000
 alias GDT_CODE64 = 0x08
 alias GDT_DATA = 0x10
 
+// 32 位代码
+    .i386
+
 // 符号地址基址即镜像加载地址
     .address IMAGE_BASE
 
@@ -249,6 +252,9 @@ pdpt_high:
 pd_high:
     .u64 0x83  // 2MiB 页，物理地址 0，P|RW|PS
     .u64 res(511)
+
+// 64 位代码
+    .amd64
 
 // 将后续符号地址平移到高 canonical 区域
     .address + HIGH_DELTA
