@@ -1,7 +1,6 @@
 // rld 模块：重定位类型宽度、范围/重叠检查与回填
     .include "defs.rasmh"
 
-    .export check_relocs, resolve_relocs
     .extern die, find_sym
 
 reloc_width: // rdi=重定位类型 -> rax=写入宽度；未知类型报错
@@ -34,6 +33,7 @@ rw_8:
     ret
 
 // ==== 重定位范围与重叠地址检查 ====
+    .export check_relocs
 check_relocs:
     push rbx
     push rbp
@@ -125,6 +125,7 @@ cr_done:
     ret
 
 // ==== 重定位回填 ====
+    .export resolve_relocs
 resolve_relocs:
     push rbx
     push rbp

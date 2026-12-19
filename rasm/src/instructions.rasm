@@ -1,11 +1,11 @@
 // rasm 模块：push/pop/cmp/test/算术/单操作数/移位/imul 指令编码
     .include "defs.rasmh"
 
-    .export act_push, act_pop, act_cmp, act_test, act_alu, act_one, act_shift, act_imul
     .extern die, tok_advance, fits_s8, parse_operand, parse_two_operands
     .extern emit_byte, emit_rex, emit_rex_mem, emit_mem_prefix, emit_prefix66_if_word
     .extern emit_mem_operand, emit_imm_or_fix, reg_need_force8
 
+    .export act_push
 act_push: // 编码 push（寄存器/立即数/内存）
     push r12
     push r13
@@ -146,6 +146,7 @@ push_done:
     pop r12
     ret
 
+    .export act_pop
 act_pop: // 编码 pop（寄存器/内存）
     push r12
     push r13
@@ -262,6 +263,7 @@ pop_done:
     pop r12
     ret
 
+    .export act_cmp
 act_cmp: // 编码 cmp（寄存器/内存/立即数）
     push rbx
     push rbp
@@ -627,6 +629,7 @@ cmp_mif_emit:
     call emit_imm_or_fix
     jmp binop_done
 
+    .export act_test
 act_test: // 编码 test（寄存器/内存/立即数）
     push rbx
     push rbp
@@ -914,6 +917,7 @@ binop_done:
     pop rbp
     pop rbx
     ret
+    .export act_alu
 act_alu: // 编码 add/or/adc/sbb/and/sub/xor
     push rbx
     push rbp
@@ -1334,6 +1338,7 @@ alu_mif_emit:
     call emit_imm_or_fix
     jmp alu_done
 
+    .export act_one
 act_one: // 编码 inc/dec/not/neg/mul/div/idiv
     push rbx
     push rbp
@@ -1456,6 +1461,7 @@ one_mem_modrm:
     call emit_mem_operand
     jmp alu_done
 
+    .export act_shift
 act_shift: // 编码 rol/ror/rcl/rcr/shl/sal/shr/sar
     push rbx
     push rbp
@@ -1606,6 +1612,7 @@ shift_after_modrm:
     call emit_imm_or_fix
     jmp alu_done
 
+    .export act_imul
 act_imul: // 编码 imul（1/2/3 操作数）
     push rbx
     push rbp

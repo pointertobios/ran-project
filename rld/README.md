@@ -31,7 +31,7 @@ ELF64 可执行文件或原始二进制镜像。目标文件格式规范见 [`OB
 
 - `src/rld.rasm`：入口、命令行参数解析与链接流程编排
 - `src/defs.rasmh`：内存布局、对象表字段、ROBJ 常量与重定位类型
-- `src/io.rasm`：对象文件读取与输出写出
+- `src/io.rasm`：基于 `std.io.file` 的对象文件读取与输出封装
 - `src/util.rasm`：范围检查、内存拷贝、字符串长度与名称比较
 - `src/object.rasm`：ROBJ 文件头、镜像区与导出表解析校验
 - `src/symbols.rasm`：符号重名检查、符号解析与入口解析
@@ -41,20 +41,21 @@ ELF64 可执行文件或原始二进制镜像。目标文件格式规范见 [`OB
 
 ## 构建
 
-各模块分别由 `rasm` 汇编为 ROBJ 对象，再由当前 `rld elf` 按下列顺序链接为可执行文件：
+各模块及 `std/src/io/file.rasm` 分别由 `rasm` 汇编为 ROBJ 对象，再由当前 `rld elf` 按下列顺序链接为可执行文件：
 
 ```sh
-./rasm/rasm rld/src/rld.rasm /tmp/rld_main.obj
-./rasm/rasm rld/src/io.rasm /tmp/rld_io.obj
-./rasm/rasm rld/src/util.rasm /tmp/rld_util.obj
-./rasm/rasm rld/src/object.rasm /tmp/rld_object.obj
-./rasm/rasm rld/src/symbols.rasm /tmp/rld_symbols.obj
-./rasm/rasm rld/src/reloc.rasm /tmp/rld_reloc.obj
-./rasm/rasm rld/src/layout.rasm /tmp/rld_layout.obj
-./rasm/rasm rld/src/elf.rasm /tmp/rld_elf.obj
+./rasm/rasm --include-dir std/include rld/src/rld.rasm /tmp/rld_main.obj
+./rasm/rasm --include-dir std/include rld/src/io.rasm /tmp/rld_io.obj
+./rasm/rasm --include-dir std/include rld/src/util.rasm /tmp/rld_util.obj
+./rasm/rasm --include-dir std/include rld/src/object.rasm /tmp/rld_object.obj
+./rasm/rasm --include-dir std/include rld/src/symbols.rasm /tmp/rld_symbols.obj
+./rasm/rasm --include-dir std/include rld/src/reloc.rasm /tmp/rld_reloc.obj
+./rasm/rasm --include-dir std/include rld/src/layout.rasm /tmp/rld_layout.obj
+./rasm/rasm --include-dir std/include rld/src/elf.rasm /tmp/rld_elf.obj
+./rasm/rasm --include-dir std/include std/src/io/file.rasm /tmp/std_io_file.obj
 ./rld/rld elf /tmp/rld.new /tmp/rld_main.obj /tmp/rld_io.obj /tmp/rld_util.obj \
     /tmp/rld_object.obj /tmp/rld_symbols.obj /tmp/rld_reloc.obj /tmp/rld_layout.obj \
-    /tmp/rld_elf.obj
+    /tmp/rld_elf.obj /tmp/std_io_file.obj
 cmp /tmp/rld.new rld/rld
 ```
 

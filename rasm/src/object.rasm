@@ -1,9 +1,9 @@
 // rasm 模块：ROBJ 目标文件生成与符号化表达式解析
     .include "defs.rasmh"
 
-    .export build_object, sx_expr_parse
     .extern die, lex_init, tok_advance, expr_mul_pair, expr_div_pair
 
+    .export build_object
 build_object: // 第二趟：生成 ROBJ 导出表、重定位表与文件头
     push rbx
     push rbp
@@ -425,6 +425,7 @@ srv_no:
     xor eax, eax
     ret
 
+    .export sx_expr_parse
 sx_expr_parse: // 符号化表达式：rax/rdx=常量加数，0x610108 起保存符号信息
     call sx_expr
     ret

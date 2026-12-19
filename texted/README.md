@@ -21,5 +21,8 @@
 ## 构建
 
 ```sh
-./rasm/rasm texted/texted.rasm /tmp/texted.obj && ./rld/rld elf /tmp/texted.new /tmp/texted.obj && cmp /tmp/texted.new texted/texted
+./rasm/rasm std/src/io/file.rasm /tmp/std_io_file.obj
+./rasm/rasm --include-dir std/include texted/texted.rasm /tmp/texted.obj
+./rld/rld elf /tmp/texted.new /tmp/texted.obj /tmp/std_io_file.obj
+cmp /tmp/texted.new texted/texted
 ```

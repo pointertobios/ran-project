@@ -48,6 +48,8 @@ alias OBJ_EXPORT_OFF = 0x610150 // 导出表文件偏移
 alias OBJ_RELOC_OFF = 0x610158  // 重定位表文件偏移
 alias OBJ_STR_OFF = 0x610160    // 字符串表文件偏移
 alias ASM_MODE = 0x610168       // 当前汇编模式：0=amd64，1=i386
+alias INCDIR_COUNT = 0x610440   // --include-dir 路径数量
+alias INCDIR_LIST = 0x610448    // --include-dir 路径指针数组（最多 64 项）
 // 操作数结构
 alias OP1 = 0x610180            // 第一操作数结构
 alias OP2 = 0x610200            // 第二操作数结构

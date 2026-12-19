@@ -6,13 +6,14 @@
 // 目标文件格式见 ../OBJECT_FORMAT.md。
 
     .include "defs.rasmh"
+    .include "io/file.rasmh"
 
-    .export _start, die
     .extern read_file, parse_object, check_dups, check_relocs
     .extern layout_images, copy_images, resolve_relocs, resolve_entry
     .extern write_elf_header, write_all_fd, strlen_c
 
 // ==== 程序入口与命令行处理 ====
+    .export _start
 _start:
     mov rbx, rsp
     mov rax, [rbx]
@@ -155,10 +156,7 @@ skip_elf:
 
 // ==== 写出输出文件 ====
     mov rdi, [S_OUTPATH]
-    mov rsi, 0x241
-    mov rdx, 0x1a4
-    mov rax, 0x2
-    syscall
+    call std.io.file.open_write
     test rax, rax
     js die
     mov rbx, rax
@@ -167,19 +165,18 @@ skip_elf:
     mov rdx, [S_OUTSIZE]
     call write_all_fd
     mov rdi, rbx
-    mov rax, 0x3
-    syscall
+    call std.io.file.close
     xor rdi, rdi
     mov rax, 0x3c
     syscall
 
 // ==== 错误与帮助 ====
+    .export die
 die:
     mov rdi, 0x2
     lea rsi, [rel rld_errmsg]
     mov rdx, 0xb
-    mov rax, 0x1
-    syscall
+    call std.io.file.write_all_fd
     mov rdi, 0x1
     mov rax, 0x3c
     syscall
@@ -188,8 +185,7 @@ usage_exit:
     mov rdi, 0x2
     lea rsi, [rel rld_usage]
     mov rdx, 0x34
-    mov rax, 0x1
-    syscall
+    call std.io.file.write_all_fd
     mov rdi, 0x1
     mov rax, 0x3c
     syscall

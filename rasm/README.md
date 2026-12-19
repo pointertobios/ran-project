@@ -8,7 +8,7 @@
 
 源码位于 `src/`，按模块拆分；直接被汇编的模块使用 `.rasm` 后缀，被 `.include` 的共享定义使用 `.rasmh` 后缀：
 
-- `rasm.rasm`：程序入口、文件/进程 I/O 与错误处理
+- `rasm.rasm`：程序入口、错误处理与基于 `std.io.file` 的文件/进程 I/O 封装
 - `preprocess.rasm`：`.include` 与 `alias` 预处理
 - `front.rasm`：词法 DFA、token 流、符号表、修复与表达式解析
 - `encode.rasm`：字节输出、内存操作数与指令编码器
@@ -24,19 +24,22 @@
 
 ```sh
 for f in rasm preprocess front encode actions parser object directives instructions tables; do
-    ./rasm/rasm "rasm/src/$f.rasm" "/tmp/$f.obj"
+    ./rasm/rasm --include-dir std/include "rasm/src/$f.rasm" "/tmp/$f.obj"
 done
+./rasm/rasm std/src/io/file.rasm /tmp/std_io_file.obj
 ./rld/rld elf rasm/rasm /tmp/rasm.obj /tmp/preprocess.obj /tmp/front.obj /tmp/encode.obj \
     /tmp/actions.obj /tmp/parser.obj /tmp/object.obj /tmp/directives.obj \
-    /tmp/instructions.obj /tmp/tables.obj
+    /tmp/instructions.obj /tmp/tables.obj /tmp/std_io_file.obj
 ```
 
 汇编器用法：
 
 ```sh
-./rasm/rasm <in.rasm> <out.obj>
+./rasm/rasm [--include-dir <dir>]... <in.rasm> <out.obj>
 ```
 
+命令行中的 `--include-dir <dir>` 可多次指定。
+`.include` 相对路径先按当前源码文件所在目录查找，找不到时按 `--include-dir` 的指定顺序搜索外部 include 目录。
 语法或 IO 错误输出 `rasm: error` 并退出 1。
 
 ## 目标文件输出
@@ -63,7 +66,8 @@ done
   - `.str "..."`：转义字符串，支持 C/C++ 转义字符（简单转义、1–3 位八进制、`\x` 十六进制、`\uXXXX` / `\UXXXXXXXX` UTF-8）
   - `.rstr #*"..."#*`：原始字符串，两侧 `#` 数量相同（可为 0），内容原样输出且可跨行
 - 符号与别名：`label:` 程序符号；`.export 符号[,符号...]` 将符号标记为 `GLOBAL`（可在定义前后出现）；`.extern 符号[,符号...]` 声明定义在其他 ROBJ 中的外部符号（不进入导出表；本地定义不得与其同名；重定位符号必须已定义或已声明）；`alias 名称 = 值` 编译期纯文本替换
-- 包含：`.include "<path>"` 在预处理阶段读取目标文件（相对当前正在汇编的源码文件所在目录解析，支持嵌套；以 `/` 开头按绝对路径），并将内容插入指令位置；被包含文件中的 `alias` 也会生效；被包含的共享源码使用 `.rasmh` 后缀以区别直接汇编的 `.rasm` 文件
+  - 符号名可包含 `.`（不能以 `.` 开头，行首 `.` 保留给汇编器指令），可利用 `模块.符号` 的形式实现命名空间
+- 包含：`.include "<path>"` 在预处理阶段读取目标文件（相对路径先按当前正在汇编的源码文件所在目录解析，支持嵌套；以 `/` 开头按绝对路径；相对路径找不到时按 `--include-dir` 指定目录顺序搜索），并将内容插入指令位置；被包含文件中的 `alias` 也会生效；被包含的共享源码使用 `.rasmh` 后缀以区别直接汇编的 `.rasm` 文件
 - 汇编模式：`.i386` / `.amd64` 切换 32/64 位模式（默认 `amd64`）；i386 拒绝 64 位寄存器、REX 专用寄存器、`movabs`、`movsxd`、`syscall`、`sysret`、`cr8`、`qword` 操作数及 `[rip]` / `[rel]`；同一写法按模式生成对应编码（绝对寻址、地址大小前缀、`push` / `pop` 默认宽度、i386 `inc` / `dec` 32 位寄存器短编码等）
 - 数字与表达式：`0x` / `0b` / `0o` / 十进制（支持完整 64 位无符号数）；表达式使用 65 位有符号数求值（符号位 + 64 位无符号位模式），支持 `+ - * /`、括号、一元 `+/-` 与符号替换，溢出或除零报错
 - 指令：

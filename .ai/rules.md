@@ -25,6 +25,11 @@
 - 直接被汇编的源码使用 `.rasm` 后缀；被 `.include` 引入的共享源码使用 `.rasmh` 后缀。
 - 多个 `.rasm` 模块可分别汇编为 `ROBJ` 对象后由 `rld elf` 链接为可执行文件（原始镜像使用 `rld raw`）；共享内存布局、结构与常量放入 `.rasmh` 供各模块 `.include`。
 - 源码中不内嵌 ELF 头模板；可执行文件的 ELF 头由 `rld elf` 生成。
+- `std/src/core`（`std.core`）实现不依赖任何平台和操作系统的库；`std` 下的其余命名空间可以依赖操作系统。
+- 直接依赖指定操作系统的源码必须使用 `.linux.rasm` / `.linux.rasmh` 这类文件后缀；其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
+- `std` 的源码放在 `std/src/`，对外符号的 `.extern` 声明放在 `std/include/`；外部程序可通过 `--include-dir` 指定目录搜索头文件。
+- 所有源码文件必须以换行符结尾。
+- 符号的 `.export` 指令写在对应标签定义紧邻上方，保持可读性。
 
 ## 注释风格
 
@@ -35,4 +40,4 @@
 ## 文档组织
 
 - 项目根目录 `README.md` 只描述项目整体结构、开发流程与约定，不展开子项目内容。
-- 各子项目在自身目录维护 README：`rasm/README.md`、`texted/README.md`、`metaverse/README.md`，分别说明该子项目的用法、支持内容与构建方式。
+- 各子项目在自身目录维护 README：`rasm/README.md`、`texted/README.md`、`metaverse/README.md`、`rld/README.md`、`std/README.md`，分别说明该子项目的用法、支持内容与构建方式。

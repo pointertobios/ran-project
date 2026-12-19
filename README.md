@@ -11,6 +11,7 @@ ranlang 是一个从零开始的自举式 x86-64 工具链项目：不依赖外�
 - `metaverse/`：操作系统内核 `metaverse`，详见 [`metaverse/README.md`](metaverse/README.md)
 - `rld/`：目标文件链接器 `rld` 与 `ROBJ` 目标文件格式，详见 [`rld/README.md`](rld/README.md) 与
   [`rld/OBJECT_FORMAT.md`](rld/OBJECT_FORMAT.md)
+- `std/`：标准库 `std`，详见 [`std/README.md`](std/README.md)
 - `.ai/rules.md`、`AGENTS.md`：开发硬约束、工作流程与汇编代码风格
 
 ## 开发流程
@@ -23,18 +24,19 @@ ranlang 是一个从零开始的自举式 x86-64 工具链项目：不依赖外�
 
 ```sh
 for f in rasm preprocess front encode actions parser object directives instructions tables; do
-    ./rasm/rasm "rasm/src/$f.rasm" "/tmp/$f.obj"
+    ./rasm/rasm --include-dir std/include "rasm/src/$f.rasm" "/tmp/$f.obj"
 done
+./rasm/rasm std/src/io/file.rasm /tmp/std_io_file.obj
 ./rld/rld elf /tmp/rasm.new /tmp/rasm.obj /tmp/preprocess.obj /tmp/front.obj /tmp/encode.obj \
     /tmp/actions.obj /tmp/parser.obj /tmp/object.obj /tmp/directives.obj \
-    /tmp/instructions.obj /tmp/tables.obj && cmp /tmp/rasm.new rasm/rasm
-./rasm/rasm texted/texted.rasm /tmp/texted.obj && ./rld/rld elf /tmp/texted.new /tmp/texted.obj && cmp /tmp/texted.new texted/texted
+    /tmp/instructions.obj /tmp/tables.obj /tmp/std_io_file.obj && cmp /tmp/rasm.new rasm/rasm
+./rasm/rasm --include-dir std/include texted/texted.rasm /tmp/texted.obj && ./rld/rld elf /tmp/texted.new /tmp/texted.obj /tmp/std_io_file.obj && cmp /tmp/texted.new texted/texted
 for f in rld io util object symbols reloc layout elf; do
-    ./rasm/rasm "rld/src/$f.rasm" "/tmp/rld_$f.obj"
+    ./rasm/rasm --include-dir std/include "rld/src/$f.rasm" "/tmp/rld_$f.obj"
 done
 ./rld/rld elf /tmp/rld.new /tmp/rld_rld.obj /tmp/rld_io.obj /tmp/rld_util.obj \
     /tmp/rld_object.obj /tmp/rld_symbols.obj /tmp/rld_reloc.obj /tmp/rld_layout.obj \
-    /tmp/rld_elf.obj && cmp /tmp/rld.new rld/rld
+    /tmp/rld_elf.obj /tmp/std_io_file.obj && cmp /tmp/rld.new rld/rld
 ```
 
 详细开发规则见 [`.ai/rules.md`](.ai/rules.md) 与 [`AGENTS.md`](AGENTS.md)。
@@ -47,6 +49,10 @@ done
   `texted/texted.rasm` 中对应的原始字节/旧写法，再重新汇编并验证逐字节一致与自举保持。
 - 直接被汇编的源码使用 `.rasm` 后缀；被 `.include` 引入的共享源码使用 `.rasmh` 后缀。
 - 源码中不内嵌 ELF 头模板；可执行文件由 `rld elf` 生成，原始镜像由 `rld raw` 生成。
+- 标准库位于 `std/`：源码放在 `std/src/`，对外符号的 `.extern` 声明放在 `std/include/`；`std.core` 为平台无关库；直接依赖操作系统的源码使用 `.linux.rasm` / `.linux.rasmh` 后缀，其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
+- 头文件搜索可通过 `--include-dir <dir>` 多次指定；`.include` 相对路径找不到时按指定顺序搜索这些目录。
+- 所有源码文件必须以换行符结尾。
+- 符号的 `.export` 指令写在对应标签定义紧邻上方。
 - 汇编源码统一 4 空格缩进：标签、注释与 `alias` 顶格，指令与 `.uXX` 数据行缩进 4 空格；
   函数/顶层标签之间及段注释前后空行分隔，局部标签保持紧凑；指令注释只补充说明，不重复指令本身。
 

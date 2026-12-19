@@ -1,10 +1,10 @@
 // rld 模块：符号重名检查、符号解析与入口解析
     .include "defs.rasmh"
 
-    .export check_dups, find_sym, resolve_entry
     .extern die, name_eq
 
 // ==== 符号重名检查 ====
+    .export check_dups
 check_dups:
     push rbx
     push rbp
@@ -167,6 +167,7 @@ cd_done:
     ret
 
 // ==== 符号解析 ====
+    .export find_sym
 find_sym: // rdi=上下文对象索引, rsi=符号名指针, rdx=符号名长度 -> rax=绝对地址
     push rbx
     push rbp
@@ -299,6 +300,7 @@ fs_return:
     ret
 
 // ==== 入口符号解析 ====
+    .export resolve_entry
 resolve_entry:
     mov rdi, 0xffffffffffffffff
     mov rsi, [S_ENTRY_PTR]

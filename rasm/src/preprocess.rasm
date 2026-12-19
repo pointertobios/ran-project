@@ -1,9 +1,9 @@
 // ---- alias 预处理 ----
     .include "defs.rasmh"
 
-    .export preprocess
     .extern die
 
+    .export preprocess
 preprocess: // 初始化预处理状态并展开主源码
     mov qword [0x610028], 0x612000
     mov qword [0x6100e0], 0x0
@@ -558,7 +558,7 @@ pta_fail:
     pop rbp
     pop rbx
     ret
-pp_read_file: // 读取路径 rdi 指向的 NUL 结尾文件到包含文件区，返回 rax=起点、rdx=长度
+pp_read_file: // 读取 rdi 指向的 NUL 结尾路径到包含文件区；成功返回 rax=起点、rdx=长度，打开失败返回 rax=0
     push rbx
     push r12
     push r13
@@ -568,7 +568,7 @@ pp_read_file: // 读取路径 rdi 指向的 NUL 结尾文件到包含文件区�
     mov rax, 0x2
     syscall
     test rax, rax
-    js die
+    js pprf_open_fail
     mov rbx, rax
     mov r12, [0x6103f0]
     mov r13, r12
@@ -595,6 +595,14 @@ pprf_done:
     mov rax, r12
     mov rdx, r13
     sub rdx, r12
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+pprf_open_fail:
+    xor eax, eax
+    xor edx, edx
     pop r14
     pop r13
     pop r12
@@ -783,6 +791,63 @@ ppin_path_built:
     mov [0x610178], r9
     mov rdi, r8
     call pp_read_file
+    test rax, rax
+    jne ppin_inc_ok
+    cmp byte [rbx], 0x2f
+    je die
+    mov r12, 0x0
+ppin_dir_loop:
+    cmp r12, [INCDIR_COUNT]
+    jae die
+    mov rdi, [0x6103e0]
+    mov r8, rdi
+    mov rax, r12
+    shl rax, 0x3
+    add rax, INCDIR_LIST
+    mov rsi, [rax]
+ppin_dir_copy:
+    movzx eax, byte [rsi]
+    test al, al
+    je short ppin_dir_slash
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    jmp short ppin_dir_copy
+ppin_dir_slash:
+    mov al, 0x2f
+    mov [rdi], al
+    inc rdi
+    mov rsi, rbx
+    mov rcx, r15
+ppin_dir_path:
+    test rcx, rcx
+    je short ppin_dir_path_done
+    movzx eax, byte [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp short ppin_dir_path
+ppin_dir_path_done:
+    xor eax, eax
+    mov [rdi], al
+    inc rdi
+    lea rax, [rdi - 0x1]
+    mov r9, rax
+    sub r9, r8
+    mov rcx, 0x820000
+    cmp rdi, rcx
+    ja die
+    mov [0x6103e0], rdi
+    mov [0x610170], r8
+    mov [0x610178], r9
+    mov rdi, r8
+    call pp_read_file
+    test rax, rax
+    jne ppin_inc_ok
+    inc r12
+    jmp ppin_dir_loop
+ppin_inc_ok:
     mov rdi, rax
     mov rsi, rdx
     add rsi, rdi

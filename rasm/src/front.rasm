@@ -1,12 +1,9 @@
 // ---- 自动机前端：词法 DFA + token 流 + 两趟解析 ----
     .include "defs.rasmh"
 
-    .export record_fixup, expr_term, lex_init, fits_s8, expr_parse
-    .export expr_div_pair, next_reg_lookup, cur_reg_lookup, validate_patch
-    .export lookup_cur_table, fixexpr_append_range, define_symbol_cur, tok_advance
-    .export fixexpr_append_char, expr_mul_pair, cur_prefix_value, fits_s32
     .extern die, lookup_reg, char_class, lex_trans, punct_kind, digit_val
 
+    .export lex_init
 lex_init: // 设置词法范围并预读当前/下一个 token
     mov [0x610340], rdi
     mov [0x610348], rsi
@@ -334,6 +331,7 @@ lar_adv:
     inc r9
     jmp short lar_scan
 
+    .export tok_advance
 tok_advance: // 当前 token 结束位置入 LAST_TOK_END，推进到下一 token
     mov rax, [0x610318]
     mov [0x6100a0], rax
@@ -378,9 +376,11 @@ srl_copied:
 srl_no:
     xor rax, rax
     ret
+    .export cur_reg_lookup
 cur_reg_lookup: // 查当前 token 是否为寄存器
     mov rdi, 0x610300
     jmp short slot_reg_lookup
+    .export next_reg_lookup
 next_reg_lookup: // 查下一个 token 是否为寄存器
     mov rdi, 0x610320
     jmp short slot_reg_lookup
@@ -413,6 +413,7 @@ stb_done:
 tok_to_tokbuf: // 把当前 token 转为 TOKBUF/TOKLEN
     mov rdi, 0x610300
     jmp short slot_to_tokbuf
+    .export lookup_cur_table
 lookup_cur_table: // 用当前 WORD token 线性查找 32 字节项表
     cmp qword [0x610300], 0x2
     jne short lct_fail
@@ -451,6 +452,7 @@ lct_next:
 lct_fail:
     xor rax, rax
     ret
+    .export cur_prefix_value
 cur_prefix_value: // 查带空白后继的前缀词并返回 param
     call lookup_cur_table
     test rax, rax
@@ -473,6 +475,7 @@ cpv_ok:
 cpv_none:
     xor rax, rax
     ret
+    .export define_symbol_cur
 define_symbol_cur: // 定义符号（名字与相对文件偏移）
     mov r8, [0x610310]
     mov r9, [0x610318]
@@ -581,6 +584,7 @@ ls_next:
     jmp short ls_loop
 ls_fail:
     jmp die
+    .export record_fixup
 record_fixup: // 记录待回填表达式（位置、源文本、类型、额外长度）
     mov r9, [0x610020]
     test r9, r9
@@ -601,6 +605,7 @@ rf_have:
     mov [r9 + 0x28], rax
     mov [0x610020], r10
     ret
+    .export validate_patch
 validate_patch: // 按修复类型检查 65 位值范围（rdi=低64位，rdx=符号位，rsi=类型）
     cmp rsi, 0x0
     je vp_u8
@@ -698,6 +703,7 @@ vp_s32:
     ret
 vp_ok:
     ret
+    .export fits_s8
 fits_s8: // 65 位值 (rdi=低64位，rdx=符号位) 是否在有符号 8 位范围内
     test rdx, rdx
     jne short fs8_neg
@@ -714,6 +720,7 @@ fs8_neg:
 fs8_no:
     xor rax, rax
     ret
+    .export fits_s32
 fits_s32: // 65 位值是否在有符号 32 位范围内
     test rdx, rdx
     jne short fs32_neg
@@ -765,6 +772,7 @@ kw2:
 kw4:
     mov rax, 0x4
     ret
+    .export fixexpr_append_range
 fixexpr_append_range: // 把表达式源文本复制到 FIXEXPR 缓冲区
     mov rcx, rsi
     sub rcx, rdi
@@ -790,6 +798,7 @@ fe_copy:
 fe_done:
     mov rdx, rcx
     ret
+    .export fixexpr_append_char
 fixexpr_append_char: // 向修复表达式区追加一个字符
     mov rax, [0x610050]
     lea rcx, [rax + 0x1]
@@ -799,6 +808,7 @@ fixexpr_append_char: // 向修复表达式区追加一个字符
     mov [rax], dil
     mov [0x610050], rcx
     ret
+    .export expr_parse
 expr_parse: // 编译期表达式：加减（rax=低64位，rdx=符号位）
     call expr_term
 ep_loop:
@@ -865,6 +875,7 @@ ep_stop_pop:
     pop rax
     ret
 // 编译期表达式：乘除，连续左结合
+    .export expr_term
 expr_term: // 编译期表达式：乘除
     call expr_factor
 et_loop:
@@ -980,6 +991,7 @@ ef_word_resolve:
     xor edx, edx
     ret
 // 65 位有符号乘：(rax,rdx) * (rcx,r8)
+    .export expr_mul_pair
 expr_mul_pair:
     mov r9, rdx
     xor r9, r8
@@ -1013,6 +1025,7 @@ emp_pos:
     xor edx, edx
     ret
 // 65 位有符号除：(rax,rdx) / (rcx,r8)
+    .export expr_div_pair
 expr_div_pair:
     mov r9, rdx
     xor r9, r8

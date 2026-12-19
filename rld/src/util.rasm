@@ -1,9 +1,9 @@
 // rld 模块：范围检查、内存拷贝、字符串长度与名称比较辅助
     .include "defs.rasmh"
 
-    .export check_range, memcpy_rcx, strlen_c, name_eq
     .extern die
 
+    .export check_range
 check_range: // rdi=off, rsi=len, rdx=total；越界调用 die
     cmp rdi, rdx
     ja die
@@ -13,6 +13,7 @@ check_range: // rdi=off, rsi=len, rdx=total；越界调用 die
     ja die
     ret
 
+    .export memcpy_rcx
 memcpy_rcx: // rdi=dst, rsi=src, rcx=len
 mc_qloop:
     cmp rcx, 0x8
@@ -35,6 +36,7 @@ mc_bytes:
 mc_done:
     ret
 
+    .export strlen_c
 strlen_c: // rdi=NUL 结尾字符串 -> rax=长度
     xor rax, rax
     mov rcx, rdi
@@ -47,6 +49,7 @@ sc_loop:
 sc_done:
     ret
 
+    .export name_eq
 name_eq: // rdi=ptr1, rsi=len1, rdx=ptr2, rcx=len2 -> rax=0/1
     cmp rsi, rcx
     jne short ne_no

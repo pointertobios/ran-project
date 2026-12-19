@@ -1,9 +1,9 @@
 // rld 模块：输出布局计算与对象镜像拷贝
     .include "defs.rasmh"
 
-    .export layout_images, copy_images
     .extern die, memcpy_rcx
 
+    .export layout_images
 layout_images:
     push rbx
     push r12
@@ -39,6 +39,7 @@ li_done:
     pop rbx
     ret
 
+    .export copy_images
 copy_images:
     push rbx
     push r12

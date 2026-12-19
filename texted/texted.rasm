@@ -12,6 +12,8 @@
 
 // ==== 机器码（mov 族用 rasm 语句，其余用 .uXX 原始数据；注释为对应指令）====
 
+    .include "io/file.rasmh"
+
     .export _start
 _start:
     mov qword [0x520000], 0x0
@@ -35,22 +37,7 @@ exit0:
     syscall
 
 write_all:
-    test rdx, rdx
-    je short L_write_all_ok
-L_write_all_loop:
-    mov eax, 0x1
-    syscall
-    test rax, rax
-    jle short L_write_all_fail
-    add rsi, rax
-    sub rdx, rax
-    jne short L_write_all_loop
-L_write_all_ok:
-    xor eax, eax
-    ret
-L_write_all_fail:
-    mov rax, -1
-    ret
+    jmp std.io.file.write_all_fd
 
 print_stdout:
     mov edi, 0x1
@@ -67,11 +54,10 @@ read_line:
     mov r8, 0x510000
     xor r9d, r9d
 L_read_line_loop:
-    xor eax, eax
     xor edi, edi
     mov rsi, r8
     mov edx, 0x1
-    syscall
+    call std.io.file.read_fd
     test rax, rax
     js short L_read_line_err
     je short L_read_line_eof
@@ -103,11 +89,10 @@ L_read_line_err:
     ret
 L_read_line_drain:
 L_read_line_toolong:
-    xor eax, eax
     xor edi, edi
     mov rsi, 0x520020
     mov edx, 0x1
-    syscall
+    call std.io.file.read_fd
     test rax, rax
     jle short L_read_line_drain_done
     .u64 0x0a00520020253c80  // cmp BYTE PTR ds:0x520020,0xa
@@ -554,108 +539,23 @@ L_do_delete_line_exit:
     pop rbx
     ret
 
-load_file:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov r12, rdi
-    mov eax, 0x2
-    mov rdi, r12
-    xor esi, esi
-    xor edx, edx
-    syscall
-    test rax, rax
-    js L_load_file_fail
-    mov r13, rax
-    xor r15d, r15d
-L_load_file_read:
-    cmp r15, 0x100000
-    jae short L_load_file_extra
-    mov eax, 0x0
-    mov rdi, r13
-    mov rsi, 0x530000
-    add rsi, r15
+load_file: // rdi=path -> rax=0 或 -1
+    mov rsi, 0x410000
     mov rdx, 0x100000
-    sub rdx, r15
-    syscall
+    call std.io.file.read_file
     test rax, rax
-    js short L_load_file_fail_close
-    je short L_load_file_done_read
-    add r15, rax
-    jmp short L_load_file_read
-L_load_file_extra:
-    mov eax, 0x0
-    mov rdi, r13
-    lea rsi, [rel scratch_byte]
-    mov edx, 0x1
-    syscall
-    test rax, rax
-    js short L_load_file_fail_close
-    jne short L_load_file_fail_close
-L_load_file_done_read:
-    mov eax, 0x3
-    mov rdi, r13
-    syscall
-    mov rdi, 0x530000
-    mov rsi, r15
-    call check_ascii_file
-    test eax, eax
-    je short L_load_file_fail
-    mov rdi, 0x410000
-    mov rsi, 0x530000
-    mov rdx, r15
-    call memcpy_bytes
-    mov qword [0x520000], r15
+    js short L_load_file_fail
+    mov [0x520000], rax
     xor eax, eax
-    jmp short L_load_file_exit
-L_load_file_fail_close:
-    mov eax, 0x3
-    mov rdi, r13
-    syscall
+    ret
 L_load_file_fail:
-    mov eax, 0xffffffff
-L_load_file_exit:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
+    mov rax, -1
     ret
 
-save_file:
-    push rbx
-    push r12
-    push r13
-    mov r12, rdi
-    mov eax, 0x2
-    mov rdi, r12
-    mov esi, 0x241
-    mov edx, 0x1a4
-    syscall
-    test rax, rax
-    js short L_save_file_fail
-    mov r13, rax
-    mov rdi, r13
+save_file: // rdi=path -> rax=0 或 -1
     mov rsi, 0x410000
-    mov rdx, qword [0x520000]
-    call write_all
-    mov ebx, eax
-    mov eax, 0x3
-    mov rdi, r13
-    syscall
-    test ebx, ebx
-    jne short L_save_file_fail
-    xor eax, eax
-    jmp short L_save_file_exit
-L_save_file_fail:
-    mov eax, 0xffffffff
-L_save_file_exit:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+    mov rdx, [0x520000]
+    jmp std.io.file.write_file
 
 do_show:
     push rbx

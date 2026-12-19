@@ -1,8 +1,8 @@
 // rld 模块：ELF64 文件头与程序头写出
     .include "defs.rasmh"
 
-    .export write_elf_header
 
+    .export write_elf_header
 write_elf_header:
     mov rbx, OUTBUF
     mov byte [rbx + 0x0], 0x7f

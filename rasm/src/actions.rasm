@@ -1,13 +1,12 @@
 // rasm 模块：操作数解析辅助与分支/调用/数据指令编码入口
     .include "defs.rasmh"
 
-    .export parse_two_operands, parse_directive_values, act_syscall, act_ret, act_sysret
-    .export act_branch, act_twoop, lookup_reg, act_call, act_cpuid
     .extern die, tok_advance, cur_prefix_value, expr_parse, validate_patch
     .extern record_fixup, fixexpr_append_range
     .extern parse_operand, encode_mov, encode_movzx, encode_movsxd, encode_movabs, encode_lea
     .extern emit_byte, emit_bytes, reg_table, branch_prefix_table
 
+    .export lookup_reg
 lookup_reg: // 寄存器表查找
     lea rsi, [rel reg_table]
 lr_loop:
@@ -39,6 +38,7 @@ lr_next:
 lr_fail:
     xor rax, rax
     ret
+    .export parse_two_operands
 parse_two_operands: // 解析逗号分隔的两个操作数到 OP1/OP2
     mov rdi, 0x610180
     call parse_operand
@@ -69,6 +69,7 @@ cir_no:
     xor rax, rax
     ret
 
+    .export parse_directive_values
 parse_directive_values: // 解析逗号分隔的数据表达式并按宽度输出
     push rbx
     push rbp
@@ -212,6 +213,7 @@ pdv_res_after:
     jmp pdv_sep
 
 // 双操作数指令：解析 OP1/OP2 后按 MNEM 分派编码器
+    .export act_twoop
 act_twoop: // 双操作数指令编码入口
     push r14
     call parse_two_operands
@@ -273,6 +275,7 @@ cte_ok:
     pop rbp
     pop rbx
     ret
+    .export act_branch
 act_branch: // 编码 jmp/jcc，支持 near/short 与修复表
     push rbx
     push rbp
@@ -335,6 +338,7 @@ ab_kind_ok:
     pop rbp
     pop rbx
     ret
+    .export act_call
 act_call: // 编码 call rel32 并记录修复项
     push rbx
     push rbp
@@ -369,6 +373,7 @@ ac_no_prefix:
     pop rbp
     pop rbx
     ret
+    .export act_ret
 act_ret: // 编码 ret 或 ret imm16（符号延后回填）
     push rbx
     push rbp
@@ -434,6 +439,7 @@ ar_done:
     pop rbp
     pop rbx
     ret
+    .export act_syscall
 act_syscall: // 编码 syscall（0F 05）
     cmp qword [0x610168], 0x0
     jne die
@@ -448,6 +454,7 @@ as_emit:
     mov rax, 0x5
     call emit_byte
     ret
+    .export act_sysret
 act_sysret: // 编码 sysret（0F 07）
     cmp qword [0x610168], 0x0
     jne die
@@ -462,6 +469,7 @@ asr_emit:
     mov rax, 0x7
     call emit_byte
     ret
+    .export act_cpuid
 act_cpuid: // 编码 cpuid（0F A2）
     mov rax, [0x610300]
     cmp rax, 0x1

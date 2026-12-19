@@ -1,14 +1,11 @@
 // ---- 字节输出、内存操作数编码与指令编码器 ----
     .include "defs.rasmh"
 
-    .export emit_imm_or_fix, encode_lea, emit_bytes, reg_need_force8
-    .export encode_movzx, emit_rex_mem, emit_mem_prefix, encode_movabs
-    .export parse_operand, emit_rex, emit_prefix66_if_word, emit_mem_operand
-    .export encode_movsxd, encode_mov, emit_byte
     .extern die, tok_advance, lookup_cur_table, cur_reg_lookup, expr_parse, expr_term
     .extern validate_patch, record_fixup, fixexpr_append_range, fixexpr_append_char
     .extern fits_s32, next_reg_lookup, size_prefix_table, special_mem_table
 
+    .export emit_byte
 emit_byte: // 输出单字节
     mov rdi, [0x610000]
     mov rcx, [0x610008]
@@ -18,6 +15,7 @@ emit_byte: // 输出单字节
     inc rdi
     mov [0x610000], rdi
     ret
+    .export emit_bytes
 emit_bytes: // 输出多字节小端值
     mov rdi, [0x610000]
 eb_loop:
@@ -32,6 +30,7 @@ eb_loop:
     jne short eb_loop
     mov [0x610000], rdi
     ret
+    .export emit_rex
 emit_rex: // 按 W/reg/index/base/force 输出 REX 前缀
     push rdi
     mov rax, 0x40
@@ -78,6 +77,7 @@ er_emit:
 er_done:
     pop rdi
     ret
+    .export emit_mem_prefix
 emit_mem_prefix: // 32 位地址模式时输出 0x67 前缀
     cmp qword [rdi + 0x50], 0x2
     jne short emp_done
@@ -108,6 +108,7 @@ edo_sym:
     xor r8, r8
     call record_fixup
     ret
+    .export emit_mem_operand
 emit_mem_operand: // 编码 ModRM/SIB/disp，支持 RIP/rel 与符号位移修复
     push rbx
     push rbp
@@ -308,12 +309,14 @@ emo_done:
     pop rbp
     pop rbx
     ret
+    .export emit_rex_mem
 emit_rex_mem:
     mov r8, rcx
     mov r9, rdx
     mov rdx, [r9 + 0x18]
     mov rcx, [r9 + 0x10]
     jmp emit_rex
+    .export emit_imm_or_fix
 emit_imm_or_fix:
     push rbx
     push rbp
@@ -350,6 +353,7 @@ eif_done:
     pop rbp
     pop rbx
     ret
+    .export reg_need_force8
 reg_need_force8:
     xor rax, rax
     cmp rdi, 0x4
@@ -359,6 +363,7 @@ reg_need_force8:
     mov rax, 0x1
 rnf_done:
     ret
+    .export emit_prefix66_if_word
 emit_prefix66_if_word:
     cmp rdi, 0x2
     jne short ep66_done
@@ -366,6 +371,7 @@ emit_prefix66_if_word:
     call emit_byte
 ep66_done:
     ret
+    .export encode_mov
 encode_mov: // mov 编码
     push rbx
     push rbp
@@ -892,6 +898,7 @@ em_cr_src_ok:
     or rax, 0xc0
     call emit_byte
     jmp em_done
+    .export encode_movzx
 encode_movzx: // movzx/movsx 编码
     push rbx
     push rbp
@@ -1013,6 +1020,7 @@ zx_done:
     pop rbp
     pop rbx
     ret
+    .export encode_movsxd
 encode_movsxd: // movsxd 编码
     push rbx
     push rbp
@@ -1082,6 +1090,7 @@ sxd_done:
     pop rbp
     pop rbx
     ret
+    .export encode_movabs
 encode_movabs: // movabs 编码
     push rbx
     push rbp
@@ -1115,6 +1124,7 @@ encode_movabs: // movabs 编码
     pop rbp
     pop rbx
     ret
+    .export encode_lea
 encode_lea: // lea 编码
     push rbx
     push rbp
@@ -1216,6 +1226,7 @@ check_gpr_mode: // 按当前模式校验 GPR 宽度与编号（rdi=size，rsi=nu
 cgm_ok:
     ret
 
+    .export parse_operand
 parse_operand: // 解析一个操作数（寄存器/内存/表达式）
     push r12
     push r13

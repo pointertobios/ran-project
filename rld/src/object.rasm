@@ -1,9 +1,9 @@
 // rld 模块：ROBJ 目标文件解析与导出符号校验
     .include "defs.rasmh"
 
-    .export parse_object
     .extern die, check_range
 
+    .export parse_object
 parse_object: // rdi=obj_idx, rsi=file_ptr, rdx=file_size
     push rbx
     push rbp

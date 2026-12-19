@@ -1,9 +1,9 @@
 // rasm 模块：汇编器指令解析（.str/.rstr/.address/.align/.export/.extern/.i386/.amd64）
     .include "defs.rasmh"
 
-    .export parse_directive_entry
     .extern die, tok_advance, expr_parse, parse_directive_values, emit_byte, simple_escape_table
 
+    .export parse_directive_entry
 parse_directive_entry: // .str/.rstr/.address/.align/.export/.extern/.i386/.amd64 与数据指令分派
     cmp r14, 0x10
     je parse_str_directive

@@ -8,7 +8,7 @@
 // 支持语法：
 //   .u8/.u16/.u32/.u64 数据定义（值表达式或 res(n) 零保留）；.address [+]<表达式> 设置符号地址（对象模式要求线性，非线性报错）；.align <表达式> 零填充对齐；程序符号 label:；alias 纯文本替换；
 //   .str "..." 转义字符串；.rstr #"..."# 原始字符串（两侧 # 数量相同，可为 0）；.export 符号[,符号...] 导出全局符号；.extern 符号[,符号...] 声明外部符号；
-//   .include "<path>" 预处理时按当前源文件所在目录解析相对路径并插入文件内容（支持嵌套与绝对路径）；
+//   .include "<path>" 预处理时按当前源文件所在目录解析相对路径并插入文件内容（支持嵌套与绝对路径；相对路径找不到时按 --include-dir 指定目录顺序搜索）；
 //   .i386 / .amd64 切换 32/64 位汇编模式（默认 amd64），按模式校验并生成对应机器码；
 //   所有 label: 均进入导出表，.export 仅将对应符号标记为 GLOBAL；未使用 .export 的符号为本对象本地符号；
 //   .extern 声明其他对象定义的外部符号，不进入导出表；本地定义不得与 .extern 同名，重定位符号必须已定义或已声明；
@@ -30,30 +30,101 @@
 //   FIXTAB=0x920000 修复表；FIXEXPR=0xa20000 修复表达式文本区；运行状态位于 0x610000 段。
 
     .include "defs.rasmh"
+    .include "io/file.rasmh"
 
-    .export _start, die
     .extern preprocess, pass1, build_object, lex_init, sx_expr_parse
 
 // ==== 程序入口与文件/进程 I/O ====
-_start: // 程序入口：读入源文件、预处理、两趟解析、写出 ROBJ
+    .export _start
+_start: // 程序入口：解析参数、读入源文件、预处理、两趟解析、写出 ROBJ
     mov rbx, rsp
-    mov rax, [rbx]
-    cmp rax, 0x3
-    jb usage_exit
-    mov rdi, [rbx + 0x10]
-    mov [0x610170], rdi
-    mov rax, rdi
+    mov r13, [rbx]
+    mov qword [INCDIR_COUNT], 0x0
+    mov qword [0x610170], 0x0
+    mov qword [0x610178], 0x0
+    mov qword [0x610010], 0x0
+    mov r12, 0x1
+arg_loop:
+    cmp r12, r13
+    jae arg_done
+    mov rax, r12
+    shl rax, 0x3
+    add rax, rbx
+    mov r14, [rax + 0x8]
+    cmp byte [r14], 0x2d
+    jne arg_positional
+    cmp byte [r14 + 0x1], 0x2d
+    jne usage_exit
+    cmp byte [r14 + 0x2], 0x69
+    jne usage_exit
+    cmp byte [r14 + 0x3], 0x6e
+    jne usage_exit
+    cmp byte [r14 + 0x4], 0x63
+    jne usage_exit
+    cmp byte [r14 + 0x5], 0x6c
+    jne usage_exit
+    cmp byte [r14 + 0x6], 0x75
+    jne usage_exit
+    cmp byte [r14 + 0x7], 0x64
+    jne usage_exit
+    cmp byte [r14 + 0x8], 0x65
+    jne usage_exit
+    cmp byte [r14 + 0x9], 0x2d
+    jne usage_exit
+    cmp byte [r14 + 0xa], 0x64
+    jne usage_exit
+    cmp byte [r14 + 0xb], 0x69
+    jne usage_exit
+    cmp byte [r14 + 0xc], 0x72
+    jne usage_exit
+    cmp byte [r14 + 0xd], 0x0
+    jne usage_exit
+    inc r12
+    cmp r12, r13
+    jae usage_exit
+    mov rax, r12
+    shl rax, 0x3
+    add rax, rbx
+    mov r15, [rax + 0x8]
+    mov rax, [INCDIR_COUNT]
+    cmp rax, 0x40
+    jae usage_exit
+    mov rcx, rax
+    shl rcx, 0x3
+    add rcx, INCDIR_LIST
+    mov [rcx], r15
+    inc rax
+    mov [INCDIR_COUNT], rax
+    inc r12
+    jmp arg_loop
+arg_positional:
+    cmp qword [0x610170], 0x0
+    jne arg_out
+    mov [0x610170], r14
+    mov rax, r14
     xor ecx, ecx
 ip_len_loop:
     cmp byte [rax], 0x0
-    je short ip_len_done
+    je ip_len_done
     inc rax
     inc rcx
     jmp short ip_len_loop
 ip_len_done:
     mov [0x610178], rcx
-    mov rsi, [rbx + 0x18]
-    mov [0x610010], rsi
+    inc r12
+    jmp arg_loop
+arg_out:
+    cmp qword [0x610010], 0x0
+    jne usage_exit
+    mov [0x610010], r14
+    inc r12
+    jmp arg_loop
+arg_done:
+    cmp qword [0x610170], 0x0
+    je usage_exit
+    cmp qword [0x610010], 0x0
+    je usage_exit
+    mov rdi, [0x610170]
     call read_all
     mov rsi, rax
     mov rdi, 0x410000
@@ -73,25 +144,24 @@ ip_len_done:
 usage_exit: // 参数不足：向 stderr 输出 usage 并退出 1
     mov rdi, 0x2
     lea rsi, [rel usage_msg]
-    mov rdx, 0x20
-    mov rax, 0x1
-    syscall
+    mov rdx, 0x39
+    call std.io.file.write_all_fd
     mov rdi, 0x1
     mov rax, 0x3c
     syscall
+    .export die
 die: // 出错：向 stderr 输出错误信息并退出 1
     mov rdi, 0x2
     lea rsi, [rel err_msg]
     mov rdx, 0xc
-    mov rax, 0x1
-    syscall
+    call std.io.file.write_all_fd
     mov rdi, 0x1
     mov rax, 0x3c
     syscall
 err_msg: // 错误信息
     .str "rasm: error\n"
 usage_msg: // 参数用法提示
-    .str "usage: rasm <in.rasm> <out.bin>\n"
+    .str "usage: rasm [--include-dir <dir>]... <in.rasm> <out.obj>\n"
 write_out: // 写出 ROBJ：文件头、镜像、导出表、重定位表与字符串表
     push rbx
     push rbp
@@ -99,10 +169,7 @@ write_out: // 写出 ROBJ：文件头、镜像、导出表、重定位表与字�
     push r13
     push r14
     push r15
-    mov rsi, 0x241
-    mov rdx, 0x1a4
-    mov rax, 0x2
-    syscall
+    call std.io.file.open_write
     test rax, rax
     js die
     mov rbx, rax
@@ -165,8 +232,7 @@ wo_rel_loop:
     jmp wo_rel_loop
 wo_done:
     mov rdi, rbx
-    mov rax, 0x3
-    syscall
+    call std.io.file.close
     pop r15
     pop r14
     pop r13
@@ -174,48 +240,15 @@ wo_done:
     pop rbp
     pop rbx
     ret
-write_all: // 循环 write 直到写完全部字节
-    test rdx, rdx
-    je short wa_done
-    mov rax, 0x1
-    syscall
+write_all: // 写出全部字节；失败退出
+    call std.io.file.write_all_fd
     test rax, rax
     js die
-    add rsi, rax
-    sub rdx, rax
-    jmp short write_all
-wa_done:
     ret
-read_all: // 打开输入文件并循环读入 INBUF
-    push rbx
-    push r12
-    xor rsi, rsi
-    mov rax, 0x2
-    syscall
-    test rax, rax
-    js die
-    mov rbx, rax
-    xor r12, r12
-ra_loop:
-    mov rdi, rbx
+read_all: // 读取输入文件到 INBUF；失败退出
     mov rsi, 0x410000
-    add rsi, r12
     mov rdx, 0x100000
-    sub rdx, r12
-    test rdx, rdx
-    jle die
-    xor rax, rax
-    syscall
+    call std.io.file.read_file
     test rax, rax
     js die
-    je short ra_done
-    add r12, rax
-    jmp short ra_loop
-ra_done:
-    mov rdi, rbx
-    mov rax, 0x3
-    syscall
-    mov rax, r12
-    pop r12
-    pop rbx
     ret

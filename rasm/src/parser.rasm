@@ -1,7 +1,6 @@
 // ---- 语句、行与两趟主循环 ----
     .include "defs.rasmh"
 
-    .export pass1
     .extern die, lex_init, tok_advance, lookup_cur_table, define_symbol_cur
     .extern parse_directive_entry
     .extern act_twoop, act_branch, act_call, act_ret, act_syscall, act_sysret, act_cpuid
@@ -135,6 +134,7 @@ pl_directive:
     jmp parse_directive_entry
 pl_done:
     ret
+    .export pass1
 pass1: // 第一趟：词法/语法解析、输出与修复记录
     push rbx
     push rbp
