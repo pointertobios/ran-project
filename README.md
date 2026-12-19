@@ -10,7 +10,7 @@
 00-hello-world/   手写 ELF64 hello world（文档 + 二进制）
 01-hex-writer/    手写交互式十六进制写入/加载工具（文档 + 二进制）
 02-rasm/          手写汇编器 rasm 的源码 rasm.rasm
-rasm              当前版 rasm 可执行文件（8129 字节，支持符号语法与 mov 族指令）
+rasm              当前版 rasm 可执行文件（8598 字节，支持符号语法与 mov 族指令）
 ```
 
 ## 已完成
@@ -38,7 +38,7 @@ rasm              当前版 rasm 可执行文件（8129 字节，支持符号语
 
 - 文件：`02-rasm/rasm.rasm`（对应的汇编源码）、`rasm`（当前版二进制）。
   原 `rasm.hex.txt` 文本描述已删除。
-- 内容：直接按 x86-64 指令编码手工写出的 8129 字节 ELF64 程序（Linux 系统调用，无 libc，
+- 内容：直接按 x86-64 指令编码手工写出的 8598 字节 ELF64 程序（Linux 系统调用，无 libc，
   除字节数据外全用 64 位寄存器）。当前语言支持：
   - `.u8` / `.u16` / `.u32` / `.u64` 原始数据定义：逗号分隔、`0x` 开头、带完整前导 0 的
     指定位宽小写十六进制（2/4/8/16 位），按小端序输出
@@ -47,6 +47,9 @@ rasm              当前版 rasm 可执行文件（8129 字节，支持符号语
   - mov 族指令（Intel 风格，目的操作数在前）：
     - `mov dst, src`：寄存器/内存 -> 寄存器/立即数/内存；内存<-内存非法，
       内存<-立即数必须带大小前缀
+    - `movabs dst, src`：64 位寄存器 <- 任意 64 位立即数（强制编码为 B8 imm64）
+    - 编码选择：`mov r64, imm` 在有符号 32 位可表示时用 `C7 /0 imm32`，否则用 `B8 imm64`；
+      内存位移在 -128..127 内用 disp8，否则用 disp32
     - `movzx` / `movsx`：16/32/64 位寄存器 <- 8/16 位寄存器或内存
     - `movsxd`：64 位寄存器 <- 32 位寄存器或内存
     - 寄存器：`rax..r15`、`eax..r15d`、`ax..r15w`、`al..r15b`（含 `spl/bpl/sil/dil`；
@@ -71,11 +74,14 @@ rasm              当前版 rasm 可执行文件（8129 字节，支持符号语
   2. 用 `rasm-next` 汇编同一份 `02-rasm/rasm.rasm` 得到 `rasm-next-new`。
   3. `rasm-next` 与 `rasm-next-new` 逐字节对比完全一致，说明含符号语法的新版 rasm 已到达
      自举不动点：能生成与自身完全相同的二进制。
-- 已支持 mov 族指令（Intel 风格）；`02-rasm/rasm.rasm` 已通过 hex-writer 更新为
-  58412 字节（原 .u8 部分保留，新增部分用 .u64/.u32/.u16/.u8 紧凑给出以适应
-  hex-writer 64 KiB 缓冲区上限）。用上一版 rasm 汇编新 rasm.rasm 得到当前 8129 字节
-  的 `./rasm`；新版 rasm 已能自汇编 rasm.rasm 得到与自身逐字节相同的二进制。
-- 当前状态：根目录 `./rasm` 为 8129 字节可执行文件（含符号语法与 mov 族指令）；
+- rasm 的 mov 编码已补齐与手工版本的兼容性：新增 `movabs`（强制 B8 imm64），
+  `mov r64, imm` 在 signed32 可表示时选 C7 imm32、否则 B8 imm64，内存位移优先 disp8。
+- 已通过 hex-writer 把 `02-rasm/rasm.rasm` 中的 mov 族机器码替换为真正的汇编语句
+  （共 481 条 mov/movzx/movsx/movsxd/movabs），其余非 mov 指令仍以
+  `.u64/.u32/.u16/.u8` 紧凑给出（源码 55482 字节，适应 hex-writer 64 KiB 缓冲区）。
+- 用 `./rasm` 汇编新 `rasm.rasm` 得到的输出与 `./rasm` 逐字节相同（8598 字节），
+  自举不动点保持。
+- 当前状态：根目录 `./rasm` 为 8598 字节可执行文件（含符号语法与 mov 族指令）；
   `02-rasm/` 只保留源码 `rasm.rasm`；中间产物已清理。
 
 ## 下一步
