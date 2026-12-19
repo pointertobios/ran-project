@@ -48,7 +48,7 @@ main_loop:
 
 exit0:
     mov eax, 0x3c
-    .u16 0xff31  // xor edi,edi
+    xor edi, edi
     syscall
 
 write_all:
@@ -59,11 +59,11 @@ L_write_all_loop:
     syscall
     test rax, rax
     jle short L_write_all_fail
-    .u8 0x48, 0x01, 0xc6  // add rsi,rax
-    .u8 0x48, 0x29, 0xc2  // sub rdx,rax
+    add rsi, rax
+    sub rdx, rax
     jne short L_write_all_loop
 L_write_all_ok:
-    .u16 0xc031  // xor eax,eax
+    xor eax, eax
     ret
 L_write_all_fail:
     mov rax, 0xffffffffffffffff
@@ -82,10 +82,10 @@ print_err:
 
 read_line:
     mov r8, 0x510000
-    .u8 0x45, 0x31, 0xc9  // xor r9d,r9d
+    xor r9d, r9d
 L_read_line_loop:
-    .u16 0xc031  // xor eax,eax
-    .u16 0xff31  // xor edi,edi
+    xor eax, eax
+    xor edi, edi
     mov rsi, r8
     mov edx, 0x1
     syscall
@@ -96,16 +96,16 @@ L_read_line_loop:
     je short L_read_line_nl
     cmp r9, 0xffff
     jae short L_read_line_drain
-    .u8 0x49, 0xff, 0xc0  // inc r8
-    .u8 0x49, 0xff, 0xc1  // inc r9
+    inc r8
+    inc r9
     jmp short L_read_line_loop
 L_read_line_nl:
     test r9, r9
     je short L_read_line_ret
     cmp byte [r8 - 0x1], 0xd
     jne short L_read_line_ret
-    .u8 0x49, 0xff, 0xc8  // dec r8
-    .u8 0x49, 0xff, 0xc9  // dec r9
+    dec r8
+    dec r9
 L_read_line_ret:
     mov byte [r9 + 0x510000], 0x0
     mov rax, r9
@@ -120,8 +120,8 @@ L_read_line_err:
     ret
 L_read_line_drain:
 L_read_line_toolong:
-    .u16 0xc031  // xor eax,eax
-    .u16 0xff31  // xor edi,edi
+    xor eax, eax
+    xor edi, edi
     mov rsi, 0x520020
     mov edx, 0x1
     syscall
@@ -143,28 +143,28 @@ skip_ws:
     je short L_skip_ws_inc
     ret
 L_skip_ws_inc:
-    .u8 0x49, 0xff, 0xc4  // inc r12
+    inc r12
     jmp short skip_ws
 L_skip_ws_done:
     ret
 
 parse_uint:
-    .u8 0x45, 0x31, 0xc0  // xor r8d,r8d
-    .u8 0x45, 0x31, 0xc9  // xor r9d,r9d
+    xor r8d, r8d
+    xor r9d, r9d
 L_parse_uint_loop:
     cmp r12, r13
     jae short L_parse_uint_done
     movzx eax, byte [r12]
-    .u8 0x83, 0xe8, 0x30  // sub eax,0x30
+    sub eax, 0x30
     cmp eax, 0x9
     ja short L_parse_uint_done
-    .u32 0x0ac06b4d  // imul r8,r8,0xa
-    .u8 0x49, 0x01, 0xc0  // add r8,rax
+    imul r8, r8, 0xa
+    add r8, rax
     mov eax, 0xffffffff
     cmp r8, rax
     ja short L_parse_uint_fail
-    .u8 0x41, 0xff, 0xc1  // inc r9d
-    .u8 0x49, 0xff, 0xc4  // inc r12
+    inc r9d
+    inc r12
     jmp short L_parse_uint_loop
 L_parse_uint_done:
     test r9d, r9d
@@ -173,7 +173,7 @@ L_parse_uint_done:
     mov edx, 0x1
     ret
 L_parse_uint_fail:
-    .u16 0xd231  // xor edx,edx
+    xor edx, edx
     ret
 
 check_ascii_file:
@@ -188,7 +188,7 @@ find_line:
     jb short L_find_line_fail
     mov r8, 0x410000
     mov r9, qword [0x520000]
-    .u8 0x4d, 0x01, 0xc1  // add r9,r8
+    add r9, r8
     mov ecx, 0x1
     cmp rdi, 0x1
     je short L_find_line_found
@@ -197,11 +197,11 @@ L_find_line_loop:
     jae short L_find_line_fail
     cmp byte [r8], 0xa
     je short L_find_line_newline
-    .u8 0x49, 0xff, 0xc0  // inc r8
+    inc r8
     jmp short L_find_line_loop
 L_find_line_newline:
-    .u8 0x49, 0xff, 0xc0  // inc r8
-    .u16 0xc1ff  // inc ecx
+    inc r8
+    inc ecx
     cmp rcx, rdi
     je short L_find_line_found
     jmp short L_find_line_loop
@@ -213,28 +213,28 @@ L_find_line_scan:
     jae short L_find_line_ok
     cmp byte [rdx], 0xa
     je short L_find_line_ok
-    .u8 0x48, 0xff, 0xc2  // inc rdx
+    inc rdx
     jmp short L_find_line_scan
 L_find_line_ok:
     ret
 L_find_line_fail:
-    .u16 0xc031  // xor eax,eax
-    .u16 0xd231  // xor edx,edx
+    xor eax, eax
+    xor edx, edx
     ret
 
 count_lines:
     mov r8, 0x410000
     mov r9, qword [0x520000]
-    .u8 0x4d, 0x01, 0xc1  // add r9,r8
+    add r9, r8
     mov eax, 0x1
 L_count_lines_loop:
     cmp r8, r9
     jae short L_count_lines_done
     cmp byte [r8], 0xa
     jne short L_count_lines_next
-    .u16 0xc0ff  // inc eax
+    inc eax
 L_count_lines_next:
-    .u8 0x49, 0xff, 0xc0  // inc r8
+    inc r8
     jmp short L_count_lines_loop
 L_count_lines_done:
     ret
@@ -242,18 +242,18 @@ L_count_lines_done:
 insert_bytes:
     mov r8, qword [0x520000]
     mov r9, r8
-    .u8 0x49, 0x01, 0xd1  // add r9,rdx
+    add r9, rdx
     cmp r9, 0x100000
     ja short L_insert_bytes_fail
     mov r10, 0x410000
-    .u8 0x4d, 0x01, 0xc2  // add r10,r8
+    add r10, r8
     mov r11, r10
-    .u8 0x49, 0x01, 0xd3  // add r11,rdx
+    add r11, rdx
 L_insert_bytes_shift:
     cmp r10, rdi
     jbe short L_insert_bytes_shift_done
-    .u8 0x49, 0xff, 0xca  // dec r10
-    .u8 0x49, 0xff, 0xcb  // dec r11
+    dec r10
+    dec r11
     mov al, byte [r10]
     mov byte [r11], al
     jmp short L_insert_bytes_shift
@@ -266,13 +266,13 @@ L_insert_bytes_copy:
     je short L_insert_bytes_copy_done
     mov al, byte [r9]
     mov byte [r8], al
-    .u8 0x49, 0xff, 0xc0  // inc r8
-    .u8 0x49, 0xff, 0xc1  // inc r9
-    .u8 0x48, 0xff, 0xc9  // dec rcx
+    inc r8
+    inc r9
+    dec rcx
     jmp short L_insert_bytes_copy
 L_insert_bytes_copy_done:
     .u64 0x0052000025140148  // add QWORD PTR ds:0x520000,rdx
-    .u16 0xc031  // xor eax,eax
+    xor eax, eax
     ret
 L_insert_bytes_fail:
     mov eax, 0xffffffff
@@ -281,20 +281,20 @@ L_insert_bytes_fail:
 delete_bytes:
     mov r8, qword [0x520000]
     mov r9, 0x410000
-    .u8 0x4d, 0x01, 0xc1  // add r9,r8
+    add r9, r8
     mov r10, rdi
     mov r11, rdi
-    .u8 0x49, 0x01, 0xf3  // add r11,rsi
+    add r11, rsi
 L_delete_bytes_loop:
     cmp r11, r9
     jae short L_delete_bytes_done
     mov al, byte [r11]
     mov byte [r10], al
-    .u8 0x49, 0xff, 0xc2  // inc r10
-    .u8 0x49, 0xff, 0xc3  // inc r11
+    inc r10
+    inc r11
     jmp short L_delete_bytes_loop
 L_delete_bytes_done:
-    .u8 0x49, 0x29, 0xf0  // sub r8,rsi
+    sub r8, rsi
     mov qword [0x520000], r8
     ret
 
@@ -305,37 +305,37 @@ L_memcpy_bytes_loop:
     je short L_memcpy_bytes_done
     mov al, byte [rsi]
     mov byte [rdi], al
-    .u8 0x48, 0xff, 0xc6  // inc rsi
-    .u8 0x48, 0xff, 0xc7  // inc rdi
-    .u8 0x48, 0xff, 0xc9  // dec rcx
+    inc rsi
+    inc rdi
+    dec rcx
     jmp short L_memcpy_bytes_loop
 L_memcpy_bytes_done:
     ret
 
 print_uint:
-    .u32 0x20ec8348  // sub rsp,0x20
+    sub rsp, 0x20
     mov rax, rdi
     lea r9, [rsp + 0x1f]
     mov r10d, 0xa
     test rax, rax
     jne short L_print_uint_loop
-    .u8 0x49, 0xff, 0xc9  // dec r9
+    dec r9
     mov byte [r9], 0x30
     jmp short L_print_uint_out
 L_print_uint_loop:
-    .u16 0xd231  // xor edx,edx
-    .u8 0x49, 0xf7, 0xf2  // div r10
-    .u8 0x80, 0xc2, 0x30  // add dl,0x30
-    .u8 0x49, 0xff, 0xc9  // dec r9
+    xor edx, edx
+    div r10
+    add dl, 0x30
+    dec r9
     mov byte [r9], dl
     test rax, rax
     jne short L_print_uint_loop
 L_print_uint_out:
     lea rdx, [rsp + 0x1f]
-    .u8 0x4c, 0x29, 0xca  // sub rdx,r9
+    sub rdx, r9
     mov rsi, r9
     call print_stdout
-    .u32 0x20c48348  // add rsp,0x20
+    add rsp, 0x20
     ret
 
 do_insert_line:
@@ -373,7 +373,7 @@ L_do_insert_line_empty_after1:
     test eax, eax
     jne L_do_insert_line_fail
     mov rdi, 0x410000
-    .u8 0x48, 0xff, 0xc7  // inc rdi
+    inc rdi
     mov rsi, r13
     mov rdx, r14
     call insert_bytes
@@ -414,13 +414,13 @@ L_do_insert_line_before_existing:
     test eax, eax
     jne short L_do_insert_line_fail
     mov rdi, rbx
-    .u8 0x4c, 0x01, 0xf7  // add rdi,r14
+    add rdi, r14
     lea rsi, [rel nl_char]
     mov edx, 0x1
     call insert_bytes
     jmp short L_do_insert_line_ret
 L_do_insert_line_ret:
-    .u16 0xc031  // xor eax,eax
+    xor eax, eax
     jmp short L_do_insert_line_exit
 L_do_insert_line_fail:
     mov eax, 0xffffffff
@@ -451,21 +451,21 @@ do_insert_text:
     test rax, rax
     je short L_do_insert_text_fail
     mov rbx, rdx
-    .u8 0x48, 0x29, 0xc3  // sub rbx,rax
+    sub rbx, rax
     cmp r13, 0x1
     jb short L_do_insert_text_fail
     mov rcx, r13
-    .u8 0x48, 0xff, 0xc9  // dec rcx
+    dec rcx
     cmp rcx, rbx
     ja short L_do_insert_text_fail
     mov rdi, rax
-    .u8 0x48, 0x01, 0xcf  // add rdi,rcx
+    add rdi, rcx
     mov rsi, r14
     mov rdx, r15
     call insert_bytes
     jmp short L_do_insert_text_ret
 L_do_insert_text_ret:
-    .u16 0xc031  // xor eax,eax
+    xor eax, eax
     jmp short L_do_insert_text_exit
 L_do_insert_text_fail:
     mov eax, 0xffffffff
@@ -492,24 +492,24 @@ do_delete_chars:
     test rax, rax
     je short L_do_delete_chars_fail
     mov rbx, rdx
-    .u8 0x48, 0x29, 0xc3  // sub rbx,rax
+    sub rbx, rax
     cmp r13, 0x1
     jb short L_do_delete_chars_fail
     cmp r13, rbx
     ja short L_do_delete_chars_fail
     mov rcx, rbx
-    .u8 0x4c, 0x29, 0xe9  // sub rcx,r13
-    .u8 0x48, 0xff, 0xc1  // inc rcx
+    sub rcx, r13
+    inc rcx
     cmp r14, rcx
     ja short L_do_delete_chars_fail
     mov rdi, rax
-    .u8 0x4c, 0x01, 0xef  // add rdi,r13
-    .u8 0x48, 0xff, 0xcf  // dec rdi
+    add rdi, r13
+    dec rdi
     mov rsi, r14
     call delete_bytes
     jmp short L_do_delete_chars_ret
 L_do_delete_chars_ret:
-    .u16 0xc031  // xor eax,eax
+    xor eax, eax
     jmp short L_do_delete_chars_exit
 L_do_delete_chars_fail:
     mov eax, 0xffffffff
@@ -547,20 +547,20 @@ L_do_delete_line_more:
     jae short L_do_delete_line_last
     mov rdi, r13
     mov rsi, r14
-    .u8 0x4c, 0x29, 0xee  // sub rsi,r13
-    .u8 0x48, 0xff, 0xc6  // inc rsi
+    sub rsi, r13
+    inc rsi
     call delete_bytes
     jmp short L_do_delete_line_ret
 L_do_delete_line_last:
     mov rdi, r13
-    .u8 0x48, 0xff, 0xcf  // dec rdi
+    dec rdi
     mov rsi, r14
-    .u8 0x4c, 0x29, 0xee  // sub rsi,r13
-    .u8 0x48, 0xff, 0xc6  // inc rsi
+    sub rsi, r13
+    inc rsi
     call delete_bytes
     jmp short L_do_delete_line_ret
 L_do_delete_line_ret:
-    .u16 0xc031  // xor eax,eax
+    xor eax, eax
     jmp short L_do_delete_line_exit
 L_do_delete_line_fail:
     mov eax, 0xffffffff
@@ -580,27 +580,27 @@ load_file:
     mov r12, rdi
     mov eax, 0x2
     mov rdi, r12
-    .u16 0xf631  // xor esi,esi
-    .u16 0xd231  // xor edx,edx
+    xor esi, esi
+    xor edx, edx
     syscall
     test rax, rax
     js L_load_file_fail
     mov r13, rax
-    .u8 0x45, 0x31, 0xff  // xor r15d,r15d
+    xor r15d, r15d
 L_load_file_read:
     cmp r15, 0x100000
     jae short L_load_file_extra
     mov eax, 0x0
     mov rdi, r13
     mov rsi, 0x530000
-    .u8 0x4c, 0x01, 0xfe  // add rsi,r15
+    add rsi, r15
     mov rdx, 0x100000
-    .u8 0x4c, 0x29, 0xfa  // sub rdx,r15
+    sub rdx, r15
     syscall
     test rax, rax
     js short L_load_file_fail_close
     je short L_load_file_done_read
-    .u8 0x49, 0x01, 0xc7  // add r15,rax
+    add r15, rax
     jmp short L_load_file_read
 L_load_file_extra:
     mov eax, 0x0
@@ -625,7 +625,7 @@ L_load_file_done_read:
     mov rdx, r15
     call memcpy_bytes
     mov qword [0x520000], r15
-    .u16 0xc031  // xor eax,eax
+    xor eax, eax
     jmp short L_load_file_exit
 L_load_file_fail_close:
     mov eax, 0x3
@@ -664,7 +664,7 @@ save_file:
     syscall
     test ebx, ebx
     jne short L_save_file_fail
-    .u16 0xc031  // xor eax,eax
+    xor eax, eax
     jmp short L_save_file_exit
 L_save_file_fail:
     mov eax, 0xffffffff
@@ -697,12 +697,12 @@ L_do_show_loop:
     call print_stdout
     mov rsi, r14
     mov rdx, r15
-    .u8 0x4c, 0x29, 0xf2  // sub rdx,r14
+    sub rdx, r14
     call print_stdout
     lea rsi, [rel nl_char]
     mov edx, 0x1
     call print_stdout
-    .u8 0x49, 0xff, 0xc4  // inc r12
+    inc r12
     jmp short L_do_show_loop
 L_do_show_done:
     pop r15
@@ -725,11 +725,11 @@ handle_line:
     jae L_handle_line_done
     cmp byte [r12], 0x23
     jne L_handle_line_err
-    .u8 0x49, 0xff, 0xc4  // inc r12
+    inc r12
     cmp r12, r13
     jae L_handle_line_err
     movzx eax, byte [r12]
-    .u8 0x49, 0xff, 0xc4  // inc r12
+    inc r12
     cmp al, 0x71
     je short L_handle_line_cmd_q
     cmp al, 0x68
@@ -754,7 +754,7 @@ L_handle_line_cmd_q:
     cmp r12, r13
     jb L_handle_line_err
     mov eax, 0x3c
-    .u16 0xff31  // xor edi,edi
+    xor edi, edi
     syscall
 L_handle_line_cmd_h:
     call skip_ws
@@ -785,7 +785,7 @@ L_handle_line_trim_l:
     je short L_handle_line_trim_l_dec
     jmp short L_handle_line_call_l
 L_handle_line_trim_l_dec:
-    .u8 0x49, 0xff, 0xce  // dec r14
+    dec r14
     jmp short L_handle_line_trim_l
 L_handle_line_call_l:
     mov byte [r14], 0x0
@@ -809,7 +809,7 @@ L_handle_line_trim_w:
     je short L_handle_line_trim_w_dec
     jmp short L_handle_line_call_w
 L_handle_line_trim_w_dec:
-    .u8 0x49, 0xff, 0xce  // dec r14
+    dec r14
     jmp short L_handle_line_trim_w
 L_handle_line_call_w:
     mov byte [r14], 0x0
@@ -833,17 +833,17 @@ L_handle_line_cmd_i:
     je short L_handle_line_i_sep
     jmp L_handle_line_err
 L_handle_line_i_sep:
-    .u8 0x49, 0xff, 0xc4  // inc r12
+    inc r12
     mov rdi, r12
     mov rsi, r13
-    .u8 0x4c, 0x29, 0xe6  // sub rsi,r12
+    sub rsi, r12
     call check_ascii_file
     test eax, eax
     je L_handle_line_err
     mov rdi, r14
     mov rsi, r12
     mov rdx, r13
-    .u8 0x4c, 0x29, 0xe2  // sub rdx,r12
+    sub rdx, r12
     call do_insert_line
     test eax, eax
     jne L_handle_line_err
@@ -851,7 +851,7 @@ L_handle_line_i_sep:
 L_handle_line_i_empty:
     mov rdi, r14
     mov rsi, r12
-    .u16 0xd231  // xor edx,edx
+    xor edx, edx
     call do_insert_line
     test eax, eax
     jne L_handle_line_err
@@ -885,10 +885,10 @@ L_handle_line_a_ws1:
     je short L_handle_line_a_sep
     jmp L_handle_line_err
 L_handle_line_a_sep:
-    .u8 0x49, 0xff, 0xc4  // inc r12
+    inc r12
     mov rdi, r12
     mov rsi, r13
-    .u8 0x4c, 0x29, 0xe6  // sub rsi,r12
+    sub rsi, r12
     call check_ascii_file
     test eax, eax
     je L_handle_line_err
@@ -896,7 +896,7 @@ L_handle_line_a_sep:
     mov rsi, r15
     mov rdx, r12
     mov rcx, r13
-    .u8 0x4c, 0x29, 0xe1  // sub rcx,r12
+    sub rcx, r12
     call do_insert_text
     test eax, eax
     jne L_handle_line_err
@@ -905,7 +905,7 @@ L_handle_line_a_empty:
     mov rdi, r14
     mov rsi, r15
     mov rdx, r12
-    .u16 0xc931  // xor ecx,ecx
+    xor ecx, ecx
     call do_insert_text
     test eax, eax
     jne L_handle_line_err

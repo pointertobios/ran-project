@@ -31,18 +31,21 @@ ranlang 是一个从零开始的自举式工具链项目：不依赖外部汇编
 
 ## rasm 当前支持
 
-`rasm` 为 20742 字节的无 libc ELF64 可执行文件，语法概览：
+`rasm` 为 25127 字节的无 libc ELF64 可执行文件，语法概览：
 
 - 数据定义：`.u8` / `.u16` / `.u32` / `.u64` 原始数据；值按位宽小端输出，支持表达式与符号修复
 - 字符串：
   - `.str "..."`：转义字符串，支持 C/C++ 转义字符（简单转义、1–3 位八进制、`\x` 十六进制、`\uXXXX` / `\UXXXXXXXX` UTF-8）
-  - `.rstr #*"... "#*`：原始字符串，两侧 `#` 数量相同（可为 0），内容原样输出且可跨行
+  - `.rstr #*"..."#*`：原始字符串，两侧 `#` 数量相同（可为 0），内容原样输出且可跨行
 - 符号与别名：`label:` 程序符号；`alias 名称 = 值` 编译期纯文本替换
 - 数字与表达式：`0x` / `0b` / `0o` / 十进制，支持 `+ - * /`、括号、一元 `+/-` 与符号替换
 - 指令：
   - `mov`、`movabs`、`movzx`、`movsx`、`movsxd`、`lea`
   - `push`、`pop`
   - `cmp`、`test`
+  - `add`、`adc`、`sub`、`sbb`、`and`、`or`、`xor`
+  - `inc`、`dec`、`neg`、`not`、`mul`、`imul`、`div`、`idiv`
+  - `rol`、`ror`、`rcl`、`rcr`、`shl`、`sal`、`shr`、`sar`
   - `jmp`、全部 `jcc` 助记符（支持 `short` / `near`）
   - `call`、`ret`、`syscall`、`sysret`
 - 操作数：
