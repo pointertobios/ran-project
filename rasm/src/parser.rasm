@@ -1,7 +1,7 @@
 // ---- 语句、行与两趟主循环 ----
     .include "defs.rasmh"
 
-    .extern die, lex_init, tok_advance, lookup_cur_table, define_symbol_cur
+    .extern die, lex_init, tok_advance, lookup_cur_table, define_symbol_cur, dyn_init
     .extern parse_directive_entry
     .extern act_twoop, act_branch, act_call, act_ret, act_syscall, act_sysret, act_cpuid
     .extern act_push, act_pop, act_cmp, act_test, act_alu, act_one, act_imul, act_shift
@@ -142,10 +142,22 @@ pass1: // 第一趟：词法/语法解析、输出与修复记录
     push r13
     push r14
     push r15
+    mov r12, rdi
+    mov r13, rsi
     mov qword [0x610168], 0x0
-    mov qword [0x610100], 0x613000
-    mov qword [0x610050], 0xa20000
     mov qword [0x6100f0], 0x0
+    mov rdi, SYM_DESC
+    call dyn_init
+    mov rdi, FIX_DESC
+    call dyn_init
+    mov rdi, FIXEXPR_DESC
+    call dyn_init
+    mov rdi, EXPTAB_DESC
+    call dyn_init
+    mov rdi, TOK_DESC
+    call dyn_init
+    mov rdi, r12
+    mov rsi, r13
     call lex_init
 // 逐 token 解析；换行结束当前行，EOF 结束第一趟
 p1_loop:

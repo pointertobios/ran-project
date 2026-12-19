@@ -4,7 +4,7 @@
     .include "std/mem/fill.rasmh"
     .include "std/unicode.rasmh"
 
-    .extern die, tok_advance, expr_parse, parse_directive_values, emit_byte, simple_escape_table
+    .extern die, tok_advance, expr_parse, parse_directive_values, emit_byte, simple_escape_table, dyn_reserve
 
     .export parse_directive_entry
 parse_directive_entry: // .str/.rstr/.address/.align/.export/.extern/.i386/.amd64 与数据指令分派
@@ -192,17 +192,27 @@ hv_bad:
     mov eax, 0x10
     ret
 emit_utf8: // 将 rax 码点编码为 UTF-8 字节
-    mov rdi, rax
-    mov rsi, [0x610000]
-    mov rdx, [0x610008]
+{
+    alias EU_CP = rsp
+    alias EU_DST = rsp + 0x8
+    sub rsp, 0x10
+    mov [EU_CP], rax
+    mov rdi, OUT_DESC
+    mov rsi, 0x4
+    call dyn_reserve
+    mov rsi, rax
+    mov [EU_DST], rax
+    mov rdi, [EU_CP]
+    mov rdx, [OUT_DESC + BUF_CAP]
     sub rdx, rsi
     call std.unicode.encode_utf8
     test rax, rax
     js die
-    mov rdx, [0x610000]
-    add rdx, rax
-    mov [0x610000], rdx
+    add rax, [EU_DST]
+    mov [OUT_DESC + BUF_END], rax
+    add rsp, 0x10
     ret
+}
 
 // .rstr：输出 #*"..."#* 定界符内的原始字节
 parse_rstr_directive:
@@ -292,8 +302,8 @@ pad_expr:
     cmp rax, 0x0
     jne die
 pad_args_ok:
-    mov rcx, [0x610000]
-    sub rcx, 0x510000
+    mov rcx, [OUT_DESC + BUF_END]
+    sub rcx, [OUT_DESC + BUF_BASE]
     test r12, r12
     je short pad_abs
     mov rax, [0x6100f0]
@@ -344,11 +354,11 @@ pex_next:
     je die
     cmp r13, 0xff
     ja die
-    mov rdi, [0x610100]
-    lea rax, [rdi + r13 + 0x2]
-    mov rcx, 0x620000
-    cmp rax, rcx
-    ja die
+    mov rdi, EXPTAB_DESC
+    mov rsi, r13
+    add rsi, 0x2
+    call dyn_reserve
+    mov rdi, rax
     mov rax, r13
     mov [rdi], al
     xor eax, eax
@@ -358,14 +368,14 @@ pex_next:
 pex_flag_ok:
     mov [rdi + 0x1], al
     add rdi, 0x2
+    mov r15, rdi
+    add r15, r13
     mov rdx, r13
     mov rsi, r12
-    mov r15, rdi
-    add r15, rdx
     call std.mem.copy
     mov rdi, r15
 pex_copied:
-    mov [0x610100], rdi
+    mov [EXPTAB_DESC + BUF_END], rdi
     call tok_advance
     mov rax, [0x610300]
     cmp rax, 0x5
@@ -406,8 +416,8 @@ parse_align_directive:
     cmp rax, 0x0
     jne die
 pal_args_ok:
-    mov rax, [0x610000]
-    sub rax, 0x510000
+    mov rax, [OUT_DESC + BUF_END]
+    sub rax, [OUT_DESC + BUF_BASE]
     add rax, [0x6100f0]
     xor rdx, rdx
     div r12
@@ -415,19 +425,16 @@ pal_args_ok:
     sub r13, rdx
     test rdx, rdx
     je short pal_done
-    mov rax, r13
-    mov rdi, [0x610000]
-    add rdi, rax
-    jc die
-    cmp rdi, [0x610008]
-    ja die
-    mov rdi, [0x610000]
+    mov rdi, OUT_DESC
+    mov rsi, r13
+    call dyn_reserve
+    mov rdi, rax
     mov rsi, r13
     xor edx, edx
     call std.mem.fill
-    mov rax, [0x610000]
+    mov rax, [OUT_DESC + BUF_END]
     add rax, r13
-    mov [0x610000], rax
+    mov [OUT_DESC + BUF_END], rax
 pal_done:
     pop r13
     pop r12

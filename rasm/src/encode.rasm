@@ -5,31 +5,60 @@
     .extern validate_patch, record_fixup, fixexpr_append_range, fixexpr_append_char
     .extern fits_s32, next_reg_lookup, size_prefix_table, special_mem_table
 
+    .extern dyn_reserve
     .export emit_byte
 emit_byte: // 输出单字节
-    mov rdi, [0x610000]
-    mov rcx, [0x610008]
-    cmp rdi, rcx
-    jae die
-    mov [rdi], al
-    inc rdi
-    mov [0x610000], rdi
+{
+    alias EB_BYTE = rsp
+    mov rcx, [OUT_DESC + BUF_END]
+    cmp rcx, [OUT_DESC + BUF_CAP]
+    jb short eb_room
+    sub rsp, 0x8
+    mov [EB_BYTE], rax
+    mov rdi, OUT_DESC
+    mov rsi, 0x1
+    call dyn_reserve
+    mov rcx, rax
+    mov rax, [EB_BYTE]
+    mov [rcx], al
+    inc rcx
+    mov [OUT_DESC + BUF_END], rcx
+    add rsp, 0x8
     ret
+eb_room:
+    mov [rcx], al
+    inc rcx
+    mov [OUT_DESC + BUF_END], rcx
+    ret
+}
     .export emit_bytes
 emit_bytes: // 输出多字节小端值
-    mov rdi, [0x610000]
-eb_loop:
-    mov rax, [0x610008]
-    cmp rdi, rax
-    jae die
+{
+    alias EBS_VALUE = rsp
+    alias EBS_COUNT = rsp + 0x8
+    test rcx, rcx
+    je short ebs_done
+    sub rsp, 0x10
+    mov [EBS_VALUE], rdx
+    mov [EBS_COUNT], rcx
+    mov rdi, OUT_DESC
+    mov rsi, rcx
+    call dyn_reserve
+    mov rdi, rax
+    mov rdx, [EBS_VALUE]
+    mov rcx, [EBS_COUNT]
+ebs_loop:
     mov rax, rdx
     mov [rdi], al
     inc rdi
     shr rdx, 0x8
     dec rcx
-    jne short eb_loop
-    mov [0x610000], rdi
+    jne short ebs_loop
+    mov [OUT_DESC + BUF_END], rdi
+    add rsp, 0x10
+ebs_done:
     ret
+}
     .export emit_rex
 emit_rex: // 按 W/reg/index/base/force 输出 REX 前缀
 {
@@ -104,6 +133,7 @@ emit_disp32_op: // 输出 disp32 或符号位移修复占位
     ret
 edo_sym:
     mov r13, [0x610000]
+    sub r13, [OUT_DESC + BUF_BASE]
     xor rdx, rdx
     mov rcx, 0x4
     call emit_bytes
@@ -297,6 +327,7 @@ emo_rip:
 // 目标为符号表达式：记录相对修复（相对指令末尾）
 emo_rip_target:
     mov r13, [0x610000]
+    sub r13, [OUT_DESC + BUF_BASE]
     xor rdx, rdx
     mov rcx, 0x4
     call emit_bytes
@@ -344,6 +375,7 @@ emit_imm_or_fix:
 // 符号立即数：先输出占位值并记录修复项
 eif_defer:
     mov rbp, [0x610000]
+    sub rbp, [OUT_DESC + BUF_BASE]
     xor rdx, rdx
     mov rcx, r13
     call emit_bytes
@@ -1487,7 +1519,8 @@ mem_const_term:
     mov [0x610090], rax
     cmp qword [0x6100b8], 0x0
     jne short mem_ct_more
-    mov rax, [0x610050]
+    mov rax, [FIXEXPR_DESC + BUF_END]
+    sub rax, [FIXEXPR_DESC + BUF_BASE]
     mov [0x6100c0], rax
     mov qword [0x6100b8], 0x1
     jmp short mem_ct_append
@@ -1629,7 +1662,8 @@ mem_finish:
     mov qword [r12 + 0x58], 0x1
     mov rax, [0x6100c0]
     mov [r12 + 0x40], rax
-    mov rdx, [0x610050]
+    mov rdx, [FIXEXPR_DESC + BUF_END]
+    sub rdx, [FIXEXPR_DESC + BUF_BASE]
     sub rdx, rax
     mov [r12 + 0x48], rdx
     mov qword [r12 + 0x28], 0x0
@@ -1639,7 +1673,8 @@ mem_fin_const:
     cmp qword [0x6100b8], 0x0
     je short mem_fin_no_expr
     mov rax, [0x6100c0]
-    mov [0x610050], rax
+    add rax, [FIXEXPR_DESC + BUF_BASE]
+    mov [FIXEXPR_DESC + BUF_END], rax
 mem_fin_no_expr:
     mov qword [r12 + 0x58], 0x0
     mov [r12 + 0x28], rbp

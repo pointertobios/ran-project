@@ -1,26 +1,40 @@
 // ---- alias 预处理 ----
     .include "defs.rasmh"
     .include "std/io/file.rasmh"
+    .include "std/buf.rasmh"
     .include "std/mem/copy.rasmh"
     .include "std/mem/compare.rasmh"
     .include "std/text.rasmh"
 
-    .extern die
+    .extern die, dyn_init, dyn_reserve
 
     .export preprocess
 preprocess: // 初始化预处理状态并展开主源码
-    mov qword [0x610028], 0x612000
+{
+    alias PP_SRC = rsp
+    alias PP_LEN = rsp + 0x8
+    sub rsp, 0x10
+    mov [PP_SRC], rdi
+    mov [PP_LEN], rsi
+    mov rdi, PP_DESC
+    call dyn_init
+    mov rdi, MACRO_DESC
+    call dyn_init
+    mov rdi, SCOPE_DESC
+    call dyn_init
     mov qword [0x6100e0], 0x0
-    mov qword [0x6103e0], 0x620000
-    mov qword [0x6103f0], 0x920000
-    mov qword [SCOPEPTR], SCOPESTK
+    mov rdi, [PP_SRC]
+    mov rsi, [PP_LEN]
     add rsi, rdi
-    mov rdx, 0x820000
+    xor edx, edx
     call pp_process
-    mov rcx, [SCOPEPTR]
-    cmp rcx, SCOPESTK
+    mov rax, [SCOPE_DESC + BUF_END]
+    cmp rax, [SCOPE_DESC + BUF_BASE]
     jne die
+    mov rax, [PP_DESC + BUF_BASE]
+    add rsp, 0x10
     ret
+}
 pp_process: // 递归预处理 [rdi,rsi) 到 rdx 开始的 EXPBUF，返回 rax=新输出位置
     push rbx
     push rbp
@@ -100,12 +114,17 @@ pp_comment_loop:
     cmp r12, r13
     jae pp_done
     movzx eax, byte [r12]
-    mov [r14], al
-    inc r14
-    inc r12
     cmp al, 0xa
-    je pp_line
+    je short pp_comment_nl
+    mov dil, al
+    call pp_emit_byte
+    inc r12
     jmp short pp_comment_loop
+pp_comment_nl:
+    mov dil, 0xa
+    call pp_emit_byte
+    inc r12
+    jmp pp_line
 pp_not_slash:
     cmp al, 0x22
     je pp_copy_string
@@ -177,8 +196,8 @@ pp_copy_char:
     je short pp_cc_keep
     mov qword [0x6100e0], 0x0
 pp_cc_keep:
-    mov [r14], al
-    inc r14
+    mov dil, al
+    call pp_emit_byte
     inc r12
     jmp pp_copy_line
 pp_scope_open:
@@ -193,25 +212,26 @@ pp_scope_close:
     jmp pp_copy_line
 pp_copy_nl:
     mov qword [0x6100e0], 0x0
-    mov [r14], al
-    inc r14
+    mov dil, 0xa
+    call pp_emit_byte
     inc r12
     jmp pp_line
-// 复制转义字符串字面量到 EXPBUF（字符串内不展开别名）
+// 复制转义字符串字面量到预处理输出（字符串内不展开别名）
 pp_copy_string:
     cmp qword [0x6100e0], 0x0
     jne pp_copy_raw0
     movzx eax, byte [r12]
-    mov [r14], al
-    inc r14
+    mov dil, al
+    call pp_emit_byte
     inc r12
 pp_cs_loop:
     cmp r12, r13
     jae pp_done
     movzx eax, byte [r12]
-    mov [r14], al
-    inc r14
+    mov dil, al
+    call pp_emit_byte
     inc r12
+    movzx eax, byte [r12 - 1]
     cmp al, 0xa
     je pp_cs_nl
     cmp al, 0x5c
@@ -219,8 +239,8 @@ pp_cs_loop:
     cmp r12, r13
     jae pp_done
     movzx eax, byte [r12]
-    mov [r14], al
-    inc r14
+    mov dil, al
+    call pp_emit_byte
     inc r12
     jmp short pp_cs_loop
 pp_cs_chkq:
@@ -234,16 +254,17 @@ pp_cs_nl:
 // 复制 0 个 # 的原始字符串（当前引号到下一个引号）
 pp_copy_raw0:
     movzx eax, byte [r12]
-    mov [r14], al
-    inc r14
+    mov dil, al
+    call pp_emit_byte
     inc r12
 pp_cr0_loop:
     cmp r12, r13
     jae pp_done
     movzx eax, byte [r12]
-    mov [r14], al
-    inc r14
+    mov dil, al
+    call pp_emit_byte
     inc r12
+    movzx eax, byte [r12 - 1]
     cmp al, 0x22
     jne short pp_cr0_loop
     mov qword [0x6100e0], 0x0
@@ -302,6 +323,7 @@ pp_trh_fail:
 
 pp_done:
     mov qword [0x6100e0], 0x0
+    mov [PP_DESC + BUF_END], r14
     mov rax, r14
     pop r15
     pop r14
@@ -310,27 +332,36 @@ pp_done:
     pop rbp
     pop rbx
     ret
-// 进入词法作用域：保存当前 alias 表写入位置
+// 进入词法作用域：保存当前 alias 表写入偏移
 pp_scope_enter:
-    mov rax, [SCOPEPTR]
-    lea rcx, [rax + 0x8]
-    mov rdx, TOKBUF
-    cmp rcx, rdx
-    ja die
-    mov rdx, [MACROPTR]
-    mov [rax], rdx
-    mov [SCOPEPTR], rcx
+{
+    alias PSE_OFF = rsp
+    mov rax, [MACRO_DESC + BUF_END]
+    sub rax, [MACRO_DESC + BUF_BASE]
+    sub rsp, 0x8
+    mov [PSE_OFF], rax
+    mov rdi, SCOPE_DESC
+    mov rsi, 0x8
+    call dyn_reserve
+    mov rcx, [PSE_OFF]
+    mov [rax], rcx
+    add rax, 0x8
+    mov [SCOPE_DESC + BUF_END], rax
+    add rsp, 0x8
     ret
+}
 // 退出词法作用域：丢弃作用域内定义的 alias
 pp_scope_leave:
-    mov rax, [SCOPEPTR]
-    mov rcx, SCOPESTK
+    mov rax, [SCOPE_DESC + BUF_END]
+    mov rcx, [SCOPE_DESC + BUF_BASE]
     cmp rax, rcx
     jbe die
     sub rax, 0x8
-    mov [SCOPEPTR], rax
+    mov [SCOPE_DESC + BUF_END], rax
     mov rdx, [rax]
-    mov [MACROPTR], rdx
+    mov rax, [MACRO_DESC + BUF_BASE]
+    add rax, rdx
+    mov [MACRO_DESC + BUF_END], rax
     ret
 // 扫描标识符 [rdi,rsi)，返回结束指针 rax
 pp_scan_ident:
@@ -383,35 +414,77 @@ ppis_chk_us:
 ppis_yes:
     mov rax, 0x1
     ret
-// 将从 rdi 开始的 rcx 字节复制到展开缓冲区 r14，并检查上限
+// 将从 rdi 开始的 rcx 字节复制到预处理输出末尾 r14，必要时扩容
 pp_copy_bytes:
+{
+    alias PCB_SRC = rsp
+    alias PCB_LEN = rsp + 0x8
     test rcx, rcx
-    je short ppcb_done
-    lea rax, [r14 + rcx]
-    mov rdx, 0x920000
+    je short pcb_done
+    sub rsp, 0x10
+    mov [PCB_SRC], rdi
+    mov [PCB_LEN], rcx
+    mov rax, r14
+    add rax, rcx
+    jc die
+    mov rdx, [PP_DESC + BUF_CAP]
     cmp rax, rdx
-    ja die
-    mov rdx, rcx
-    mov rsi, rdi
+    jbe short pcb_room
+    mov rdi, PP_DESC
+    mov [rdi + BUF_END], r14
+    mov rsi, rcx
+    call dyn_reserve
+    mov r14, rax
+pcb_room:
     mov rdi, r14
-    call std.mem.copy
+    mov rsi, [PCB_SRC]
+    mov rdx, [PCB_LEN]
     add r14, rdx
-ppcb_done:
+    mov [PP_DESC + BUF_END], r14
+    call std.mem.copy
+    add rsp, 0x10
+pcb_done:
     ret
+}
 // 按 rdi..rsi 的长度复制（宏值文本输出）
 pp_copy_len:
     mov rcx, rsi
     jmp short pp_copy_bytes
-// 在 MACROTAB 中倒序查找宏名，命中返回最近的 32 字节表项指针
+// 向预处理输出末尾 r14 写入 dil 字节并更新描述符
+pp_emit_byte:
+{
+    alias PPE_BYTE = rsp
+    mov rax, [PP_DESC + BUF_CAP]
+    cmp r14, rax
+    jb short ppe_room
+    sub rsp, 0x8
+    mov [PPE_BYTE], rdi
+    mov rdi, PP_DESC
+    mov [rdi + BUF_END], r14
+    mov rsi, 0x1
+    call dyn_reserve
+    mov r14, rax
+    mov rdi, [PPE_BYTE]
+    mov [r14], dil
+    inc r14
+    mov [PP_DESC + BUF_END], r14
+    add rsp, 0x8
+    ret
+ppe_room:
+    mov [r14], dil
+    inc r14
+    mov [PP_DESC + BUF_END], r14
+    ret
+}
+// 在宏表中倒序查找宏名，命中返回最近的 32 字节表项指针
 pp_lookup_macro:
     mov r11, rsi
     sub r11, rdi
     mov r10, rdi
-    mov r8, [0x610028]
-    mov r9, r8
+    mov r8, [MACRO_DESC + BUF_BASE]
+    mov r9, [MACRO_DESC + BUF_END]
 plm_loop:
-    mov rax, 0x612000
-    cmp r9, rax
+    cmp r9, r8
     jbe short plm_none
     sub r9, 0x20
     cmp [r9 + 0x8], r11
@@ -548,11 +621,10 @@ pta_trim:
     lea rbp, [rax + rdx]
 // 写入宏表项 {name_ptr, name_len, val_ptr, val_len}，每项 32 字节
 pta_trim_done:
-    mov rdi, [0x610028]
-    lea rax, [rdi + 0x20]
-    mov rdx, 0x620000
-    cmp rax, rdx
-    ja die
+    mov rdi, MACRO_DESC
+    mov rsi, 0x20
+    call dyn_reserve
+    mov rdi, rax
     mov [rdi], r14
     mov rax, [0x6100d8]
     sub rax, r14
@@ -562,7 +634,7 @@ pta_trim_done:
     sub rax, rbx
     mov [rdi + 0x18], rax
     add rdi, 0x20
-    mov [0x610028], rdi
+    mov [MACRO_DESC + BUF_END], rdi
 // 消费 alias 行剩余字符（含换行），遇到作用域花括号时留给 pp_line
 pta_skip_nl:
     cmp r12, r13
@@ -595,55 +667,46 @@ pta_fail:
     pop rbx
     ret
 pp_read_file: // rdi=path, rsi=path_len -> rax=start ptr, rdx=len；打开失败 rax=0
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov r12, [0x6103f0]
-    mov r14, 0xb20000
-    sub r14, r12
-    call std.io.file.open_read
+{
+    alias PPRF_PATH = rsp
+    alias PPRF_LEN = rsp + 0x8
+    alias PPRF_BUF = rsp + 0x10
+    sub rsp, 0x28
+    mov [PPRF_PATH], rdi
+    mov [PPRF_LEN], rsi
+    lea rdi, [PPRF_BUF]
+    call std.buf.init
+    mov rdi, [PPRF_PATH]
+    mov rsi, [PPRF_LEN]
+    lea rdx, [PPRF_BUF]
+    call std.io.file.read_all_buf
     test rax, rax
-    js pprf_open_fail
-    mov rbx, rax
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r14
-    call std.io.file.read_all_fd
-    test rax, rax
-    js pprf_read_fail
-    mov r13, rax
-    mov rdi, rbx
-    call std.io.file.close
-    mov rdx, r13
-    mov rax, r12
-    add r12, r13
-    mov [0x6103f0], r12
-    jmp pprf_exit
+    js short pprf_read_fail
+    mov rdx, rax
+    mov rax, [PPRF_BUF + STD_BUF_OFF_PTR]
+    add rsp, 0x28
+    ret
 pprf_read_fail:
-    mov rdi, rbx
-    call std.io.file.close
-    jmp die
-pprf_open_fail:
+    lea rdi, [PPRF_BUF]
+    call std.buf.free
     xor eax, eax
     xor edx, edx
-pprf_exit:
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
+    add rsp, 0x28
     ret
+}
 
 pp_try_include: // 尝试处理行首 .include "<path>"；返回 rax=下一行指针，rdx=更新后的输出指针；非 include 返回 rax=0
 {
     alias PPIN_OLD_PATH = rsp
     alias PPIN_OLD_LEN = rsp + 0x8
+    alias PPIN_PATHBUF = rsp + 0x10
     push rbx
     push rbp
     push r12
     push r13
     push r14
     push r15
+    sub rsp, 0x28
     mov r12, rdi
     mov r13, rsi
     mov rbp, rdx
@@ -738,53 +801,57 @@ ppin_line_nl:
     inc r12
 ppin_line_done:
     mov r14, r12
-    mov rdi, [0x6103e0]
-    mov r8, rdi
+    lea rdi, [PPIN_PATHBUF]
+    call std.buf.init
     cmp byte [rbx], 0x2f
-    je ppin_copy_inc
+    je short ppin_try_abs
     mov r9, [INPATH]
     mov r10, [INPATH_LEN]
     mov r11, r10
 ppin_find_slash:
     test r11, r11
-    je ppin_copy_inc
+    je short ppin_dir_none
     dec r11
     mov rax, r9
     add rax, r11
     cmp byte [rax], 0x2f
-    jne ppin_find_slash
+    jne short ppin_find_slash
     inc r11
+ppin_dir_none:
+    test r11, r11
+    je short ppin_rel_inc
+    lea rdi, [PPIN_PATHBUF]
     mov rsi, r9
     mov rdx, r11
-    mov r10, rdi
-    add r10, rdx
-ppin_copy_dir:
-    call std.mem.copy
-    mov rdi, r10
-ppin_copy_inc:
+    call std.buf.append
+    test rax, rax
+    js die
+ppin_rel_inc:
+    lea rdi, [PPIN_PATHBUF]
     mov rsi, rbx
     mov rdx, r15
-    mov r10, rdi
-    add r10, rdx
-ppin_copy_path:
-    call std.mem.copy
-    mov rdi, r10
-ppin_path_built:
-    mov r9, rdi
-    sub r9, r8
-    mov rcx, 0x820000
-    cmp rdi, rcx
-    ja die
-    mov [0x6103e0], rdi
-    sub rsp, 0x10
+    call std.buf.append
+    test rax, rax
+    js die
+    jmp short ppin_try_buf
+ppin_try_abs:
+    lea rdi, [PPIN_PATHBUF]
+    mov rsi, rbx
+    mov rdx, r15
+    call std.buf.append
+    test rax, rax
+    js die
+ppin_try_buf:
     mov rax, [INPATH]
     mov [PPIN_OLD_PATH], rax
     mov rax, [INPATH_LEN]
     mov [PPIN_OLD_LEN], rax
-    mov [INPATH], r8
-    mov [INPATH_LEN], r9
-    mov rdi, r8
-    mov rsi, r9
+    mov rax, [PPIN_PATHBUF + STD_BUF_OFF_PTR]
+    mov rcx, [PPIN_PATHBUF + STD_BUF_OFF_LEN]
+    mov [INPATH], rax
+    mov [INPATH_LEN], rcx
+    mov rdi, rax
+    mov rsi, rcx
     call pp_read_file
     test rax, rax
     jne ppin_inc_ok
@@ -794,44 +861,39 @@ ppin_path_built:
 ppin_dir_loop:
     cmp r12, [INCDIR_COUNT]
     jae die
-    mov rdi, [0x6103e0]
-    mov r8, rdi
+    lea rdi, [PPIN_PATHBUF]
+    xor esi, esi
+    call std.buf.resize
+    test rax, rax
+    js die
+    mov r8, [INCDIR_DESC + BUF_BASE]
     mov rax, r12
-    shl rax, 0x3
-    add rax, INCDIR_LIST
-    mov rsi, [rax]
-    mov rax, r12
-    shl rax, 0x3
-    add rax, INCDIR_LENS
-    mov rdx, [rax]
-    mov r10, rdi
-    add r10, rdx
-    cmp r10, 0x820000
-    ja die
-    call std.mem.copy
-    mov rdi, r10
-ppin_dir_slash:
-    mov al, 0x2f
-    mov [rdi], al
-    inc rdi
+    shl rax, 4
+    add r8, rax
+    mov rsi, [r8]
+    mov rdx, [r8 + 0x8]
+    lea rdi, [PPIN_PATHBUF]
+    call std.buf.append
+    test rax, rax
+    js die
+    lea rdi, [PPIN_PATHBUF]
+    lea rsi, [rel pp_slash_char]
+    mov edx, 0x1
+    call std.buf.append
+    test rax, rax
+    js die
+    lea rdi, [PPIN_PATHBUF]
     mov rsi, rbx
     mov rdx, r15
-    mov r10, rdi
-    add r10, rdx
-ppin_dir_path:
-    call std.mem.copy
-    mov rdi, r10
-ppin_dir_path_done:
-    mov r9, rdi
-    sub r9, r8
-    mov rcx, 0x820000
-    cmp rdi, rcx
-    ja die
-    mov [0x6103e0], rdi
-    mov [INPATH], r8
-    mov [INPATH_LEN], r9
-    mov rdi, r8
-    mov rsi, r9
+    call std.buf.append
+    test rax, rax
+    js die
+    mov rax, [PPIN_PATHBUF + STD_BUF_OFF_PTR]
+    mov rcx, [PPIN_PATHBUF + STD_BUF_OFF_LEN]
+    mov [INPATH], rax
+    mov [INPATH_LEN], rcx
+    mov rdi, rax
+    mov rsi, rcx
     call pp_read_file
     test rax, rax
     jne ppin_inc_ok
@@ -846,11 +908,13 @@ ppin_inc_ok:
     mov rbp, rax
     mov rdx, [PPIN_OLD_PATH]
     mov rcx, [PPIN_OLD_LEN]
-    add rsp, 0x10
     mov [INPATH], rdx
     mov [INPATH_LEN], rcx
+    lea rdi, [PPIN_PATHBUF]
+    call std.buf.free
     mov rax, r14
     mov rdx, rbp
+    add rsp, 0x28
     pop r15
     pop r14
     pop r13
@@ -861,6 +925,7 @@ ppin_inc_ok:
 ppin_none:
     xor eax, eax
     xor edx, edx
+    add rsp, 0x28
     pop r15
     pop r14
     pop r13
@@ -877,3 +942,5 @@ pp_include_kw:
     .str ".include"
 pp_rstr_kw:
     .str ".rstr"
+pp_slash_char:
+    .str "/"

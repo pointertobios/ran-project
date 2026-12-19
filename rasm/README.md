@@ -18,7 +18,9 @@
 - `directives.rasm`：汇编器指令解析
 - `instructions.rasm`：指令编码
 - `tables.rasm`：词法/语法/编码数据表
-- `defs.rasmh`：被各模块 `.include` 的共享内存布局、结构与常量定义
+- `defs.rasmh`：被各模块 `.include` 的共享动态缓冲区描述符、结构与常量定义
+
+内存管理：输入源、include 文件、预处理输出、镜像输出、符号/修复/导出表与 token 缓冲都通过 `std.mem.allocate` 按需增长，缓冲区描述符采用 `{end, cap, base}` 布局，不再受固定地址缓冲区大小限制。
 
 标准库先按 [`../std/README.md`](../std/README.md) 构建并安装为 `.install/std.ranlib`。自举构建使用当前 `.install/rasm` 分别输出各模块的 ROBJ 目标文件到 `build/rasm/src/`，再由 `.install/rld elf` 直接链接 `.install/std.ranlib` 生成可执行文件 `build/rasm/rasm`，与 `.install/rasm` 比较后复制安装：
 

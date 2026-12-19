@@ -4,7 +4,7 @@
     .include "std/mem/fill.rasmh"
     .include "std/text.rasmh"
 
-    .extern die, tok_advance, cur_prefix_value, expr_parse, validate_patch
+    .extern die, tok_advance, cur_prefix_value, expr_parse, validate_patch, dyn_reserve
     .extern record_fixup, fixexpr_append_range
     .extern parse_operand, encode_mov, encode_movzx, encode_movsxd, encode_movabs, encode_lea
     .extern emit_byte, emit_bytes, reg_table, branch_prefix_table
@@ -19,7 +19,7 @@ lr_loop:
     je short lr_fail
     cmp rax, [0x610038]
     jne short lr_next
-    mov rdi, 0x611000
+    mov rdi, [TOK_DESC + BUF_BASE]
     lea rsi, [r10 + 0x1]
     mov rdx, rax
     call std.mem.compare
@@ -125,6 +125,7 @@ pdv_sym:
     mov rbp, rax
     mov rbx, rdx
     mov r13, [0x610000]
+    sub r13, [OUT_DESC + BUF_BASE]
     xor rdx, rdx
     mov rcx, r12
     call emit_bytes
@@ -196,18 +197,16 @@ pdv_res_ok:
     test rdx, rdx
     jne die
     mov r13, rax
-    mov rdi, [0x610000]
-    add rdi, r13
-    jc die
-    cmp rdi, [0x610008]
-    ja die
-    mov rdi, [0x610000]
+    mov rdi, OUT_DESC
+    mov rsi, r13
+    call dyn_reserve
+    mov rdi, rax
     mov rsi, r13
     xor edx, edx
     call std.mem.fill
-    mov rax, [0x610000]
+    mov rax, [OUT_DESC + BUF_END]
     add rax, r13
-    mov [0x610000], rax
+    mov [OUT_DESC + BUF_END], rax
 pdv_res_after:
     jmp pdv_sep
 
@@ -319,6 +318,7 @@ ab_jmp_near:
     call emit_byte
 ab_opcode_done:
     mov rbx, [0x610000]
+    sub rbx, [OUT_DESC + BUF_BASE]
     xor rdx, rdx
     mov rcx, r13
     call emit_bytes
@@ -358,6 +358,7 @@ ac_no_prefix:
     mov rax, 0xe8
     call emit_byte
     mov rbx, [0x610000]
+    sub rbx, [OUT_DESC + BUF_BASE]
     xor rdx, rdx
     mov rcx, 0x4
     call emit_bytes
@@ -419,6 +420,7 @@ ar_sym:
     mov rax, 0xc2
     call emit_byte
     mov rbx, [0x610000]
+    sub rbx, [OUT_DESC + BUF_BASE]
     xor rdx, rdx
     mov rcx, 0x2
     call emit_bytes

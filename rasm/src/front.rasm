@@ -6,6 +6,7 @@
     .include "std/text.rasmh"
 
     .extern die, lookup_reg, char_class, lex_trans, punct_kind, digit_val
+    .extern dyn_init, dyn_reserve
 
     .export lex_init
 lex_init: // 设置词法范围并预读当前/下一个 token
@@ -369,7 +370,30 @@ tok_advance: // 当前 token 结束位置入 LAST_TOK_END，推进到下一 toke
     mov rdi, 0x610320
     call lex_fill
     ret
-slot_reg_lookup: // 查 token 槽对应寄存器（TOKBUF/TOKLEN）
+tokbuf_copy: // rdi=src, rsi=len -> 复制到动态 token 缓冲并设置 TOKLEN
+{
+    alias TB_SRC = rsp
+    alias TB_LEN = rsp + 0x8
+    sub rsp, 0x10
+    mov [TB_SRC], rdi
+    mov [TB_LEN], rsi
+    mov [0x610038], rsi
+    mov rdi, TOK_DESC
+    mov rax, [rdi + BUF_BASE]
+    mov [rdi + BUF_END], rax
+    mov rsi, [TB_LEN]
+    call dyn_reserve
+    mov rdi, rax
+    mov rsi, [TB_SRC]
+    mov rdx, [TB_LEN]
+    mov r8, rax
+    add r8, rdx
+    mov [TOK_DESC + BUF_END], r8
+    call std.mem.copy
+    add rsp, 0x10
+    ret
+}
+slot_reg_lookup: // 查 token 槽对应寄存器（TOK_DESC/TOKLEN）
     cmp qword [rdi], 0x2
     jne short srl_no
     mov rcx, [rdi + 0x10]
@@ -379,13 +403,9 @@ slot_reg_lookup: // 查 token 槽对应寄存器（TOKBUF/TOKLEN）
     je short srl_no
     cmp rdx, 0xff
     ja short srl_no
-    mov [0x610038], rdx
-    mov rsi, rcx
-    mov rdi, 0x611000
-    call std.mem.copy
-    jmp short srl_copied
-// 复制完成：把 TOKBUF 作为寄存器名查表
-srl_copied:
+    mov rdi, rcx
+    mov rsi, rdx
+    call tokbuf_copy
     call lookup_reg
     ret
 srl_no:
@@ -399,7 +419,7 @@ cur_reg_lookup: // 查当前 token 是否为寄存器
 next_reg_lookup: // 查下一个 token 是否为寄存器
     mov rdi, 0x610320
     jmp short slot_reg_lookup
-slot_to_tokbuf: // 把 WORD token 复制到 TOKBUF/TOKLEN
+slot_to_tokbuf: // 把 WORD token 复制到 TOK_DESC/TOKLEN
     cmp qword [rdi], 0x2
     jne die
     mov rcx, [rdi + 0x10]
@@ -409,12 +429,11 @@ slot_to_tokbuf: // 把 WORD token 复制到 TOKBUF/TOKLEN
     je die
     cmp rdx, 0xff
     ja die
-    mov [0x610038], rdx
-    mov rsi, rcx
-    mov rdi, 0x611000
-    call std.mem.copy
+    mov rdi, rcx
+    mov rsi, rdx
+    call tokbuf_copy
     ret
-tok_to_tokbuf: // 把当前 token 转为 TOKBUF/TOKLEN
+tok_to_tokbuf: // 把当前 token 转为 TOK_DESC/TOKLEN
     mov rdi, 0x610300
     jmp short slot_to_tokbuf
     .export lookup_cur_table
@@ -481,11 +500,8 @@ define_symbol_cur: // 定义符号（名字与相对文件偏移）
     je die
     cmp r9, 0xff
     ja die
-    mov rdi, 0x620000
-    mov r11, [0x610018]
-    test r11, r11
-    jne short dsd_loop
-    mov r11, 0x620000
+    mov rdi, [SYM_DESC + BUF_BASE]
+    mov r11, [SYM_DESC + BUF_END]
 dsd_loop:
     cmp rdi, r11
     jae short dsd_ok
@@ -504,40 +520,40 @@ dsd_next:
     movzx rax, byte [rdi]
     lea rdi, [rdi + rax + 0x9]
     jmp short dsd_loop
-dsd_ok:
-    mov r10, [0x610018]
-    test r10, r10
-    jne short ds_have
-    mov r10, 0x620000
 // 符号表项格式：[name_len:1][name:n][offset:8]
-ds_have:
-    mov r11, r10
-    add r11, r9
-    add r11, 0x9
-    mov rax, 0x820000
-    cmp r11, rax
-    ja die
-    mov rax, r9
+dsd_ok:
+{
+    alias DS_NAME = rsp
+    alias DS_LEN = rsp + 0x8
+    sub rsp, 0x10
+    mov [DS_NAME], r8
+    mov [DS_LEN], r9
+    mov rdi, SYM_DESC
+    mov rsi, r9
+    add rsi, 0x9
+    call dyn_reserve
+    mov r10, rax
+    mov rax, [DS_LEN]
     mov [r10], al
     lea rdi, [r10 + 0x1]
-    mov rsi, r8
-    mov rdx, r9
-    mov r10, rdi
-    add r10, r9
+    mov rsi, [DS_NAME]
+    mov rdx, rax
     call std.mem.copy
     mov rdi, r10
-// 记录当前符号地址（输出偏移 + 地址基偏移）
-ds_copied:
+    add rdi, [DS_LEN]
+    add rdi, 0x1
     mov rax, [0x610000]
-    sub rax, 0x510000
+    sub rax, [OUT_DESC + BUF_BASE]
     add rax, [0x6100f0]
     mov [rdi], rax
     add rdi, 0x8
-    mov [0x610018], rdi
+    mov [SYM_DESC + BUF_END], rdi
+    add rsp, 0x10
     ret
+}
 lookup_symbol: // 第二趟按符号表查找符号；未定义报错
-    mov rdi, 0x620000
-    mov r11, [0x610018]
+    mov rdi, [SYM_DESC + BUF_BASE]
+    mov r11, [SYM_DESC + BUF_END]
     mov r8, [0x610038]
 // 按 [len][name][value] 变长格式遍历符号表
 ls_loop:
@@ -548,7 +564,7 @@ ls_loop:
     jne short ls_next
     mov r10, rdi
     lea rsi, [r10 + 0x1]
-    mov rdi, 0x611000
+    mov rdi, [TOK_DESC + BUF_BASE]
     mov rdx, r8
     call std.mem.compare
     test rax, rax
@@ -565,26 +581,40 @@ ls_found:
 ls_fail:
     jmp die
     .export record_fixup
-record_fixup: // 记录待回填表达式（位置、源文本、类型、额外长度）
-    mov r9, [0x610020]
-    test r9, r9
-    jne short rf_have
-    mov r9, 0x920000
-// 修复表项 48 字节：patch_ptr, expr_ptr, expr_len, kind, extra, addr_base
-rf_have:
-    lea r10, [r9 + 0x30]
-    mov rax, 0xa20000
-    cmp r10, rax
-    ja die
-    mov [r9], rdi
-    mov [r9 + 0x8], rsi
-    mov [r9 + 0x10], rdx
-    mov [r9 + 0x18], rcx
-    mov [r9 + 0x20], r8
+record_fixup: // 记录待回填表达式（补丁偏移、表达式偏移、长度、类型、额外长度）
+{
+    alias RF_PATCH = rsp
+    alias RF_EXPR = rsp + 0x8
+    alias RF_LEN = rsp + 0x10
+    alias RF_KIND = rsp + 0x18
+    alias RF_EXTRA = rsp + 0x20
+    sub rsp, 0x28
+    mov [RF_PATCH], rdi
+    mov [RF_EXPR], rsi
+    mov [RF_LEN], rdx
+    mov [RF_KIND], rcx
+    mov [RF_EXTRA], r8
+    mov rdi, FIX_DESC
+    mov rsi, 0x30
+    call dyn_reserve
+    mov r9, rax
+    mov rax, [RF_PATCH]
+    mov [r9], rax
+    mov rax, [RF_EXPR]
+    mov [r9 + 0x8], rax
+    mov rax, [RF_LEN]
+    mov [r9 + 0x10], rax
+    mov rax, [RF_KIND]
+    mov [r9 + 0x18], rax
+    mov rax, [RF_EXTRA]
+    mov [r9 + 0x20], rax
     mov rax, [0x6100f0]
     mov [r9 + 0x28], rax
-    mov [0x610020], r10
+    add r9, 0x30
+    mov [FIX_DESC + BUF_END], r9
+    add rsp, 0x28
     ret
+}
     .export validate_patch
 validate_patch: // 按修复类型检查 65 位值范围（rdi=低64位，rdx=符号位，rsi=类型）
     cmp rsi, 0x0
@@ -753,33 +783,55 @@ kw4:
     mov rax, 0x4
     ret
     .export fixexpr_append_range
-fixexpr_append_range: // 把表达式源文本复制到 FIXEXPR 缓冲区
+fixexpr_append_range: // 把表达式源文本追加到修复表达式区 -> rax=起始偏移, rdx=长度
+{
+    alias FAR_SRC = rsp
+    alias FAR_LEN = rsp + 0x8
     mov rcx, rsi
     sub rcx, rdi
-    mov rax, [0x610050]
-    lea rdx, [rax + rcx]
-    mov r8, 0xb20000
-    cmp rdx, r8
-    ja die
-    mov [0x610050], rdx
-    mov rsi, rdi
-    mov rdi, rax
-    mov rdx, rcx
-// 追加复制表达式文本到 FIXEXPR 区
+    test rcx, rcx
+    je short far_empty
+    sub rsp, 0x10
+    mov [FAR_SRC], rdi
+    mov [FAR_LEN], rcx
+    mov rdi, FIXEXPR_DESC
+    mov rsi, rcx
+    call dyn_reserve
     mov r8, rax
+    mov rdi, r8
+    mov rsi, [FAR_SRC]
+    mov rdx, [FAR_LEN]
+    mov r9, r8
+    add r9, rdx
+    mov [FIXEXPR_DESC + BUF_END], r9
     call std.mem.copy
     mov rax, r8
+    sub rax, [FIXEXPR_DESC + BUF_BASE]
+    mov rdx, [FAR_LEN]
+    add rsp, 0x10
     ret
+far_empty:
+    mov rax, [FIXEXPR_DESC + BUF_END]
+    sub rax, [FIXEXPR_DESC + BUF_BASE]
+    xor edx, edx
+    ret
+}
     .export fixexpr_append_char
-fixexpr_append_char: // 向修复表达式区追加一个字符
-    mov rax, [0x610050]
-    lea rcx, [rax + 0x1]
-    mov r8, 0xb20000
-    cmp rcx, r8
-    ja die
+fixexpr_append_char: // 向修复表达式区追加一个字符（dil）
+{
+    alias FAC_CHAR = rsp
+    sub rsp, 0x8
+    mov [FAC_CHAR], rdi
+    mov rdi, FIXEXPR_DESC
+    mov rsi, 0x1
+    call dyn_reserve
+    mov rdi, [FAC_CHAR]
     mov [rax], dil
-    mov [0x610050], rcx
+    inc rax
+    mov [FIXEXPR_DESC + BUF_END], rax
+    add rsp, 0x8
     ret
+}
     .export expr_parse
 expr_parse: // 编译期表达式：加减（rax=低64位，rdx=符号位）
 {

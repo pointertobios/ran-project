@@ -24,16 +24,18 @@
 //   第二趟：将修复表达式化简为“单个符号 + 常量加数”生成 ROBJ 重定位表，并生成导出表、字符串表与文件头；
 //           多符号或无法化简的表达式报错。
 //
-// 主要内存区域：
-//   INBUF=0x410000 输入源（第二趟复用为导出表缓冲）；OUTBUF=0x510000 输出镜像；EXPBUF=0x820000 预处理后源（第二趟复用为重定位表缓冲）；
-//   TOKBUF=0x611000 token 缓冲；MACROTAB=0x612000 alias 表；作用域栈 0x610878/0x610880；SYMTAB=0x620000 符号表；
-//   FIXTAB=0x920000 修复表；FIXEXPR=0xa20000 修复表达式文本区；运行状态位于 0x610000 段。
+// 内存管理：
+//   输入源、include 文件、预处理输出、输出镜像、符号/修复/导出表与 token 缓冲均通过 std.mem.allocate 动态扩容；
+//   缓冲区描述符布局 {end, cap, base} 与运行状态位于 0x610000 段。
 
     .include "defs.rasmh"
     .include "std/io/file.rasmh"
     .include "std/io/stdio.rasmh"
     .include "std/process.rasmh"
     .include "std/text.rasmh"
+    .include "std/buf.rasmh"
+    .include "std/mem/allocate.rasmh"
+    .include "std/mem/copy.rasmh"
 
     .extern preprocess, pass1, build_object, lex_init, sx_expr_parse
 
@@ -47,6 +49,8 @@ _start: // 程序入口：解析参数、读入源文件、预处理、两趟解
     mov qword [INPATH_LEN], 0x0
     mov qword [OUTPATH], 0x0
     mov qword [OUTPATH_LEN], 0x0
+    mov rdi, INCDIR_DESC
+    call dyn_init
     mov r12, 0x1
 arg_loop:
     cmp r12, r13
@@ -79,18 +83,15 @@ arg_loop:
     mov rdi, r15
     call arg_len
     mov [CUR_ARG_LEN], rax
-    mov rax, [INCDIR_COUNT]
-    cmp rax, 0x40
-    jae usage_exit
-    mov rcx, rax
-    shl rcx, 0x3
-    add rcx, INCDIR_LIST
-    mov [rcx], r15
-    mov rcx, rax
-    shl rcx, 0x3
-    add rcx, INCDIR_LENS
+    mov rdi, INCDIR_DESC
+    mov rsi, 0x10
+    call dyn_reserve
+    mov [rax], r15
     mov rdx, [CUR_ARG_LEN]
-    mov [rcx], rdx
+    mov [rax + 0x8], rdx
+    add rax, 0x10
+    mov [INCDIR_DESC + BUF_END], rax
+    mov rax, [INCDIR_COUNT]
     inc rax
     mov [INCDIR_COUNT], rax
     inc r12
@@ -119,14 +120,13 @@ arg_done:
     mov rdi, [INPATH]
     mov rsi, [INPATH_LEN]
     call read_all
-    mov rsi, rax
-    mov rdi, 0x410000
+    mov rdi, rax
+    mov rsi, rdx
     call preprocess
-    mov rsi, rax
-    mov rdi, 0x820000
-    mov qword [0x610000], 0x510000
-    mov rax, 0x610000
-    mov [0x610008], rax
+    mov rdi, OUT_DESC
+    call dyn_init
+    mov rdi, [PP_DESC + BUF_BASE]
+    mov rsi, [PP_DESC + BUF_END]
     call pass1
     call build_object
     mov rdi, [OUTPATH]
@@ -165,28 +165,25 @@ write_out: // rdi=path, rsi=path_len；写出 ROBJ：文件头、镜像、导出
     js die
     mov rbx, rax
     mov rdi, rbx
-    mov rsi, 0x610400
+    mov rsi, [OBJHDR_PTR]
     mov rdx, 0x38
     call write_all
     mov rdi, rbx
-    mov rsi, 0x510000
+    mov rsi, [OUT_DESC + BUF_BASE]
     mov rdx, [0x610148]
     call write_all
     mov rdi, rbx
-    mov rsi, 0x410000
+    mov rsi, [OBJEXP_DESC + BUF_BASE]
     mov rdx, [0x610120]
     shl rdx, 0x5
     call write_all
     mov rdi, rbx
-    mov rsi, 0x820000
+    mov rsi, [OBJREL_DESC + BUF_BASE]
     mov rdx, [0x610128]
     shl rdx, 0x5
     call write_all
-    mov r12, 0x620000
-    mov r13, [0x610018]
-    test r13, r13
-    jne wo_exp_loop
-    mov r13, 0x620000
+    mov r12, [SYM_DESC + BUF_BASE]
+    mov r13, [SYM_DESC + BUF_END]
 wo_exp_loop:
     cmp r12, r13
     jae wo_rel_start
@@ -198,15 +195,13 @@ wo_exp_loop:
     lea r12, [r12 + r14 + 0x9]
     jmp wo_exp_loop
 wo_rel_start:
-    mov r12, 0x920000
-    mov r13, [0x610020]
-    test r13, r13
-    jne wo_rel_loop
-    mov r13, 0x920000
+    mov r12, [FIX_DESC + BUF_BASE]
+    mov r13, [FIX_DESC + BUF_END]
 wo_rel_loop:
     cmp r12, r13
     jae wo_done
-    mov rdi, [r12 + 0x8]
+    mov rdi, [FIXEXPR_DESC + BUF_BASE]
+    add rdi, [r12 + 0x8]
     mov rsi, rdi
     add rsi, [r12 + 0x10]
     call lex_init
@@ -233,12 +228,124 @@ write_all: // 写出全部字节；失败退出
     test rax, rax
     js die
     ret
-read_all: // rdi=path, rsi=path_len -> rax=读取字节数；失败退出
-    mov rdx, 0x410000
-    mov rcx, 0x100000
-    call std.io.file.read_all
+read_all: // rdi=path, rsi=path_len -> rax=指针, rdx=长度；失败退出
+{
+    alias RA_BUF = rsp
+    sub rsp, STD_BUF_SIZE
+    mov qword [RA_BUF + STD_BUF_OFF_PTR], 0x0
+    mov qword [RA_BUF + STD_BUF_OFF_LEN], 0x0
+    mov qword [RA_BUF + STD_BUF_OFF_CAP], 0x0
+    lea rdx, [RA_BUF]
+    call std.io.file.read_all_buf
     test rax, rax
     js die
+    mov rdx, rax
+    mov rax, [RA_BUF + STD_BUF_OFF_PTR]
+    add rsp, STD_BUF_SIZE
+    ret
+}
+    .export dyn_init
+dyn_init: // rdi=缓冲区描述符 -> rax=0
+    mov qword [rdi + BUF_END], 0x0
+    mov qword [rdi + BUF_CAP], 0x0
+    mov qword [rdi + BUF_BASE], 0x0
+    xor eax, eax
+    ret
+    .export dyn_reserve
+dyn_reserve: // rdi=缓冲区描述符, rsi=追加字节数 -> rax=当前写入位置
+    push rbx
+    push rdi
+    push rsi
+    push rdx
+    push rcx
+    push r8
+    push r9
+    push r10
+    push r11
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, rsi
+    mov rax, [rbx + BUF_END]
+    mov rcx, [rbx + BUF_CAP]
+    mov rdx, rax
+    add rdx, r12
+    jc die
+    cmp rdx, rcx
+    jbe dr_ok
+    mov r13, [rbx + BUF_BASE]
+    xor r14, r14
+    test r13, r13
+    je short dr_used_ok
+    mov r14, rax
+    sub r14, r13
+dr_used_ok:
+    mov r15, r14
+    add r15, r12
+    jc die
+    xor ebp, ebp
+    mov rcx, [rbx + BUF_CAP]
+    test r13, r13
+    je short dr_cap_ok
+    sub rcx, r13
+    mov rbp, rcx
+dr_cap_ok:
+    mov rax, 0x1000
+    cmp rbp, rax
+    jae short dr_cap_loop
+    mov rbp, rax
+dr_cap_loop:
+    cmp rbp, r15
+    jae short dr_alloc
+    add rbp, rbp
+    jc die
+    jmp short dr_cap_loop
+dr_alloc:
+    mov rdi, rbp
+    call std.mem.allocate
+    test rax, rax
+    je die
+    mov r15, rax
+    test r14, r14
+    je short dr_no_copy
+    mov rdi, r15
+    mov rsi, r13
+    mov rdx, r14
+    call std.mem.copy
+dr_no_copy:
+    test r13, r13
+    je short dr_no_free
+    mov rdi, r13
+    call std.mem.deallocate
+    test rax, rax
+    js die
+dr_no_free:
+    mov [rbx + BUF_BASE], r15
+    lea rax, [r15 + r14]
+    mov [rbx + BUF_END], rax
+    lea rcx, [r15 + rbp]
+    mov [rbx + BUF_CAP], rcx
+    jmp short dr_done
+dr_ok:
+    mov rax, [rbx + BUF_END]
+dr_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rcx
+    pop rdx
+    pop rsi
+    pop rdi
+    pop rbx
     ret
 
 arg_len: // Linux argv 边界：确定参数运行时长度 -> rax
