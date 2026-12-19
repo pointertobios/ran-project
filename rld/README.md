@@ -29,8 +29,12 @@ ELF64 可执行文件、原始二进制镜像，或合并为新的 `ROBJ` 库文
 - 校验导出符号值、符号长度范围及同对象内符号地址范围不重叠；检查重定位类型、字段越界以及
   同一对象内重定位字段地址重叠；镜像按顺序直接拼接并检查累计长度溢出。
 - 输出 `elf`/`raw` 时按符号 `size` 剔除未被使用的符号区间：`elf` 从入口符号出发，`raw` 从位于
-  镜像起点偏移 0 的符号出发，沿重定位与连续块（`ret`/`syscall` 除外）递归标记保留符号，
-  再压紧镜像并重写符号地址、重定位偏移与入口地址。`ranlib` 只合并不剔除。
+  镜像起点偏移 0 的符号出发，带 `PRESERVE` 标志的导出符号始终作为根；沿重定位与同一对象内的
+  连续块（`ret`/`syscall` 除外）递归标记保留符号，再压紧镜像并重写符号地址、重定位偏移与入口地址。
+  `ranlib` 只合并不剔除，并保持导出符号 `flags`（含 `PRESERVE`）不变。
+- 可达性只保证重定位引用、根符号与同对象相邻导出符号的顺序落入；跨对象顺序落入、被未覆盖字节
+  隔开的顺序落入、`ret`/`syscall` 后的顺序落入以及运行时计算得到的地址（间接跳转/调用、跳转表
+  算术目标等）不保证保留；终止判断仅检查块尾字节 `0xC3` / `0F 05`，详见 [`OBJECT_FORMAT.md`](OBJECT_FORMAT.md)。
 - 错误时向 stderr 输出 `rld: error` 并退出 1；参数不足或模式非法时输出 usage 并退出 1。
 
 ## 模块划分
@@ -85,7 +89,11 @@ cp build/rld/rld .install/rld
   - `obj_default_entry.rasm`：默认入口 `_start`
   - `obj_elf_abs.rasm`：ELF 基址 `0x400000` 下的绝对重定位执行验证
   - `obj_entry.rasm`：自定义入口符号 `--entry my_entry` 验证
-  - `obj_gc_main.rasm`、`obj_gc_lib.rasm`：未使用符号剔除及 `ranlib` 合并后的压缩链接验证
+  - `obj_gc_main.rasm`、`obj_gc_lib.rasm`：未使用符号剔除及 `ranlib` 合并后的压缩链接验证（`dead_local` 自引用以保留在对象中）
+  - `obj_unref.rasm`：未引用局部标签不写入导出表后其字节仍随前一块保留
+  - `obj_preserve.rasm`：`.reserve` 符号作为 GC 根保留、未被保留的不可达导出符号被剔除
+  - `neg_extern_const.rasm`：未定义的 `.extern` 符号参与常量求值应报错
+  - `neg_reserve_undef.rasm`：`.reserve` 符号未定义应报错
 - `expected_*_raw.rasm`：raw 期望镜像字面量，经 `rasm` 汇编后再由 `rld raw` 提取镜像用于逐字节比较
 - `ranlib` 测试：把多个对象合并为库文件后再用 `elf`/`raw` 链接，验证合并对象可直接作为输入，
   并检查重名符号、`--entry` 限制等错误路径

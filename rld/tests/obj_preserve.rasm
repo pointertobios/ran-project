@@ -1,0 +1,17 @@
+// 测试对象：.reserve 局部符号作为 GC 根保留，未被保留的不可达导出符号被剔除
+    .export _start
+    .export dead_export
+    .reserve kept_local
+
+_start:
+    mov eax, 60
+    mov edi, 0
+    syscall
+
+dead_export:
+    mov eax, 99
+    ret
+
+kept_local:
+    mov eax, 7
+    ret

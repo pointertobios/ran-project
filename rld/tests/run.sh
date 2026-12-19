@@ -43,12 +43,12 @@ expect_status() {
     fi
 }
 
-for name in expected_pair_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw expected_gc_raw \
+for name in expected_pair_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw expected_gc_raw expected_unref_raw expected_preserve_raw \
             raw_bad_addr raw_dup_sym raw_overlap raw_bad_len raw_overlap_sym; do
     extract_raw "$name"
 done
 
-for name in obj_a obj_b obj_default_entry obj_entry obj_elf_abs obj_reloc obj_gc_main obj_gc_lib; do
+for name in obj_a obj_b obj_default_entry obj_entry obj_elf_abs obj_reloc obj_gc_main obj_gc_lib obj_unref obj_preserve; do
     assemble "$name"
 done
 
@@ -66,6 +66,12 @@ cmp "$TMP/reloc.raw" "$TMP/expected_reloc_raw.obj"
 
 "$RLD" raw "$TMP/gc.raw" "$TMP/obj_gc_main.obj" "$TMP/obj_gc_lib.obj"
 cmp "$TMP/gc.raw" "$TMP/expected_gc_raw.obj"
+
+"$RLD" raw "$TMP/unref.raw" "$TMP/obj_unref.obj"
+cmp "$TMP/unref.raw" "$TMP/expected_unref_raw.obj"
+
+"$RLD" raw "$TMP/preserve.raw" "$TMP/obj_preserve.obj"
+cmp "$TMP/preserve.raw" "$TMP/expected_preserve_raw.obj"
 
 "$RLD" ranlib "$TMP/pair.lib" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
 "$RLD" raw "$TMP/pair_lib.raw" "$TMP/pair.lib"
@@ -105,5 +111,7 @@ expect_error "duplicate local export" "$RLD" raw "$TMP/dup_sym.bin" "$TMP/raw_du
 expect_error "overlapping reloc" "$RLD" raw "$TMP/overlap.bin" "$TMP/raw_overlap.obj"
 expect_error "symbol length out of image" "$RLD" raw "$TMP/bad_len.bin" "$TMP/raw_bad_len.obj"
 expect_error "overlapping symbol ranges" "$RLD" raw "$TMP/overlap_sym.bin" "$TMP/raw_overlap_sym.obj"
+expect_error "extern in constant expression" "$RASM" "$TESTS/neg_extern_const.rasm" "$TMP/neg_extern_const.obj"
+expect_error "reserve undefined symbol" "$RASM" "$TESTS/neg_reserve_undef.rasm" "$TMP/neg_reserve_undef.obj"
 
 echo "rld tests: ok"

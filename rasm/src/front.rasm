@@ -518,9 +518,9 @@ dsd_loop:
     mov rdi, r10
 dsd_next:
     movzx rax, byte [rdi]
-    lea rdi, [rdi + rax + 0x9]
+    lea rdi, [rdi + rax + 0xa]
     jmp short dsd_loop
-// 符号表项格式：[name_len:1][name:n][offset:8]
+// 符号表项格式：[name_len:1][name:n][offset:8][flags:1]
 dsd_ok:
 {
     alias DS_NAME = rsp
@@ -530,7 +530,7 @@ dsd_ok:
     mov [DS_LEN], r9
     mov rdi, SYM_DESC
     mov rsi, r9
-    add rsi, 0x9
+    add rsi, 0xa
     call dyn_reserve
     mov r10, rax
     mov rax, [DS_LEN]
@@ -547,6 +547,8 @@ dsd_ok:
     add rax, [0x6100f0]
     mov [rdi], rax
     add rdi, 0x8
+    mov byte [rdi], 0x0
+    inc rdi
     mov [SYM_DESC + BUF_END], rdi
     add rsp, 0x10
     ret
@@ -555,7 +557,7 @@ lookup_symbol: // 第二趟按符号表查找符号；未定义报错
     mov rdi, [SYM_DESC + BUF_BASE]
     mov r11, [SYM_DESC + BUF_END]
     mov r8, [0x610038]
-// 按 [len][name][value] 变长格式遍历符号表
+// 按 [len][name][value][flags] 变长格式遍历符号表
 ls_loop:
     cmp rdi, r11
     jae short ls_fail
@@ -572,7 +574,7 @@ ls_loop:
     mov rdi, r10
 ls_next:
     movzx rax, byte [rdi]
-    lea rdi, [rdi + rax + 0x9]
+    lea rdi, [rdi + rax + 0xa]
     jmp short ls_loop
 ls_found:
     lea r9, [rdi + r8]

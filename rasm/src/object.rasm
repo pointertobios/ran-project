@@ -31,11 +31,34 @@ build_object: // 第二趟：生成 ROBJ 导出表、重定位表与文件头
     test rax, rax
     je die
     mov [OBJHDR_PTR], rax
+// 预扫描修复表：标记被重定位引用的符号
+    mov r12, [FIX_DESC + BUF_BASE]
+    mov r13, [FIX_DESC + BUF_END]
+bo_pre_loop:
+    cmp r12, r13
+    jae bo_pre_done
+    mov rdi, [FIXEXPR_DESC + BUF_BASE]
+    add rdi, [r12 + 0x8]
+    mov rsi, rdi
+    add rsi, [r12 + 0x10]
+    call lex_init
+    mov qword [0x610108], 0x0
+    call sx_expr_parse
+    cmp qword [0x610108], 0x0
+    je short bo_pre_next
+    mov rdi, [0x610110]
+    mov rsi, [0x610118]
+    call symbol_mark_ref
+bo_pre_next:
+    add r12, 0x30
+    jmp bo_pre_loop
+bo_pre_done:
+// 校验符号并标记保留：.export、.reserve、被重定位引用或偏移 0
     mov r12, [SYM_DESC + BUF_BASE]
     mov r13, [SYM_DESC + BUF_END]
-bo_sym_loop:
+bo_mark_loop:
     cmp r12, r13
-    jae bo_sym_done
+    jae bo_mark_done
     movzx r14, byte [r12]
     lea r15, [r12 + 0x1]
     lea rax, [r15 + r14]
@@ -47,22 +70,72 @@ bo_sym_loop:
     call is_extern_name
     test rax, rax
     jne die
-    call exp_mark
+    call sym_directive_flags
     mov rbp, rax
-// 符号长度：到下一个符号地址或镜像末尾
-    mov r11, [0x610148]
-    sub r11, rbx
-    lea rax, [r15 + r14 + 0x8]
+    lea rax, [r15 + r14 + 0x9]
     cmp rax, r13
-    jae short bo_sym_len_ok
+    jae short bo_mark_val_ok
     movzx r10, byte [rax]
     lea r10, [rax + r10 + 0x1]
     mov r10, [r10]
     cmp r10, rbx
     jb die
-    mov r11, r10
-    sub r11, rbx
-bo_sym_len_ok:
+bo_mark_val_ok:
+    lea r10, [r15 + r14 + 0x8]
+    movzx eax, byte [r10]
+    test rbp, 0x1
+    je short bo_mark_no_global
+    or eax, 0x4
+bo_mark_no_global:
+    test rbp, 0x2
+    je short bo_mark_no_reserve
+    or eax, 0x8
+bo_mark_no_reserve:
+    test eax, 0x1
+    jne short bo_mark_keep
+    test rbp, 0x3
+    jne short bo_mark_keep
+    test rbx, rbx
+    jne short bo_mark_store
+bo_mark_keep:
+    or eax, 0x2
+bo_mark_store:
+    mov byte [r10], al
+    lea r12, [r15 + r14 + 0x9]
+    jmp bo_mark_loop
+bo_mark_done:
+// 生成导出表：符号区间延伸到下一个保留符号或镜像末尾
+    mov r12, [SYM_DESC + BUF_BASE]
+bo_exp_loop:
+    cmp r12, r13
+    jae bo_exp_done
+    movzx r14, byte [r12]
+    lea r15, [r12 + 0x1]
+    lea rax, [r15 + r14]
+    mov rbx, [rax]
+    lea r10, [r15 + r14 + 0x8]
+    movzx eax, byte [r10]
+    test eax, 0x2
+    je bo_exp_next
+    mov rbp, [0x610148]
+    sub rbp, rbx
+    lea r8, [r15 + r14 + 0x9]
+bo_exp_scan:
+    cmp r8, r13
+    jae short bo_exp_size_ok
+    movzx ecx, byte [r8]
+    lea rdx, [r8 + rcx + 0x9]
+    movzx edi, byte [rdx]
+    test edi, 0x2
+    jne short bo_exp_next_sym
+    lea r8, [r8 + rcx + 0xa]
+    jmp bo_exp_scan
+bo_exp_next_sym:
+    lea rdx, [r8 + 0x1]
+    add rdx, rcx
+    mov rbp, [rdx]
+    sub rbp, rbx
+bo_exp_size_ok:
     mov rdi, OBJEXP_DESC
     mov rsi, 0x20
     call dyn_reserve
@@ -73,8 +146,12 @@ bo_sym_len_ok:
     or rcx, rdx
     mov [rdi], rcx
     mov [rdi + 0x8], rbx
-    mov [rdi + 0x10], r11
-    mov [rdi + 0x18], rbp
+    mov [rdi + 0x10], rbp
+    lea rax, [r12 + r14 + 0x9]
+    movzx eax, byte [rax]
+    and eax, 0xc
+    shr eax, 0x2
+    mov [rdi + 0x18], rax
     add rdi, 0x20
     mov [OBJEXP_DESC + BUF_END], rdi
     mov rax, [0x610120]
@@ -86,9 +163,10 @@ bo_sym_len_ok:
     mov rcx, 0xffffffff
     cmp rax, rcx
     ja die
-    lea r12, [r15 + r14 + 0x8]
-    jmp bo_sym_loop
-bo_sym_done:
+bo_exp_next:
+    lea r12, [r12 + r14 + 0xa]
+    jmp bo_exp_loop
+bo_exp_done:
     mov r12, [FIX_DESC + BUF_BASE]
     mov r13, [FIX_DESC + BUF_END]
 bo_rel_loop:
@@ -289,43 +367,49 @@ bo_rel_done:
     ret
 }
 
-exp_mark: // 标记并返回符号是否在 .export 名称表中
+sym_directive_flags: // 标记并返回符号指令标志：位 0=.export，位 1=.reserve
+    push rbx
     mov r8, [EXPTAB_DESC + BUF_BASE]
     mov r9, [EXPTAB_DESC + BUF_END]
     mov r10, rdi
     mov r11, rsi
-expm_loop:
+    xor ebx, ebx
+sdf_loop:
     cmp r8, r9
-    jae expm_done
+    jae sdf_done
     movzx rcx, byte [r8 + 0x1]
     test rcx, 0x2
-    jne expm_next
+    jne sdf_next
     movzx rcx, byte [r8]
     cmp rcx, r11
-    jne expm_next
+    jne sdf_next
     mov rdi, r10
     lea rsi, [r8 + 0x2]
     mov rdx, r11
     call std.mem.compare
     test rax, rax
-    jne expm_next
-    mov rdx, 0x1
-    mov [r8 + 0x1], dl
-    mov rax, 0x1
-    mov rdi, r10
-    mov rsi, r11
-    ret
-expm_next:
+    jne sdf_next
+    movzx ecx, byte [r8 + 0x1]
+    or ecx, 0x1
+    mov [r8 + 0x1], cl
+    test ecx, 0x4
+    jne sdf_reserve
+    or ebx, 0x1
+    jmp sdf_next
+sdf_reserve:
+    or ebx, 0x2
+sdf_next:
     movzx rcx, byte [r8]
     lea r8, [r8 + rcx + 0x2]
-    jmp expm_loop
-expm_done:
-    xor eax, eax
+    jmp sdf_loop
+sdf_done:
+    mov rax, rbx
     mov rdi, r10
     mov rsi, r11
+    pop rbx
     ret
 
-exp_verify: // 校验所有 .export 名称都已对应已定义符号
+exp_verify: // 校验所有 .export/.reserve 名称都已对应已定义符号
     mov r8, [EXPTAB_DESC + BUF_BASE]
     mov r9, [EXPTAB_DESC + BUF_END]
 expv_loop:
@@ -334,7 +418,7 @@ expv_loop:
     movzx rax, byte [r8 + 0x1]
     test rax, 0x2
     jne expv_next
-    test rax, rax
+    test rax, 0x1
     je die
 expv_next:
     movzx rax, byte [r8]
@@ -378,6 +462,50 @@ ien_done:
     mov rsi, r11
     ret
 
+symbol_mark_ref: // rdi=name ptr, rsi=len -> rax=1 表示命中已定义符号并标记引用
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, [SYM_DESC + BUF_BASE]
+    mov rbx, [SYM_DESC + BUF_END]
+smr_loop:
+    cmp r14, rbx
+    jae smr_no
+    movzx rbp, byte [r14]
+    cmp rbp, r13
+    jne smr_next
+    mov rdi, r12
+    lea rsi, [r14 + 0x1]
+    mov rdx, r13
+    call std.mem.compare
+    test rax, rax
+    jne smr_next
+    mov rax, r14
+    add rax, rbp
+    add rax, 0x9
+    movzx ecx, byte [rax]
+    or ecx, 0x1
+    mov byte [rax], cl
+    mov rax, 0x1
+    jmp smr_done
+smr_next:
+    movzx rax, byte [r14]
+    lea r14, [r14 + rax + 0xa]
+    jmp smr_loop
+smr_no:
+    xor eax, eax
+smr_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
 symbol_ref_valid: // rdi=name ptr, rsi=len -> rax=1 表示本地符号已定义或已由 .extern 声明
     mov r8, [SYM_DESC + BUF_BASE]
     mov r9, [SYM_DESC + BUF_END]
@@ -397,7 +525,7 @@ srv_sym_loop:
     je srv_yes
 srv_sym_next:
     movzx rcx, byte [r8]
-    lea r8, [r8 + rcx + 0x9]
+    lea r8, [r8 + rcx + 0xa]
     jmp srv_sym_loop
 srv_ext_start:
     mov r8, [EXPTAB_DESC + BUF_BASE]

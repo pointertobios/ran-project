@@ -1,4 +1,4 @@
-// rasm 模块：汇编器指令解析（.str/.rstr/.address/.align/.export/.extern/.i386/.amd64）
+// rasm 模块：汇编器指令解析（.str/.rstr/.address/.align/.export/.extern/.reserve/.i386/.amd64）
     .include "defs.rasmh"
     .include "std/mem/copy.rasmh"
     .include "std/mem/fill.rasmh"
@@ -7,7 +7,7 @@
     .extern die, tok_advance, expr_parse, parse_directive_values, emit_byte, simple_escape_table, dyn_reserve
 
     .export parse_directive_entry
-parse_directive_entry: // .str/.rstr/.address/.align/.export/.extern/.i386/.amd64 与数据指令分派
+parse_directive_entry: // .str/.rstr/.address/.align/.export/.extern/.reserve/.i386/.amd64 与数据指令分派
     cmp r14, 0x10
     je parse_str_directive
     cmp r14, 0x11
@@ -23,6 +23,8 @@ parse_directive_entry: // .str/.rstr/.address/.align/.export/.extern/.i386/.amd6
     cmp r14, 0x16
     je parse_amd64_directive
     cmp r14, 0x17
+    je parse_export_directive
+    cmp r14, 0x18
     je parse_export_directive
     jmp parse_directive_values
 
@@ -336,7 +338,7 @@ parse_mode_directive:
 pmd_done:
     ret
 
-// .export/.extern：登记导出或外部符号名（可在符号定义前后出现）
+// .export/.extern/.reserve：登记导出、外部或保留符号名（可在符号定义前后出现）
 parse_export_directive:
     push r12
     push r13
@@ -363,8 +365,13 @@ pex_next:
     mov [rdi], al
     xor eax, eax
     cmp r14, 0x17
-    jne short pex_flag_ok
+    jne short pex_chk_reserve
     mov eax, 0x2
+    jmp short pex_flag_ok
+pex_chk_reserve:
+    cmp r14, 0x18
+    jne short pex_flag_ok
+    mov eax, 0x4
 pex_flag_ok:
     mov [rdi + 0x1], al
     add rdi, 0x2

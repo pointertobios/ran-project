@@ -1,0 +1,4 @@
+// 错误用例：.reserve 符号必须已定义
+    .reserve missing
+_start:
+    ret

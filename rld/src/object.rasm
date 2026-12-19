@@ -117,8 +117,9 @@ po_exp_loop:
     sub r9, rax
     cmp r8, r9
     ja die
+// 导出标志仅允许 GLOBAL(0x1) 与 PRESERVE(0x2)
     mov eax, [r15 + 0x18]
-    shr eax, 0x1
+    shr eax, 0x2
     test eax, eax
     jne die
     mov eax, [r15 + 0x1c]

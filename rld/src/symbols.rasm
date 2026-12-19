@@ -450,6 +450,35 @@ mark_used_symbols:
     call std.buf.init
     mov qword [S_GC_HEAD], 0x0
     mov qword [S_GC_TAIL], 0x0
+// 保留符号作为 GC 根
+    mov qword [S_TMP0], 0x0
+mu_pr_obj_loop:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae mu_pr_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
+    mov r12, [rbx + OBF_EXPORTS]
+    mov rax, [rbx + OBF_EXPORTN]
+    shl rax, 5
+    lea r13, [r12 + rax]
+mu_pr_exp_loop:
+    cmp r12, r13
+    jae mu_pr_obj_next
+    mov eax, [r12 + 0x18]
+    test eax, 0x2
+    je short mu_pr_exp_next
+    mov rdi, rbx
+    mov rsi, r12
+    call gc_mark
+mu_pr_exp_next:
+    add r12, EXPORT_SIZE
+    jmp mu_pr_exp_loop
+mu_pr_obj_next:
+    inc qword [S_TMP0]
+    jmp mu_pr_obj_loop
+mu_pr_done:
     cmp qword [S_MODE], 1
     jne mu_not_elf
     mov rdi, 0xffffffffffffffff

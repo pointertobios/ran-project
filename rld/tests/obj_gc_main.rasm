@@ -1,4 +1,4 @@
-// 测试对象：入口调用外部 used，并带有一段未使用本地代码
+// 测试对象：入口调用外部 used，并带有一段未使用本地代码（dead_local 自引用以保留在对象中）
     .export _start
     .extern used
 
@@ -9,5 +9,4 @@ _start:
     syscall
 
 dead_local:
-    mov eax, 99
-    ret
+    jmp dead_local
