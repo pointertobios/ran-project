@@ -12,3 +12,5 @@ d:
     .u32 3 * (b - a) + _start
 e:
     .u8 0xc3
+f:
+    .u64 a - _start + 0xffff800000000000

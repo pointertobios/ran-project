@@ -261,16 +261,6 @@ bo_rel_val_done:
     mov rdx, [BO_SAVE_RDX]
     mov rax, [BO_SAVE_RAX]
     add rsp, 0x10
-    test rdx, rdx
-    jne bo_rel_const_neg
-    mov rcx, 0x7fffffffffffffff
-    cmp rax, rcx
-    ja die
-    jmp bo_rel_const_ok
-bo_rel_const_neg:
-    mov rcx, 0x8000000000000000
-    cmp rax, rcx
-    jb die
 bo_rel_const_ok:
     mov rcx, [r12 + 0x18]
     cmp rcx, 0xa
