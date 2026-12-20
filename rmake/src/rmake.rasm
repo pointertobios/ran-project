@@ -37,6 +37,14 @@ alias GOALS_BUF = 0x40f0f0
 alias MF_BUF = 0x40f108
 alias SUBPROJ_BUF = 0x40f120
 alias S_DEPTH = 0x40f138
+alias S_CUR_FILE = 0x40f140
+alias S_CWD_FILE = 0x40f148
+alias FILES_BUF = 0x40f150
+alias CHDIR_BUF = 0x40f200
+alias FILE_SIZE = 0x20
+alias FILE_DIR_PTR = 0x00
+alias FILE_DIR_LEN = 0x08
+alias FILE_DEPTH = 0x10
 
 alias VAR_SIZE = 0x20
 alias VAR_NAME_PTR = 0x00
@@ -51,6 +59,7 @@ alias RULE_PREREQ_PTR = 0x10
 alias RULE_PREREQ_LEN = 0x18
 alias RULE_RECIPE_FIRST = 0x20
 alias RULE_RECIPE_LAST = 0x28
+alias RULE_FILE = 0x30
 
 alias RECIPE_SIZE = 0x20
 alias RECIPE_NEXT = 0x00
@@ -70,11 +79,13 @@ alias NODE_STATE = 0x40
 alias NODE_UPDATED = 0x48
 alias NODE_PHONY = 0x50
 alias NODE_HAS_RULE = 0x58
-alias SUBPROJ_SIZE = 0x20
+alias NODE_FILE = 0x60
+alias SUBPROJ_SIZE = 0x28
 alias SUBPROJ_NAME_PTR = 0x00
 alias SUBPROJ_NAME_LEN = 0x08
 alias SUBPROJ_PATH_PTR = 0x10
 alias SUBPROJ_PATH_LEN = 0x18
+alias SUBPROJ_FILE = 0x20
 
 alias ARENA_SIZE = 0x200000
 alias EXPAND_DEPTH_MAX = 0x20
@@ -115,12 +126,19 @@ _start:
     call std.buf.init
     mov rdi, SUBPROJ_BUF
     call std.buf.init
+    mov rdi, FILES_BUF
+    call std.buf.init
     lea rax, [rel default_makefile]
     mov [S_MF_PATH], rax
     mov qword [S_MF_PATH_LEN], 0x8
     mov qword [S_CURRENT_RULE], -1
     mov qword [S_DEFAULT_TARGET_PTR], 0
     mov qword [S_DEPTH], 0
+    xor edi, edi
+    xor esi, esi
+    call file_new
+    mov [S_CUR_FILE], rax
+    mov [S_CWD_FILE], rax
     mov r12, 0x1
     mov r13, [S_ARGC]
 cli_loop:
@@ -217,48 +235,288 @@ L_nt_none:
     mov rcx, rsi
     ret
 
-path_depth_delta: // rdi=ptr, rsi=len -> rax=层数变化
+path_segments: // rdi=ptr, rsi=len -> rax=路径段数
+    test rsi, rsi
+    jne short L_ps_nonempty
+    xor eax, eax
+    ret
+L_ps_nonempty:
+    mov eax, 0x1
+    xor ecx, ecx
+L_ps_loop:
+    cmp rcx, rsi
+    jae short L_ps_done
+    cmp byte [rdi + rcx], 0x2f
+    jne short L_ps_next
+    inc eax
+L_ps_next:
+    inc rcx
+    jmp short L_ps_loop
+L_ps_done:
+    ret
+
+path_dirname: // rdi=ptr, rsi=len -> rax=ptr, rdx=dir_len
+    mov rax, rdi
+    mov rdx, rsi
+    test rdx, rdx
+    je short L_pd_done
+L_pd_loop:
+    dec rdx
+    cmp byte [rax + rdx], 0x2f
+    je short L_pd_done
+    test rdx, rdx
+    jne short L_pd_loop
+L_pd_done:
+    ret
+
+path_normalize: // rdi=base_ptr, rsi=base_len, rdx=rel_ptr, rcx=rel_len -> rax=ptr, rdx=len
+{
+    alias PN_BASE_PTR = rsp
+    alias PN_BASE_LEN = rsp + 0x8
+    alias PN_REL_PTR = rsp + 0x10
+    alias PN_REL_END = rsp + 0x18
+    alias PN_OUT_PTR = rsp + 0x20
+    alias PN_OUT_LEN = rsp + 0x28
+    alias PN_SEG_END = rsp + 0x30
     push rbx
-    mov r8, rdi
-    lea r9, [rdi + rsi]
-    xor ebx, ebx
-L_pdd_skip:
-    cmp r8, r9
-    jae L_pdd_done
-    cmp byte [r8], 0x2f
-    jne L_pdd_start
-    inc r8
-    jmp L_pdd_skip
-L_pdd_start:
-    mov r10, r8
-L_pdd_scan:
-    cmp r8, r9
-    jae L_pdd_seg_done
-    cmp byte [r8], 0x2f
-    je L_pdd_seg_done
-    inc r8
-    jmp L_pdd_scan
-L_pdd_seg_done:
-    mov rcx, r8
-    sub rcx, r10
+    push r12
+    push r13
+    push r14
+    sub rsp, 0x38
+    mov [PN_BASE_PTR], rdi
+    mov [PN_BASE_LEN], rsi
+    mov [PN_REL_PTR], rdx
+    lea rax, [rdx + rcx]
+    mov [PN_REL_END], rax
+    mov rdi, rsi
+    add rdi, rcx
+    add rdi, 0x1
+    call arena_alloc
+    mov [PN_OUT_PTR], rax
+    mov rcx, [PN_BASE_LEN]
+    mov [PN_OUT_LEN], rcx
+    test rcx, rcx
+    je short L_pn_rel_start
+    mov rdi, rax
+    mov rsi, [PN_BASE_PTR]
+    mov rdx, rcx
+    call std.core.mem.copy
+L_pn_rel_start:
+    mov r12, [PN_REL_PTR]
+    mov r13, [PN_REL_END]
+L_pn_loop:
+    cmp r12, r13
+    jae L_pn_done
+    cmp byte [r12], 0x2f
+    jne short L_pn_seg_start
+    inc r12
+    jmp short L_pn_loop
+L_pn_seg_start:
+    mov r14, r12
+L_pn_scan:
+    cmp r12, r13
+    jae L_pn_seg_end
+    cmp byte [r12], 0x2f
+    je L_pn_seg_end
+    inc r12
+    jmp short L_pn_scan
+L_pn_seg_end:
+    mov [PN_SEG_END], r12
+    mov rcx, r12
+    sub rcx, r14
     cmp rcx, 0x1
-    jne L_pdd_not_dot
-    cmp byte [r10], 0x2e
-    je L_pdd_skip
-L_pdd_not_dot:
+    jne short L_pn_check_dotdot
+    cmp byte [r14], 0x2e
+    je L_pn_loop
+L_pn_check_dotdot:
     cmp rcx, 0x2
-    jne L_pdd_add
-    cmp byte [r10], 0x2e
-    jne L_pdd_add
-    cmp byte [r10 + 0x1], 0x2e
-    jne L_pdd_add
-    dec rbx
-    jmp L_pdd_skip
-L_pdd_add:
-    inc rbx
-    jmp L_pdd_skip
-L_pdd_done:
-    mov rax, rbx
+    jne L_pn_append
+    cmp byte [r14], 0x2e
+    jne L_pn_append
+    cmp byte [r14 + 0x1], 0x2e
+    jne L_pn_append
+    mov rdx, [PN_OUT_LEN]
+    test rdx, rdx
+    je L_pn_loop
+    mov rcx, [PN_OUT_PTR]
+    mov rax, rdx
+L_pn_pop_loop:
+    dec rax
+    cmp byte [rcx + rax], 0x2f
+    je L_pn_pop_done
+    test rax, rax
+    jne L_pn_pop_loop
+    xor eax, eax
+L_pn_pop_done:
+    mov [PN_OUT_LEN], rax
+    jmp L_pn_loop
+L_pn_append:
+    mov r8, [PN_OUT_LEN]
+    mov r9, [PN_OUT_PTR]
+    test r8, r8
+    je short L_pn_no_slash
+    mov byte [r9 + r8], 0x2f
+    inc r8
+L_pn_no_slash:
+    mov [PN_OUT_LEN], r8
+    mov rdi, r9
+    add rdi, r8
+    mov rsi, r14
+    mov rdx, [PN_SEG_END]
+    sub rdx, r14
+    call std.core.mem.copy
+    mov rax, [PN_SEG_END]
+    sub rax, r14
+    add [PN_OUT_LEN], rax
+    jmp L_pn_loop
+L_pn_done:
+    mov rax, [PN_OUT_PTR]
+    mov rdx, [PN_OUT_LEN]
+    add rsp, 0x38
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+file_new: // rdi=dir_ptr, rsi=dir_len -> rax=新文件索引
+{
+    alias FN_PTR = rsp
+    alias FN_LEN = rsp + 0x8
+    alias FN_IDX = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov [FN_PTR], rdi
+    mov [FN_LEN], rsi
+    mov r12, [FILES_BUF + STD_BUF_OFF_LEN]
+    mov rbx, r12
+    shr rbx, 5
+    mov [FN_IDX], rbx
+    mov rdi, FILES_BUF
+    mov rsi, r12
+    add rsi, FILE_SIZE
+    call std.buf.resize
+    test rax, rax
+    js die
+    mov rbx, [FN_IDX]
+    shl rbx, 5
+    add rbx, [FILES_BUF + STD_BUF_OFF_PTR]
+    mov rax, [FN_PTR]
+    mov [rbx + FILE_DIR_PTR], rax
+    mov rax, [FN_LEN]
+    mov [rbx + FILE_DIR_LEN], rax
+    mov rdi, [FN_PTR]
+    mov rsi, [FN_LEN]
+    call path_segments
+    mov [rbx + FILE_DEPTH], rax
+    mov rax, [FN_IDX]
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+file_get_dir: // rdi=file_idx -> rax=dir_ptr, rdx=dir_len
+    mov rax, rdi
+    shl rax, 5
+    add rax, [FILES_BUF + STD_BUF_OFF_PTR]
+    mov rdx, [rax + FILE_DIR_LEN]
+    mov rax, [rax + FILE_DIR_PTR]
+    ret
+
+file_depth_of: // rdi=file_idx -> rax=depth
+    mov rax, rdi
+    shl rax, 5
+    add rax, [FILES_BUF + STD_BUF_OFF_PTR]
+    mov rax, [rax + FILE_DEPTH]
+    ret
+
+chdir_between: // rdi=old_ptr, rsi=old_len, rdx=new_ptr, rcx=new_len
+{
+    alias CB_NEW_PTR = rsp
+    alias CB_NEW_LEN = rsp + 0x8
+    push rbx
+    sub rsp, 0x10
+    mov [CB_NEW_PTR], rdx
+    mov [CB_NEW_LEN], rcx
+    test rsi, rsi
+    je short L_chb_new
+    call path_segments
+    test rax, rax
+    je short L_chb_new
+    mov rbx, rax
+    mov rdi, CHDIR_BUF
+    mov byte [rdi], 0x2e
+    mov byte [rdi + 0x1], 0x2e
+    mov rcx, 0x2
+    mov rax, 0x1
+L_chb_build:
+    cmp rax, rbx
+    jae short L_chb_built
+    mov byte [rdi + rcx], 0x2f
+    mov byte [rdi + rcx + 0x1], 0x2e
+    mov byte [rdi + rcx + 0x2], 0x2e
+    add rcx, 0x3
+    inc rax
+    jmp short L_chb_build
+L_chb_built:
+    mov rdi, CHDIR_BUF
+    mov rsi, rcx
+    call std.process.set_cwd
+    test rax, rax
+    js die
+L_chb_new:
+    mov rsi, [CB_NEW_LEN]
+    test rsi, rsi
+    je short L_chb_done
+    mov rdi, [CB_NEW_PTR]
+    call std.process.set_cwd
+    test rax, rax
+    js die
+L_chb_done:
+    add rsp, 0x10
+    pop rbx
+    ret
+}
+
+cwd_switch: // rdi=target_file_id
+    cmp rdi, [S_CWD_FILE]
+    je short L_cs_done
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov rdi, [S_CWD_FILE]
+    call file_get_dir
+    mov r12, rax
+    mov r13, rdx
+    mov rdi, rbx
+    call file_get_dir
+    mov r8, rax
+    mov r9, rdx
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, r8
+    mov rcx, r9
+    call chdir_between
+    mov [S_CWD_FILE], rbx
+    pop r13
+    pop r12
+    pop rbx
+L_cs_done:
+    ret
+
+switch_file_ctx: // rdi=file_id
+    push rbx
+    mov rbx, rdi
+    mov [S_CUR_FILE], rbx
+    call cwd_switch
+    mov rdi, rbx
+    call file_depth_of
+    mov [S_DEPTH], rax
+    call setup_builtin_vars
     pop rbx
     ret
 
@@ -812,30 +1070,72 @@ L_sbv_done:
 include_file: // rdi=path, rsi=len
 {
     alias IF_BUF = rsp
+    alias IF_PATH_PTR = rsp + 0x18
+    alias IF_PATH_LEN = rsp + 0x20
+    alias IF_CONTENT_PTR = rsp + 0x28
+    alias IF_CONTENT_LEN = rsp + 0x30
+    alias IF_OLD_FILE = rsp + 0x38
+    alias IF_DEF_PTR = rsp + 0x40
+    alias IF_DEF_LEN = rsp + 0x48
+    alias IF_CHILD_ID = rsp + 0x50
     push rbx
     push r12
-    sub rsp, STD_BUF_SIZE
-    mov rbx, rdi
-    mov r12, rsi
+    sub rsp, 0x58
+    mov [IF_PATH_PTR], rdi
+    mov [IF_PATH_LEN], rsi
     lea rdi, [IF_BUF]
     call std.buf.init
-    mov rdi, rbx
-    mov rsi, r12
+    mov rdi, [IF_PATH_PTR]
+    mov rsi, [IF_PATH_LEN]
     lea rdx, [IF_BUF]
     call std.io.file.read_all_buf
     test rax, rax
     js L_if_error
     mov rdi, [IF_BUF + STD_BUF_OFF_PTR]
     mov rsi, [IF_BUF + STD_BUF_OFF_LEN]
-    mov r12, rsi
+    mov [IF_CONTENT_LEN], rsi
     call arena_dup
-    mov rbx, rax
+    mov [IF_CONTENT_PTR], rax
     lea rdi, [IF_BUF]
     call std.buf.free
-    mov rdi, rbx
-    mov rsi, r12
+    mov rdi, [S_CUR_FILE]
+    call file_get_dir
+    mov r12, rax
+    mov rbx, rdx
+    mov rdi, r12
+    mov rsi, rbx
+    mov rdx, [IF_PATH_PTR]
+    mov rcx, [IF_PATH_LEN]
+    call path_normalize
+    mov rdi, rax
+    mov rsi, rdx
+    call path_dirname
+    mov rdi, rax
+    mov rsi, rdx
+    call file_new
+    mov [IF_CHILD_ID], rax
+    mov rax, [S_CUR_FILE]
+    mov [IF_OLD_FILE], rax
+    mov rax, [S_DEFAULT_TARGET_PTR]
+    mov [IF_DEF_PTR], rax
+    mov rax, [S_DEFAULT_TARGET_LEN]
+    mov [IF_DEF_LEN], rax
+    mov rdi, [IF_CHILD_ID]
+    call switch_file_ctx
+    mov qword [S_DEFAULT_TARGET_PTR], 0
+    mov qword [S_DEFAULT_TARGET_LEN], 0
+    mov qword [S_CURRENT_RULE], -1
+    mov rdi, [IF_CONTENT_PTR]
+    mov rsi, [IF_CONTENT_LEN]
     call parse_buffer
-    add rsp, STD_BUF_SIZE
+    mov rdi, [IF_OLD_FILE]
+    call switch_file_ctx
+    mov rax, [IF_DEF_PTR]
+    mov [S_DEFAULT_TARGET_PTR], rax
+    mov rax, [IF_DEF_LEN]
+    mov [S_DEFAULT_TARGET_LEN], rax
+    mov qword [S_CURRENT_RULE], -1
+    add rsp, 0x58
     pop r12
     pop rbx
     ret
@@ -1167,6 +1467,8 @@ L_pl_sp_colon_found:
     mov [rbx + SUBPROJ_PATH_PTR], rax
     mov rax, [PL_VAL_LEN]
     mov [rbx + SUBPROJ_PATH_LEN], rax
+    mov rax, [S_CUR_FILE]
+    mov [rbx + SUBPROJ_FILE], rax
     jmp L_pl_done
 L_pl_normal_line:
     mov rbx, r12
@@ -1366,6 +1668,8 @@ L_pl_add_rule:
     mov [rbx + RULE_PREREQ_PTR], rax
     mov rax, [PL_PREREQ_LEN]
     mov [rbx + RULE_PREREQ_LEN], rax
+    mov rax, [S_CUR_FILE]
+    mov [rbx + RULE_FILE], rax
     mov qword [rbx + RULE_RECIPE_FIRST], -1
     mov qword [rbx + RULE_RECIPE_LAST], -1
     mov rcx, rbx
@@ -1446,23 +1750,36 @@ L_ip_exit:
     pop rbx
     ret
 
-find_rule_explicit: // rdi=name_ptr, rsi=name_len -> rax=规则索引 或 -1
+find_rule_explicit: // rdi=name_ptr, rsi=name_len -> rax=规则索引 或 -1, rdx=所在文件索引
+{
+    alias FRE_PASS = rsp
+    alias FRE_RULE = rsp + 0x8
     push rbx
     push r12
     push r13
     push r14
     push r15
+    sub rsp, 0x10
     mov r12, rdi
     mov r13, rsi
+    mov qword [FRE_PASS], 0
+L_fre_restart:
     xor r14d, r14d
     mov r15, [RULES_BUF + STD_BUF_OFF_LEN]
     shr r15, 6
 L_fre_loop:
     cmp r14, r15
-    jae L_fre_not
+    jae L_fre_pass_done
     mov rbx, r14
     shl rbx, 6
     add rbx, [RULES_BUF + STD_BUF_OFF_PTR]
+    mov [FRE_RULE], rbx
+    cmp qword [FRE_PASS], 0
+    jne short L_fre_target
+    mov rax, [rbx + RULE_FILE]
+    cmp rax, [S_CUR_FILE]
+    jne L_fre_next
+L_fre_target:
     mov rdi, [rbx + RULE_TARGET_PTR]
     mov rsi, [rbx + RULE_TARGET_LEN]
     mov dl, 0x25
@@ -1481,16 +1798,26 @@ L_fre_next:
     jmp L_fre_loop
 L_fre_found:
     mov rax, r14
+    mov rdx, [FRE_RULE]
+    mov rdx, [rdx + RULE_FILE]
     jmp L_fre_exit
+L_fre_pass_done:
+    cmp qword [FRE_PASS], 0
+    jne L_fre_not
+    mov qword [FRE_PASS], 1
+    jmp L_fre_restart
 L_fre_not:
     mov rax, -1
+    mov rdx, -1
 L_fre_exit:
+    add rsp, 0x10
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     ret
+}
 
 match_pattern: // rdi=pat_ptr, rsi=pat_len, rdx=name_ptr, rcx=name_len -> rax=1/0, rdx=stem_ptr, rcx=stem_len
     push rbx
@@ -1567,23 +1894,38 @@ L_mp_exit:
     pop rbx
     ret
 
-find_pattern_rule: // rdi=name_ptr, rsi=name_len -> rax=规则索引(-1), rdx=stem_ptr, rcx=stem_len
+find_pattern_rule: // rdi=name_ptr, rsi=name_len -> rax=规则索引(-1), rdx=stem_ptr, rcx=stem_len, r8=文件索引
+{
+    alias FPR_PASS = rsp
+    alias FPR_RULE = rsp + 0x8
+    alias FPR_STEM_PTR = rsp + 0x10
+    alias FPR_STEM_LEN = rsp + 0x18
     push rbx
     push r12
     push r13
     push r14
     push r15
+    sub rsp, 0x20
     mov r12, rdi
     mov r13, rsi
+    mov qword [FPR_PASS], 0
+L_fpr_restart:
     xor r14d, r14d
     mov r15, [RULES_BUF + STD_BUF_OFF_LEN]
     shr r15, 6
 L_fpr_loop:
     cmp r14, r15
-    jae L_fpr_not
+    jae L_fpr_pass_done
     mov rbx, r14
     shl rbx, 6
     add rbx, [RULES_BUF + STD_BUF_OFF_PTR]
+    mov [FPR_RULE], rbx
+    cmp qword [FPR_PASS], 0
+    jne short L_fpr_target
+    mov rax, [rbx + RULE_FILE]
+    cmp rax, [S_CUR_FILE]
+    jne L_fpr_next
+L_fpr_target:
     mov rdi, [rbx + RULE_TARGET_PTR]
     mov rsi, [rbx + RULE_TARGET_LEN]
     mov dl, 0x25
@@ -1597,22 +1939,36 @@ L_fpr_loop:
     call match_pattern
     test rax, rax
     je L_fpr_next
+    mov [FPR_STEM_PTR], rdx
+    mov [FPR_STEM_LEN], rcx
+    mov rax, [FPR_RULE]
+    mov r8, [rax + RULE_FILE]
     mov rax, r14
+    mov rdx, [FPR_STEM_PTR]
+    mov rcx, [FPR_STEM_LEN]
     jmp L_fpr_exit
 L_fpr_next:
     inc r14
     jmp L_fpr_loop
+L_fpr_pass_done:
+    cmp qword [FPR_PASS], 0
+    jne L_fpr_not
+    mov qword [FPR_PASS], 1
+    jmp L_fpr_restart
 L_fpr_not:
     mov rax, -1
     xor edx, edx
     xor ecx, ecx
+    mov r8, -1
 L_fpr_exit:
+    add rsp, 0x20
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     ret
+}
 
 substitute_prereq: // rdi=raw_ptr, rsi=raw_len, rdx=stem_ptr, rcx=stem_len -> rax=ptr, rdx=len
 {
@@ -1730,13 +2086,14 @@ node_find_or_create: // rdi=name_ptr, rsi=name_len -> rax=节点索引
     alias NF_HAS_RULE = rsp + 0x38
     alias NF_PHONY = rsp + 0x40
     alias NF_RULE_IDX = rsp + 0x48
+    alias NF_OWNER = rsp + 0x50
     push rbx
     push rbp
     push r12
     push r13
     push r14
     push r15
-    sub rsp, 0x50
+    sub rsp, 0x60
     mov r12, rdi
     mov r13, rsi
     xor r14d, r14d
@@ -1769,6 +2126,8 @@ L_nfc_new:
     mov qword [NF_STEM_PTR], 0
     mov qword [NF_STEM_LEN], 0
     mov qword [NF_HAS_RULE], 0
+    mov rax, [S_CUR_FILE]
+    mov [NF_OWNER], rax
     mov rdi, r12
     mov rsi, r13
     call find_rule_explicit
@@ -1776,6 +2135,7 @@ L_nfc_new:
     je L_nfc_pattern
     mov qword [NF_HAS_RULE], 1
     mov [NF_RULE_IDX], rax
+    mov [NF_OWNER], rdx
     mov rbx, rax
     shl rbx, 6
     add rbx, [RULES_BUF + STD_BUF_OFF_PTR]
@@ -1796,6 +2156,7 @@ L_nfc_pattern:
     mov [NF_RULE_IDX], rax
     mov [NF_STEM_PTR], rdx
     mov [NF_STEM_LEN], rcx
+    mov [NF_OWNER], r8
     mov rbx, rax
     shl rbx, 6
     add rbx, [RULES_BUF + STD_BUF_OFF_PTR]
@@ -1845,11 +2206,13 @@ L_nfc_build:
     mov [rbx + NODE_PHONY], rax
     mov rax, [NF_HAS_RULE]
     mov [rbx + NODE_HAS_RULE], rax
+    mov rax, [NF_OWNER]
+    mov [rbx + NODE_FILE], rax
     mov rax, rbx
     sub rax, [NODES_BUF + STD_BUF_OFF_PTR]
     shr rax, 7
 L_nfc_exit:
-    add rsp, 0x50
+    add rsp, 0x60
     pop r15
     pop r14
     pop r13
@@ -1870,13 +2233,15 @@ build_node: // rdi=node_index -> rax=updated(0/1)
     alias BN_TOK_LEN = rsp + 0x30
     alias BN_NODE_PTR = rsp + 0x38
     alias BN_NEED = rsp + 0x40
+    alias BN_PREV_FILE = rsp + 0x48
+    alias BN_RET = rsp + 0x50
     push rbx
     push rbp
     push r12
     push r13
     push r14
     push r15
-    sub rsp, 0x48
+    sub rsp, 0x58
     mov rbx, rdi
     mov rdi, rbx
     call node_ptr
@@ -1891,6 +2256,12 @@ build_node: // rdi=node_index -> rax=updated(0/1)
     mov rdi, rbx
     call node_ptr
     mov [BN_NODE_PTR], rax
+    mov rax, [S_CUR_FILE]
+    mov [BN_PREV_FILE], rax
+    mov rax, [BN_NODE_PTR]
+    mov rdi, [rax + NODE_FILE]
+    call switch_file_ctx
+    mov rax, [BN_NODE_PTR]
     mov rdi, [rax + NODE_TARGET_PTR]
     mov rsi, [rax + NODE_TARGET_LEN]
     call std.io.file.mtime
@@ -1989,19 +2360,25 @@ L_bn_done_zero:
     call node_ptr
     mov qword [rax + NODE_STATE], 0x2
     xor eax, eax
-    jmp L_bn_exit
+    mov [BN_RET], rax
+    jmp L_bn_restore
 L_bn_done_with_updated:
     mov rdi, rbx
     call node_ptr
     mov qword [rax + NODE_STATE], 0x2
     mov rax, [rax + NODE_UPDATED]
+    mov [BN_RET], rax
+L_bn_restore:
+    mov rdi, [BN_PREV_FILE]
+    call switch_file_ctx
+    mov rax, [BN_RET]
     jmp L_bn_exit
 L_bn_cached:
     mov rdi, rbx
     call node_ptr
     mov rax, [rax + NODE_UPDATED]
 L_bn_exit:
-    add rsp, 0x48
+    add rsp, 0x58
     pop r15
     pop r14
     pop r13
@@ -2103,6 +2480,9 @@ maybe_redirect_subproject:
 L_mr_loop:
     cmp r13, r15
     jae L_mr_done
+    mov rax, [r13 + SUBPROJ_FILE]
+    cmp rax, [S_CUR_FILE]
+    jne L_mr_next
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [r13 + SUBPROJ_NAME_PTR]
@@ -2110,20 +2490,33 @@ L_mr_loop:
     call std.text.equals
     test rax, rax
     jne L_mr_found
+L_mr_next:
     add r13, SUBPROJ_SIZE
     jmp L_mr_loop
 L_mr_found:
     mov rdi, [r13 + SUBPROJ_PATH_PTR]
     mov rsi, [r13 + SUBPROJ_PATH_LEN]
-    call std.process.set_cwd
-    test rax, rax
-    js die
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, [S_CUR_FILE]
+    call file_get_dir
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, rbx
+    mov rcx, r12
+    call path_normalize
+    mov rbx, rax
+    mov r12, rdx
     mov rdi, GOALS_BUF
     xor esi, esi
     mov edx, 0x10
     call std.buf.delete
     test rax, rax
     js die
+    mov rdi, rbx
+    mov rsi, r12
+    call file_new
+    mov r14, rax
     mov qword [VARS_BUF + STD_BUF_OFF_LEN], 0
     mov qword [RULES_BUF + STD_BUF_OFF_LEN], 0
     mov qword [RECIPES_BUF + STD_BUF_OFF_LEN], 0
@@ -2132,14 +2525,9 @@ L_mr_found:
     mov qword [SUBPROJ_BUF + STD_BUF_OFF_LEN], 0
     mov qword [S_CURRENT_RULE], -1
     mov qword [S_DEFAULT_TARGET_PTR], 0
-    lea rax, [rel default_makefile]
-    mov [S_MF_PATH], rax
-    mov qword [S_MF_PATH_LEN], 0x8
-    mov rdi, [r13 + SUBPROJ_PATH_PTR]
-    mov rsi, [r13 + SUBPROJ_PATH_LEN]
-    call path_depth_delta
-    add [S_DEPTH], rax
-    call setup_builtin_vars
+    mov qword [S_DEFAULT_TARGET_LEN], 0
+    mov rdi, r14
+    call switch_file_ctx
     call parse_makefile
     mov eax, 0x1
     jmp L_mr_exit

@@ -10,7 +10,7 @@
 ```
 
 - 默认读取当前目录的 `Makefile`；未指定目标时构建第一个非特殊规则目标。
-- 若第一个目标匹配 Makefile 中 `subproject <target_name>: <path>` 声明的子项目名，则切换到 `<path>` 子目录并读取其中的 `Makefile`，把剩余参数作为该子 Makefile 的目标；没有剩余参数时构建其默认目标。子 Makefile 中也可继续声明 `subproject`。
+- 若第一个目标匹配 Makefile 中 `subproject <target_name>: <path>` 声明的子项目名，则切换到当前 Makefile 目录下规范化后的 `<path>` 目录并读取其中的 `Makefile`，把剩余参数作为该子 Makefile 的目标；没有剩余参数时构建其默认目标。子 Makefile 中也可继续声明 `subproject`。
 - 成功退出 0；解析、依赖或配方执行失败时向 stderr 输出 `rmake: error` 并退出 1。
 - 每条配方行在执行前打印到 stdout（以 `@` 开头的配方行静默执行），然后经 `/bin/sh -c` 执行；命令返回非零时立即停止。
 
@@ -18,10 +18,11 @@
 
 - 注释：整行以 `#` 开头（忽略前导空白）的行；空行忽略。
 - 子项目：`subproject <target_name>: <path>`，声明命令行目标到子目录的重定向；名称与路径均不能包含空白。
-- include：`include <path>...`，按当前工作目录读取一个或多个文件并解析；路径支持变量展开，可在被包含文件中继续 include。
+- include：`include <path>...`，按当前 Makefile 目录读取一个或多个文件并解析；每个被包含文件使用自身所在目录作为文件上下文，规则与配方绑定到该目录，路径支持变量展开，可在被包含文件中继续 include；变量在各 Makefile 间共享。
+- 跨文件目标：当前文件优先按规则所在文件匹配目标，未命中时按解析顺序搜索其它已加载 Makefile（如通过 include 加载的文件）；命中的目标在规则所属文件目录中检查时间戳并执行配方。
 - 变量：`NAME = value`（使用时展开）、`NAME += value`（追加，以空格分隔）、`NAME ?= value`（未定义时才设置）、`NAME := value`（解析时立即展开）。
 - 变量引用：`$(NAME)` 或 `${NAME}`；`$$` 表示字面 `$`。支持递归变量展开，最大深度 32。
-- 内建变量：`RMAKE_PROJECT_DIR`（当前 rmake 进程使用的根 Makefile 所在目录相对当前目录的路径；根目录为 `.`，进入子项目后为 `..`、`../..` 等）。
+- 内建变量：`RMAKE_PROJECT_DIR`（根 Makefile 所在目录相对当前文件目录的路径；根目录为 `.`，子目录按层数为 `..`、`../..` 等，并在切换文件上下文时更新）。
 - 规则：`target: prereq...`（每条规则单个目标）；目标与依赖中的变量在解析时展开。
 - 模式规则：目标中用 `%` 匹配主干，依赖中的 `%` 替换为同一主干；例如 `build/%.obj: src/%.rasm`。
 - `.PHONY: target...`：声明伪目标，伪目标总是执行配方并触发依赖它的目标重建。

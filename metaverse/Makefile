@@ -1,6 +1,7 @@
 # metaverse 内核镜像与 qemu 验证环境 Makefile
 
 include ../Makefile.common
+include ../std/Makefile
 
 GRUB_MODULES = part_gpt fat ext2 normal configfile search search_fs_file search_label fshelp multiboot2 all_video efi_gop
 OVMF_CODE = /usr/share/edk2/x64/OVMF_CODE.4m.fd
@@ -30,10 +31,10 @@ clean:
 
 build/entry.obj: src/entry.rasm
     @mkdir -p build
-    $(RASM) $< $@
+    $(RASM) --include-dir $(STD_INCLUDE_DIR) $< $@
 
-build/entry.mb2: build/entry.obj
-    $(RLD) raw $@ $<
+build/entry.mb2: build/entry.obj std-core
+    $(RLD) raw $@ $< $(BUILD_DIR)/std/std.core.ranlib
 
 build/grub.cfg: Makefile
     @mkdir -p build
