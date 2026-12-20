@@ -40,6 +40,7 @@ alias OBF_FILESIZE = 0x08
 alias OBF_IMAGEPTR = 0x10
 alias OBF_IMAGESIZE = 0x18
 alias OBF_RELOCEND = 0x20
+alias OBF_ADDR = 0x28
 alias OBF_EXPORTS = 0x30
 alias OBF_EXPORTN = 0x38
 alias OBF_RELOCS = 0x40

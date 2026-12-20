@@ -43,17 +43,19 @@ expect_status() {
     fi
 }
 
-for name in expected_pair_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw expected_gc_raw expected_unref_raw expected_preserve_raw expected_jump_raw expected_poly_raw \
+for name in expected_pair_raw expected_cont_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw expected_gc_raw expected_unref_raw expected_preserve_raw expected_jump_raw expected_poly_raw \
             raw_bad_addr raw_dup_sym raw_overlap raw_bad_len raw_overlap_sym; do
     extract_raw "$name"
 done
 
-for name in obj_a obj_b obj_default_entry obj_entry obj_elf_abs obj_reloc obj_gc_main obj_gc_lib obj_unref obj_preserve obj_jump obj_poly; do
+for name in obj_a obj_b obj_cont_a obj_cont_b obj_default_entry obj_entry obj_elf_abs obj_reloc obj_gc_main obj_gc_lib obj_unref obj_preserve obj_jump obj_poly; do
     assemble "$name"
 done
 
 "$RLD" raw "$TMP/pair.raw" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
 cmp "$TMP/pair.raw" "$TMP/expected_pair_raw.obj"
+"$RLD" raw "$TMP/cont.raw" "$TMP/obj_cont_a.obj" "$TMP/obj_cont_b.obj"
+cmp "$TMP/cont.raw" "$TMP/expected_cont_raw.obj"
 
 "$RLD" raw "$TMP/default.raw" "$TMP/obj_default_entry.obj"
 cmp "$TMP/default.raw" "$TMP/expected_default_raw.obj"

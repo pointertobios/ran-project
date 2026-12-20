@@ -4,7 +4,7 @@
     .include "std/mem/allocate.rasmh"
     .include "std/mem/copy.rasmh"
 
-    .extern die, reloc_next
+    .extern die, reloc_next, obj_map_addr
 
     .export compact_images
 compact_images:
@@ -323,6 +323,40 @@ ci_seg_obj_done:
     inc qword [S_TMP0]
     jmp ci_seg_obj
 ci_seg_done:
+// 第三阶段后：按对象顺序计算地址基址，后一对象从前一对象末尾地址顺延
+    mov rax, [S_LINKBASE]
+    add rax, [S_IMGSTART]
+    jc die
+    mov [S_TMP6], rax
+    mov qword [S_TMP0], 0x0
+ci_base_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae ci_base_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
+    mov rax, [S_TMP6]
+    mov [rbx + OBF_ADDR], rax
+    mov rdi, rbx
+    mov rsi, [rbx + OBF_CSIZE]
+    test rsi, rsi
+    je short ci_base_empty
+    dec rsi
+    call obj_map_addr
+    add rax, 0x1
+    jc die
+    jmp short ci_base_end
+ci_base_empty:
+    xor esi, esi
+    call obj_map_addr
+ci_base_end:
+    add rax, [S_TMP6]
+    jc die
+    mov [S_TMP6], rax
+    inc qword [S_TMP0]
+    jmp ci_base_obj
+ci_base_done:
 // 第四阶段：把导出符号值更新为压缩后偏移
     mov qword [S_TMP0], 0x0
 ci_val_obj:

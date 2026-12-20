@@ -238,8 +238,7 @@ rr_term_done:
     mov rdi, rbx
     mov rsi, r15
     call obj_map_addr
-    mov rcx, [S_LINKBASE]
-    add rcx, [rbx + OBF_PLACE]
+    mov rcx, [rbx + OBF_ADDR]
     add rcx, rax
     mov rax, [S_TMP8]
     sub rax, rcx

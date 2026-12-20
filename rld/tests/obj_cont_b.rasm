@@ -1,0 +1,6 @@
+// 测试对象：无 .address，符号地址应紧接前一对象末尾
+    .export func
+
+func:
+    mov eax, 42
+    ret

@@ -245,8 +245,7 @@ fs_same_found:
     mov rdi, rbx
     mov rsi, [r14 + 0x8]
     call obj_map_addr
-    add rax, [S_LINKBASE]
-    add rax, [rbx + OBF_PLACE]
+    add rax, [rbx + OBF_ADDR]
     mov rdx, r14
     mov rcx, rbx
     jmp fs_return
@@ -304,8 +303,7 @@ fs_exp_loop:
     mov rdi, r13
     mov rsi, [r14 + 0x8]
     call obj_map_addr
-    add rax, [S_LINKBASE]
-    add rax, [r13 + OBF_PLACE]
+    add rax, [r13 + OBF_ADDR]
     mov [FS_ADDR], rax
 fs_exp_next:
     add r14, EXPORT_SIZE

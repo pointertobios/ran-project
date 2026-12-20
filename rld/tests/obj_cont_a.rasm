@@ -1,0 +1,8 @@
+// 测试对象：带非零地址基址并调用后续对象函数
+    .address 0x1000
+    .export _start
+    .extern func
+
+_start:
+    call func
+    ret
