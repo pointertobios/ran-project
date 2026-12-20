@@ -43,12 +43,12 @@ expect_status() {
     fi
 }
 
-for name in expected_pair_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw expected_gc_raw expected_unref_raw expected_preserve_raw \
+for name in expected_pair_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw expected_gc_raw expected_unref_raw expected_preserve_raw expected_jump_raw \
             raw_bad_addr raw_dup_sym raw_overlap raw_bad_len raw_overlap_sym; do
     extract_raw "$name"
 done
 
-for name in obj_a obj_b obj_default_entry obj_entry obj_elf_abs obj_reloc obj_gc_main obj_gc_lib obj_unref obj_preserve; do
+for name in obj_a obj_b obj_default_entry obj_entry obj_elf_abs obj_reloc obj_gc_main obj_gc_lib obj_unref obj_preserve obj_jump; do
     assemble "$name"
 done
 
@@ -72,6 +72,17 @@ cmp "$TMP/unref.raw" "$TMP/expected_unref_raw.obj"
 
 "$RLD" raw "$TMP/preserve.raw" "$TMP/obj_preserve.obj"
 cmp "$TMP/preserve.raw" "$TMP/expected_preserve_raw.obj"
+
+"$RLD" raw "$TMP/jump.raw" "$TMP/obj_jump.obj"
+cmp "$TMP/jump.raw" "$TMP/expected_jump_raw.obj"
+
+"$RLD" ranlib "$TMP/jump.lib" "$TMP/obj_jump.obj"
+"$RLD" raw "$TMP/jump_lib.raw" "$TMP/jump.lib"
+cmp "$TMP/jump_lib.raw" "$TMP/expected_jump_raw.obj"
+
+"$RLD" ranlib "$TMP/jump_mix.lib" "$TMP/obj_jump.obj" "$TMP/obj_b.obj"
+"$RLD" raw "$TMP/jump_mix.raw" "$TMP/jump_mix.lib"
+cmp "$TMP/jump_mix.raw" "$TMP/expected_jump_raw.obj"
 
 "$RLD" ranlib "$TMP/pair.lib" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
 "$RLD" raw "$TMP/pair_lib.raw" "$TMP/pair.lib"
@@ -106,11 +117,13 @@ expect_error "ranlib duplicate global" "$RLD" ranlib "$TMP/dup.lib" "$TMP/obj_b.
 expect_error "ranlib duplicate local" "$RLD" ranlib "$TMP/dup_local.lib" "$TMP/obj_reloc.obj" "$TMP/obj_reloc.obj"
 expect_error "undefined symbol" "$RLD" elf "$TMP/undef.elf" "$TMP/obj_a.obj"
 expect_error "duplicate global symbol" "$RLD" elf "$TMP/dup.elf" "$TMP/obj_b.obj" "$TMP/obj_b.obj"
-expect_error "address jump" "$RLD" raw "$TMP/bad_addr.bin" "$TMP/raw_bad_addr.obj"
+expect_error "export offset out of image" "$RLD" raw "$TMP/bad_addr.bin" "$TMP/raw_bad_addr.obj"
 expect_error "duplicate local export" "$RLD" raw "$TMP/dup_sym.bin" "$TMP/raw_dup_sym.obj"
 expect_error "overlapping reloc" "$RLD" raw "$TMP/overlap.bin" "$TMP/raw_overlap.obj"
 expect_error "symbol length out of image" "$RLD" raw "$TMP/bad_len.bin" "$TMP/raw_bad_len.obj"
 expect_error "overlapping symbol ranges" "$RLD" raw "$TMP/overlap_sym.bin" "$TMP/raw_overlap_sym.obj"
+expect_error "elf address jump" "$RLD" elf "$TMP/jump.elf" "$TMP/obj_jump.obj"
+expect_error "elf address jump via ranlib" "$RLD" elf "$TMP/jump_mix.elf" "$TMP/jump_mix.lib"
 expect_error "extern in constant expression" "$RASM" "$TESTS/neg_extern_const.rasm" "$TMP/neg_extern_const.obj"
 expect_error "reserve undefined symbol" "$RASM" "$TESTS/neg_reserve_undef.rasm" "$TMP/neg_reserve_undef.obj"
 

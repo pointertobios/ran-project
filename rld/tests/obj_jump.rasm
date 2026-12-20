@@ -1,0 +1,15 @@
+// 测试对象：地址跳跃（raw/ranlib 支持，ELF 拒绝）
+    .export _start
+    .export dead
+
+    .address 0x1000
+_start:
+    call high_entry
+    ret
+
+dead:
+    .u8 0x90
+
+    .address +0x10000
+high_entry:
+    ret

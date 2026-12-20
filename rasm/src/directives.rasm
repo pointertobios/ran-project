@@ -4,7 +4,7 @@
     .include "std/mem/fill.rasmh"
     .include "std/unicode.rasmh"
 
-    .extern die, tok_advance, expr_parse, parse_directive_values, emit_byte, simple_escape_table, dyn_reserve
+    .extern die, tok_advance, expr_parse, parse_directive_values, emit_byte, simple_escape_table, dyn_reserve, dyn_init
 
     .export parse_directive_entry
 parse_directive_entry: // .str/.rstr/.address/.align/.export/.extern/.reserve/.i386/.amd64 与数据指令分派
@@ -281,6 +281,20 @@ prs_ret:
     pop r12
     ret
 
+// ==== .address 地址映射分段记录 ====
+    .export seg_init
+seg_init: // 初始化地址映射分段表：首项 (0, 0)
+    mov rdi, SEG_DESC
+    call dyn_init
+    mov rdi, SEG_DESC
+    mov rsi, 0x10
+    call dyn_reserve
+    mov qword [rax], 0x0
+    mov qword [rax + 0x8], 0x0
+    add rax, 0x10
+    mov [SEG_DESC + BUF_END], rax
+    ret
+
 // .address：[+]<表达式> 设置或相对增加符号地址计数器
 parse_address_directive:
     push r12
@@ -317,8 +331,31 @@ pad_abs:
     sub rax, rcx
     mov [0x6100f0], rax
 pad_done:
-    cmp qword [0x6100f0], 0x0
-    jne die
+    mov r13, rcx
+    mov rdi, [SEG_DESC + BUF_BASE]
+    mov r8, [SEG_DESC + BUF_END]
+    cmp r8, rdi
+    jbe short pad_seg_append
+    mov rax, [r8 - 0x10]
+    cmp rax, r13
+    jne short pad_seg_check_bias
+    mov rax, [0x6100f0]
+    mov [r8 - 0x8], rax
+    jmp short pad_done2
+pad_seg_check_bias:
+    mov rax, [r8 - 0x8]
+    cmp rax, [0x6100f0]
+    je short pad_done2
+pad_seg_append:
+    mov rdi, SEG_DESC
+    mov rsi, 0x10
+    call dyn_reserve
+    mov [rax], r13
+    mov rcx, [0x6100f0]
+    mov [rax + 0x8], rcx
+    add rax, 0x10
+    mov [SEG_DESC + BUF_END], rax
+pad_done2:
     pop r13
     pop r12
     ret

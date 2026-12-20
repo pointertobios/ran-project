@@ -283,6 +283,47 @@ ci_rel_obj_next:
     inc qword [S_TMP0]
     jmp ci_rel_obj
 ci_rel_done:
+// 第三阶段后：重映射地址映射分段表偏移（保持 bias）
+    mov qword [S_TMP0], 0x0
+ci_seg_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae ci_seg_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
+    mov r12, [rbx + OBF_SEGS]
+    mov r13, [rbx + OBF_SEGN]
+    mov r14, r12
+    mov qword [S_TMP5], 0x0
+ci_seg_loop:
+    test r13, r13
+    je ci_seg_obj_done
+    mov rdi, rbx
+    mov rsi, [r12]
+    call layout_map_offset
+    mov rcx, [r12 + 0x8]
+    cmp qword [S_TMP5], 0
+    je short ci_seg_store
+    cmp rax, [r14 - 0x10]
+    jne short ci_seg_store
+    mov [r14 - 0x8], rcx
+    jmp short ci_seg_next
+ci_seg_store:
+    mov [r14], rax
+    mov [r14 + 0x8], rcx
+    add r14, SEG_SIZE
+    inc qword [S_TMP5]
+ci_seg_next:
+    add r12, SEG_SIZE
+    dec r13
+    jmp ci_seg_loop
+ci_seg_obj_done:
+    mov rax, [S_TMP5]
+    mov [rbx + OBF_SEGN], rax
+    inc qword [S_TMP0]
+    jmp ci_seg_obj
+ci_seg_done:
 // 第四阶段：把导出符号值更新为压缩后偏移
     mov qword [S_TMP0], 0x0
 ci_val_obj:
@@ -325,3 +366,80 @@ ci_val_done:
     pop rbp
     pop rbx
     ret
+
+layout_map_offset: // rdi=对象表项, rsi=旧镜像偏移 -> rax=压缩后偏移
+{
+    alias LMO_OBJ = rsp
+    alias LMO_OLD = rsp + 0x8
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x10
+    mov [LMO_OBJ], rdi
+    mov [LMO_OLD], rsi
+    mov rbx, rdi
+    mov r14, [rbx + OBF_EXPORTS]
+    mov rax, [rbx + OBF_EXPORTN]
+    shl rax, 5
+    add rax, r14
+    mov r15, rax
+    xor r12, r12
+    xor r13, r13
+lmo_loop:
+    cmp r14, r15
+    jae lmo_trailing
+    mov r8, [r14 + 0x8]
+    mov r9, [r14 + 0x10]
+    mov rax, [LMO_OLD]
+    cmp rax, r8
+    jb lmo_gap_inside
+    mov rcx, r8
+    sub rcx, r13
+    add r12, rcx
+    mov r13, r8
+    mov rcx, r8
+    add rcx, r9
+    mov rax, [LMO_OLD]
+    cmp rax, rcx
+    jae lmo_next_block
+    mov eax, [r14 + 0x1c]
+    test eax, eax
+    je lmo_unused_inside
+    mov rax, [LMO_OLD]
+    sub rax, r8
+    add rax, r12
+    jmp lmo_ret
+lmo_unused_inside:
+    mov rax, r12
+    jmp lmo_ret
+lmo_next_block:
+    mov eax, [r14 + 0x1c]
+    test eax, eax
+    je lmo_skip_block
+    add r12, r9
+lmo_skip_block:
+    mov r13, rcx
+    add r14, EXPORT_SIZE
+    jmp lmo_loop
+lmo_gap_inside:
+    mov rax, [LMO_OLD]
+    sub rax, r13
+    add rax, r12
+    jmp lmo_ret
+lmo_trailing:
+    mov rax, [LMO_OLD]
+    sub rax, r13
+    add rax, r12
+lmo_ret:
+    add rsp, 0x10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+}

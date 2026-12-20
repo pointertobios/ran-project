@@ -3,7 +3,7 @@
     .include "std/text.rasmh"
     .include "std/buf.rasmh"
 
-    .extern die
+    .extern die, obj_map_addr
 
 // ==== 符号重名检查 ====
     .export check_dups
@@ -79,7 +79,7 @@ cd_same_loop:
     call std.text.equals
     test rax, rax
     jne die
-// 同对象内符号地址范围不得重叠
+// 同对象内符号镜像范围不得重叠
     mov rax, [r14 + 0x8]
     mov rcx, [r14 + 0x10]
     add rcx, rax
@@ -242,9 +242,11 @@ fs_same_loop:
     add r14, EXPORT_SIZE
     jmp fs_same_loop
 fs_same_found:
-    mov rax, [S_LINKBASE]
+    mov rdi, rbx
+    mov rsi, [r14 + 0x8]
+    call obj_map_addr
+    add rax, [S_LINKBASE]
     add rax, [rbx + OBF_PLACE]
-    add rax, [r14 + 0x8]
     mov rdx, r14
     mov rcx, rbx
     jmp fs_return
@@ -299,9 +301,11 @@ fs_exp_loop:
     mov qword [FS_FOUND], 0x1
     mov [FS_EXPORT], r14
     mov [FS_OBJ], r13
-    mov rax, [S_LINKBASE]
+    mov rdi, r13
+    mov rsi, [r14 + 0x8]
+    call obj_map_addr
+    add rax, [S_LINKBASE]
     add rax, [r13 + OBF_PLACE]
-    add rax, [r14 + 0x8]
     mov [FS_ADDR], rax
 fs_exp_next:
     add r14, EXPORT_SIZE

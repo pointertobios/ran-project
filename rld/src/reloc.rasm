@@ -2,7 +2,7 @@
     .include "defs.rasmh"
     .include "std/buf.rasmh"
 
-    .extern die, find_sym
+    .extern die, find_sym, obj_map_addr
 
 reloc_width: // rdi=重定位类型 -> rax=写入宽度；未知类型报错
     cmp rdi, R_ABS8
@@ -189,9 +189,14 @@ rr_rel_loop:
     jb short rr_value_ready
     cmp rbp, 6
     ja die
+    mov [S_TMP8], rax
+    mov rdi, rbx
+    mov rsi, r15
+    call obj_map_addr
     mov rcx, [S_LINKBASE]
     add rcx, [rbx + OBF_PLACE]
-    add rcx, r15
+    add rcx, rax
+    mov rax, [S_TMP8]
     sub rax, rcx
 rr_value_ready:
     cmp rbp, R_ABS8

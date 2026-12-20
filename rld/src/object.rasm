@@ -26,7 +26,7 @@ parse_object: // rdi=obj_idx, rsi=file_ptr, rdx=file_size
     cmp eax, ROBJ_MAGIC
     jne die
     movzx eax, word [r13 + 0x4]
-    cmp eax, 0x2
+    cmp eax, ROBJ_VERSION
     jne die
     movzx eax, word [r13 + 0x6]
     cmp eax, ROBJ_HDRSIZE
@@ -89,10 +89,58 @@ parse_object: // rdi=obj_idx, rsi=file_ptr, rdx=file_size
     add rax, r15
     mov [rbx + OBF_STRPTR], rax
     mov [rbx + OBF_STR_SIZE], rbp
-    mov rax, [r13 + 0x30]
+// 地址映射分段表
+    mov eax, [r13 + 0x30]
+    mov r15, rax
+    mov eax, [r13 + 0x34]
+    mov rbp, rax
+    mov rax, rbp
+    shl rax, 4
+    mov rsi, rax
+    mov rdi, r15
+    mov rdx, r14
+    call check_range
+    mov rax, r13
+    add rax, r15
+    mov [rbx + OBF_SEGS], rax
+    mov [rbx + OBF_SEGN], rbp
+// 校验分段表：首项偏移 0、偏移严格递增且不超过镜像大小；ELF 模式禁止非零 bias
+    mov r15, [rbx + OBF_SEGS]
+    mov rbp, [rbx + OBF_SEGN]
+    test rbp, rbp
+    je die
+    mov r8, [r15]
+    test r8, r8
+    jne die
+    cmp r8, [rbx + OBF_IMAGESIZE]
+    ja die
+po_seg_bias:
+    mov rax, [r15 + 0x8]
+    cmp qword [S_MODE], 0x1
+    jne short po_seg_bias_ok
     test rax, rax
     jne die
-// 导出符号值必须落在本对象镜像范围内，禁止地址跳跃
+po_seg_bias_ok:
+    dec rbp
+    je po_seg_done
+po_seg_loop:
+    add r15, SEG_SIZE
+    mov rax, [r15]
+    cmp rax, r8
+    jbe die
+    mov r8, rax
+    cmp r8, [rbx + OBF_IMAGESIZE]
+    ja die
+    mov rax, [r15 + 0x8]
+    cmp qword [S_MODE], 0x1
+    jne short po_seg_loop_next
+    test rax, rax
+    jne die
+po_seg_loop_next:
+    dec rbp
+    jne po_seg_loop
+po_seg_done:
+// 导出符号的镜像偏移与长度必须落在本对象镜像范围内
     mov r15, [rbx + OBF_EXPORTS]
     mov rbp, [rbx + OBF_EXPORTN]
 po_exp_loop:
@@ -135,4 +183,24 @@ po_exp_done:
     pop r12
     pop rbp
     pop rbx
+    ret
+
+    .export obj_map_addr
+obj_map_addr: // rdi=对象表项指针, rsi=镜像偏移 -> rax=映射后地址（偏移 + 分段 bias）
+    mov r8, [rdi + OBF_SEGS]
+    mov r9, [rdi + OBF_SEGN]
+    xor ecx, ecx
+    test r9, r9
+    je short oma_done
+oma_loop:
+    mov rax, [r8]
+    cmp rax, rsi
+    ja short oma_done
+    mov rcx, [r8 + 0x8]
+    add r8, SEG_SIZE
+    dec r9
+    jne oma_loop
+oma_done:
+    mov rax, rsi
+    add rax, rcx
     ret

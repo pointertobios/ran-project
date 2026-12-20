@@ -29,6 +29,7 @@ alias S_TMP9 = 0x40f0b8
 alias S_GC_HEAD = 0x40f0c0
 alias S_GC_TAIL = 0x40f0c8
 alias S_IMGSTART = 0x40f0d0
+alias S_SEGCOUNT = 0x40f0d8
 alias OBJPATHS_BUF = 0x40f0e0  // std.buf：对象路径表（项 16 字节：path_ptr, path_len）
 alias OBJTAB_BUF = 0x40f0f8    // std.buf：对象表（项 0x80 字节）
 alias GCQ_BUF = 0x40f110       // std.buf：GC 队列（项 16 字节：对象表项指针, 导出项指针）
@@ -46,12 +47,16 @@ alias OBF_STRPTR = 0x50
 alias OBF_STR_SIZE = 0x58
 alias OBF_PLACE = 0x60
 alias OBF_CSIZE = 0x68
+alias OBF_SEGS = 0x70
+alias OBF_SEGN = 0x78
 
 // ==== ROBJ 常量 ====
 alias ROBJ_MAGIC = 0x4a424f52
 alias ROBJ_HDRSIZE = 0x38
 alias EXPORT_SIZE = 0x20
+alias ROBJ_VERSION = 0x3
 alias RELOC_SIZE = 0x20
+alias SEG_SIZE = 0x10
 
 // ==== 重定位类型 ====
 alias R_ABS8 = 0

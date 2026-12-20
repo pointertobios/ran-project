@@ -2,7 +2,7 @@
 // 模块划分：rld.rasm（入口、参数解析与流程编排）、io.rasm、util.rasm、object.rasm、
 //           symbols.rasm、reloc.rasm、layout.rasm、ranlib.rasm、elf.rasm，共享定义为 defs.rasmh。
 // 构建方式：各 .rasm 模块分别汇编为 ROBJ 对象，再由 rld elf 链接为 ELF64 可执行文件。
-// 对象内地址均为镜像区相对偏移；链接时按参数顺序拼接镜像并回填地址。
+// 对象内符号与重定位字段使用镜像偏移，经地址映射分段表得到对象相对地址；链接时按参数顺序拼接镜像并回填地址。
 // 目标文件格式见 ../OBJECT_FORMAT.md。
 
     .include "defs.rasmh"

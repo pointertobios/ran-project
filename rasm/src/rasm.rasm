@@ -1,12 +1,12 @@
 // rasm — 两趟式 x86-64 汇编器
 // 编写方式：源码只使用 rasm 自身语法（汇编语句 + .uXX 数据 + alias + 符号 + 表达式），
-// 不依赖外部汇编器、链接器或反汇编器；输出 ROBJ v2 可重定位目标文件（格式见 rld/OBJECT_FORMAT.md）。
+// 不依赖外部汇编器、链接器或反汇编器；输出 ROBJ v3 可重定位目标文件（格式见 rld/OBJECT_FORMAT.md）。
 // 模块划分：rasm.rasm（入口与文件 I/O）、preprocess.rasm、front.rasm、encode.rasm、actions.rasm、
 //           parser.rasm、object.rasm、directives.rasm、instructions.rasm、tables.rasm，共享定义为 defs.rasmh。
 // 构建方式：各 .rasm 模块分别汇编为 ROBJ 对象，再由 rld elf 链接为 ELF64 可执行文件。
 //
 // 支持语法：
-//   .u8/.u16/.u32/.u64 数据定义（值表达式或 res(n) 零保留）；.address [+]<表达式> 设置符号地址（对象模式要求线性，非线性报错）；.align <表达式> 零填充对齐；程序符号 label:；alias 纯文本替换，{ } 划定 alias 词法作用域；
+//   .u8/.u16/.u32/.u64 数据定义（值表达式或 res(n) 零保留）；.address [+]<表达式> 设置符号地址并记录地址映射分段；.align <表达式> 零填充对齐；程序符号 label:；alias 纯文本替换，{ } 划定 alias 词法作用域；
 //   .str "..." 转义字符串；.rstr #"..."# 原始字符串（两侧 # 数量相同，可为 0）；.export 符号[,符号...] 导出全局符号；.extern 符号[,符号...] 声明外部符号；.reserve 符号[,符号...] 标记保留符号；
 //   .include "<path>" 预处理时按当前源文件所在目录解析相对路径并插入文件内容（支持嵌套与绝对路径；相对路径找不到时按 --include-dir 指定目录顺序搜索）；
 //   .i386 / .amd64 切换 32/64 位汇编模式（默认 amd64），按模式校验并生成对应机器码；
@@ -21,7 +21,7 @@
 // 两趟流程：
 //   第一趟：include/alias 与词法作用域预处理 → 词法 DFA → token 递归下降解析；定义符号并输出机器码镜像；
 //           含符号的表达式先输出占位值，并记录到修复表（patch 位置、表达式文本、类型、附加长度）。
-//   第二趟：将修复表达式化简为“单个符号 + 常量加数”生成 ROBJ 重定位表，并生成导出表、字符串表与文件头；
+//   第二趟：将修复表达式化简为“单个符号 + 常量加数”生成 ROBJ 重定位表，并生成导出表、字符串表、地址映射分段表与文件头；
 //           多符号或无法化简的表达式报错。
 //
 // 内存管理：
@@ -153,7 +153,7 @@ usage_msg: // 参数用法提示
     .str "usage: rasm [--include-dir <dir>]... <in.rasm> <out.obj>\n"
 include_dir_opt:
     .str "--include-dir"
-write_out: // rdi=path, rsi=path_len；写出 ROBJ：文件头、镜像、导出表、重定位表与字符串表
+write_out: // rdi=path, rsi=path_len；写出 ROBJ：文件头、镜像、导出表、重定位表、字符串表与地址映射分段表
     push rbx
     push rbp
     push r12
@@ -188,7 +188,7 @@ wo_exp_loop:
     cmp r12, r13
     jae wo_rel_start
     movzx r14, byte [r12]
-    lea rax, [r12 + r14 + 0x9]
+    lea rax, [r12 + r14 + 0x11]
     movzx eax, byte [rax]
     test eax, 0x2
     je short wo_exp_skip
@@ -197,14 +197,14 @@ wo_exp_loop:
     mov rdx, r14
     call write_all
 wo_exp_skip:
-    lea r12, [r12 + r14 + 0xa]
+    lea r12, [r12 + r14 + 0x12]
     jmp wo_exp_loop
 wo_rel_start:
     mov r12, [FIX_DESC + BUF_BASE]
     mov r13, [FIX_DESC + BUF_END]
 wo_rel_loop:
     cmp r12, r13
-    jae wo_done
+    jae wo_seg
     mov rdi, [FIXEXPR_DESC + BUF_BASE]
     add rdi, [r12 + 0x8]
     mov rsi, rdi
@@ -218,6 +218,12 @@ wo_rel_loop:
     call write_all
     add r12, 0x30
     jmp wo_rel_loop
+wo_seg:
+    mov rdi, rbx
+    mov rsi, [SEG_DESC + BUF_BASE]
+    mov rdx, [SEG_DESC + BUF_END]
+    sub rdx, [SEG_DESC + BUF_BASE]
+    call write_all
 wo_done:
     mov rdi, rbx
     call std.io.file.close

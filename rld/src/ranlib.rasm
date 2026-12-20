@@ -50,6 +50,40 @@ wr_sum_obj:
     inc qword [S_TMP0]
     jmp wr_sum_obj
 wr_sum_done:
+// 统计合并后分段表条目数（同一新偏移后者覆盖前者）
+    mov qword [S_SEGCOUNT], 0x0
+    mov rax, 0xffffffffffffffff
+    mov [S_TMP9], rax
+    mov qword [S_TMP0], 0x0
+wr_segcnt_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae wr_segcnt_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
+    mov r14, [rbx + OBF_SEGS]
+    mov r15, [rbx + OBF_SEGN]
+wr_segcnt_loop:
+    test r15, r15
+    je wr_segcnt_obj_done
+    mov rax, [r14]
+    add rax, [rbx + OBF_PLACE]
+    cmp rax, [S_TMP9]
+    je short wr_segcnt_skip
+    mov [S_TMP9], rax
+    inc qword [S_SEGCOUNT]
+wr_segcnt_skip:
+    add r14, SEG_SIZE
+    dec r15
+    jmp wr_segcnt_loop
+wr_segcnt_obj_done:
+    inc qword [S_TMP0]
+    jmp wr_segcnt_obj
+wr_segcnt_done:
+    mov rcx, 0xffffffff
+    cmp [S_SEGCOUNT], rcx
+    ja die
     mov rax, 0x38
     add rax, [S_TMP1]
     jb die
@@ -66,6 +100,14 @@ wr_sum_done:
     mov [S_TMP7], rax
     add rax, [S_TMP4]
     jb die
+    mov rcx, 0xffffffff
+    cmp rax, rcx
+    ja die
+    mov [S_TMP9], rax
+    mov rcx, [S_SEGCOUNT]
+    shl rcx, 4
+    add rax, rcx
+    jb die
     mov [S_TMP8], rax
     mov rdi, rax
     test rdi, rdi
@@ -78,7 +120,7 @@ wr_alloc_go:
     mov [S_OUTBUF], rax
 // 文件头
     mov rbx, [S_OUTBUF]
-    mov rax, 0x003800024a424f52
+    mov rax, 0x003800034a424f52
     mov [rbx], rax
     mov rax, 0x0000003800000000
     mov [rbx + 0x8], rax
@@ -99,7 +141,11 @@ wr_alloc_go:
     shl rcx, 0x20
     or rax, rcx
     mov [rbx + 0x28], rax
-    mov qword [rbx + 0x30], 0x0
+    mov rax, [S_TMP9]
+    mov rcx, [S_SEGCOUNT]
+    shl rcx, 0x20
+    or rax, rcx
+    mov [rbx + 0x30], rax
 // 拷贝镜像
     mov qword [S_TMP0], 0x0
 wr_img_obj:
@@ -220,6 +266,44 @@ wr_str_obj:
     inc qword [S_TMP0]
     jmp wr_str_obj
 wr_str_done:
+// 地址映射分段表
+    mov r12, [S_OUTBUF]
+    add r12, [S_TMP9]
+    mov rax, 0xffffffffffffffff
+    mov [S_TMP9], rax
+    mov qword [S_TMP0], 0x0
+wr_seg_obj:
+    mov rax, [S_TMP0]
+    cmp rax, [S_OBJCOUNT]
+    jae wr_seg_done
+    mov rbx, rax
+    shl rbx, 7
+    add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
+    mov r14, [rbx + OBF_SEGS]
+    mov r15, [rbx + OBF_SEGN]
+wr_seg_loop:
+    test r15, r15
+    je wr_seg_obj_done
+    mov rax, [r14]
+    add rax, [rbx + OBF_PLACE]
+    mov rcx, [r14 + 0x8]
+    cmp rax, [S_TMP9]
+    je short wr_seg_dup
+    mov [r12], rax
+    mov [r12 + 0x8], rcx
+    add r12, SEG_SIZE
+    mov [S_TMP9], rax
+    jmp short wr_seg_next
+wr_seg_dup:
+    mov [r12 - 0x8], rcx
+wr_seg_next:
+    add r14, SEG_SIZE
+    dec r15
+    jmp wr_seg_loop
+wr_seg_obj_done:
+    inc qword [S_TMP0]
+    jmp wr_seg_obj
+wr_seg_done:
     mov rax, [S_TMP8]
     mov [S_OUTSIZE], rax
     pop r15

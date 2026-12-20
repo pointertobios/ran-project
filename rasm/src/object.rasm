@@ -72,7 +72,7 @@ bo_mark_loop:
     jne die
     call sym_directive_flags
     mov rbp, rax
-    lea rax, [r15 + r14 + 0x9]
+    lea rax, [r15 + r14 + 0x11]
     cmp rax, r13
     jae short bo_mark_val_ok
     movzx r10, byte [rax]
@@ -81,7 +81,7 @@ bo_mark_loop:
     cmp r10, rbx
     jb die
 bo_mark_val_ok:
-    lea r10, [r15 + r14 + 0x8]
+    lea r10, [r15 + r14 + 0x10]
     movzx eax, byte [r10]
     test rbp, 0x1
     je short bo_mark_no_global
@@ -101,7 +101,7 @@ bo_mark_keep:
     or eax, 0x2
 bo_mark_store:
     mov byte [r10], al
-    lea r12, [r15 + r14 + 0x9]
+    lea r12, [r15 + r14 + 0x11]
     jmp bo_mark_loop
 bo_mark_done:
 // 生成导出表：符号区间延伸到下一个保留符号或镜像末尾
@@ -113,22 +113,22 @@ bo_exp_loop:
     lea r15, [r12 + 0x1]
     lea rax, [r15 + r14]
     mov rbx, [rax]
-    lea r10, [r15 + r14 + 0x8]
+    lea r10, [r15 + r14 + 0x10]
     movzx eax, byte [r10]
     test eax, 0x2
     je bo_exp_next
     mov rbp, [0x610148]
     sub rbp, rbx
-    lea r8, [r15 + r14 + 0x9]
+    lea r8, [r15 + r14 + 0x11]
 bo_exp_scan:
     cmp r8, r13
     jae short bo_exp_size_ok
     movzx ecx, byte [r8]
-    lea rdx, [r8 + rcx + 0x9]
+    lea rdx, [r8 + rcx + 0x11]
     movzx edi, byte [rdx]
     test edi, 0x2
     jne short bo_exp_next_sym
-    lea r8, [r8 + rcx + 0xa]
+    lea r8, [r8 + rcx + 0x12]
     jmp bo_exp_scan
 bo_exp_next_sym:
     lea rdx, [r8 + 0x1]
@@ -147,7 +147,7 @@ bo_exp_size_ok:
     mov [rdi], rcx
     mov [rdi + 0x8], rbx
     mov [rdi + 0x10], rbp
-    lea rax, [r12 + r14 + 0x9]
+    lea rax, [r12 + r14 + 0x11]
     movzx eax, byte [rax]
     and eax, 0xc
     shr eax, 0x2
@@ -164,7 +164,7 @@ bo_exp_size_ok:
     cmp rax, rcx
     ja die
 bo_exp_next:
-    lea r12, [r12 + r14 + 0xa]
+    lea r12, [r12 + r14 + 0x12]
     jmp bo_exp_loop
 bo_exp_done:
     mov r12, [FIX_DESC + BUF_BASE]
@@ -336,7 +336,7 @@ bo_rel_done:
     add rax, rcx
     mov [0x610160], rax
     mov rdi, [OBJHDR_PTR]
-    mov rax, 0x003800024a424f52
+    mov rax, 0x003800034a424f52
     mov [rdi], rax
     mov rax, 0x0000003800000000
     mov [rdi + 0x8], rax
@@ -357,7 +357,20 @@ bo_rel_done:
     shl rcx, 0x20
     or rax, rcx
     mov [rdi + 0x28], rax
-    mov qword [rdi + 0x30], 0x0
+    mov rax, [0x610160]
+    add rax, [0x610130]
+    mov rcx, rax
+    mov rax, [SEG_DESC + BUF_END]
+    sub rax, [SEG_DESC + BUF_BASE]
+    shr rax, 0x4
+    mov rdx, 0xffffffff
+    cmp rax, rdx
+    ja die
+    cmp rcx, rdx
+    ja die
+    shl rax, 0x20
+    or rcx, rax
+    mov [rdi + 0x30], rcx
     pop r15
     pop r14
     pop r13
@@ -486,7 +499,7 @@ smr_loop:
     jne smr_next
     mov rax, r14
     add rax, rbp
-    add rax, 0x9
+    add rax, 0x11
     movzx ecx, byte [rax]
     or ecx, 0x1
     mov byte [rax], cl
@@ -494,7 +507,7 @@ smr_loop:
     jmp smr_done
 smr_next:
     movzx rax, byte [r14]
-    lea r14, [r14 + rax + 0xa]
+    lea r14, [r14 + rax + 0x12]
     jmp smr_loop
 smr_no:
     xor eax, eax
@@ -525,7 +538,7 @@ srv_sym_loop:
     je srv_yes
 srv_sym_next:
     movzx rcx, byte [r8]
-    lea r8, [r8 + rcx + 0xa]
+    lea r8, [r8 + rcx + 0x12]
     jmp srv_sym_loop
 srv_ext_start:
     mov r8, [EXPTAB_DESC + BUF_BASE]

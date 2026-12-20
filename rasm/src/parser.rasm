@@ -2,6 +2,7 @@
     .include "defs.rasmh"
 
     .extern die, lex_init, tok_advance, lookup_cur_table, define_symbol_cur, dyn_init
+    .extern seg_init
     .extern parse_directive_entry
     .extern act_twoop, act_branch, act_call, act_ret, act_syscall, act_sysret, act_cpuid
     .extern act_push, act_pop, act_cmp, act_test, act_alu, act_one, act_imul, act_shift
@@ -156,6 +157,7 @@ pass1: // 第一趟：词法/语法解析、输出与修复记录
     call dyn_init
     mov rdi, TOK_DESC
     call dyn_init
+    call seg_init
     mov rdi, r12
     mov rsi, r13
     call lex_init
