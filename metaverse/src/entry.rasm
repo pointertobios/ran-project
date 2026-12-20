@@ -5,6 +5,7 @@ alias IMAGE_BASE = 0x100000
 alias HIGH_DELTA = 0xffff800000000000
 alias GDT_CODE64 = 0x08
 alias GDT_DATA = 0x10
+alias MB2_INFO_MAX = 32768
 
 // 32 位代码
     .i386
@@ -42,6 +43,18 @@ mb2_header:
     .u32 32  // depth（32 位/像素，对应 BGR8）
     .u32 0  // 填充至 8 字节对齐
 
+    .u16 1  // information request tag：type
+    .u16 0  // information request tag：flags（必需）
+    .u32 36  // information request tag：size
+    .u32 1  // mbi tag：boot command line
+    .u32 2  // mbi tag：bootloader name
+    .u32 3  // mbi tag：modules
+    .u32 6  // mbi tag：memory map
+    .u32 8  // mbi tag：framebuffer info
+    .u32 15  // mbi tag：ACPI new RSDP
+    .u32 16  // mbi tag：networking info
+    .u32 0  // 填充至 8 字节对齐
+
     .u16 0  // end tag：type = 0
     .u16 0  // end tag：flags = 0
     .u32 8  // end tag：size = 8
@@ -50,16 +63,55 @@ mb2_header_end:
 // ==== 32 位入口 ====
 _start:
     mov esp, stack_top
-    .u8 0xfa  // cli
-    .u8 0x0f, 0x01, 0x15  // lgdt [gdt_desc]
-    .u32 gdt_desc
+    cli
+    call save_mb2_header
+    call setup_gdt
+    call copy_mb2_info
+    call detect_cpu_features
+    jmp enter_long_mode
+
+// ==== 保存 Multiboot2 启动信息头 ====
+save_mb2_header:
+    mov [mb2_boot_info_magic - HIGH_DELTA], eax
+    mov [mb2_boot_info_phys - HIGH_DELTA], ebx
+    ret
+
+// ==== 设置低地址 GDT ====
+setup_gdt:
+    lgdt [gdt_desc]
     mov eax, GDT_DATA
     mov es, ax
     mov ds, ax
     mov fs, ax
     mov gs, ax
     mov ss, ax
+    ret
 
+// ==== 复制 Multiboot2 information 表到高地址缓冲区 ====
+copy_mb2_info:
+    mov esi, [mb2_boot_info_phys - HIGH_DELTA]
+    mov ecx, [esi]
+    cmp ecx, MB2_INFO_MAX
+    jbe short mb2_size_ok
+    mov ecx, MB2_INFO_MAX
+mb2_size_ok:
+    mov [mb2_boot_info_size - HIGH_DELTA], ecx
+    mov edi, mb2_info_copy - HIGH_DELTA
+    test ecx, ecx
+    je short mb2_copy_done
+mb2_copy_loop:
+    mov al, [esi]
+    mov [edi], al
+    inc esi
+    inc edi
+    dec ecx
+    jne short mb2_copy_loop
+mb2_copy_done:
+    ret
+
+// ==== 检测 CPU 特性 ====
+// 输出：EDI = CR4 特性位，ESI = CPUID 扩展 EDX 特性位
+detect_cpu_features:
     // CPUID leaf 0：取最大基础叶号
     xor eax, eax
     cpuid
@@ -80,11 +132,12 @@ _start:
     xor ecx, ecx
     cpuid
 cpuid_no_leaf7:
+    // 计算需要开启的 CR4 特性位（PAE 必需，LA57 按 CPUID 支持情况开启）
+    mov edi, 0x20
     test ecx, 0x10000  // LA57
-    je cpu_no_la57
-
-    // 计算需要开启的 CR4 特性位（PAE 和 LA57 必需）
-    mov edi, 0x1020
+    je short cr4_no_la57
+    or edi, 0x1000
+cr4_no_la57:
     test ebp, 0x00000004  // DE
     je short cr4_no_de
     or edi, 0x00000008
@@ -145,7 +198,11 @@ cr4_no_pks:
     cpuid
     mov esi, edx
 cpuid_no_ext:
+    ret
 
+// ==== 进入长模式 ====
+// 输入：EDI = CR4 特性位，ESI = CPUID 扩展 EDX 特性位
+enter_long_mode:
     // CR0：清除分页/缓存禁用/TS/EM，开启必需保护位
     mov eax, cr0
     and eax, 0x1ffffff3
@@ -157,13 +214,19 @@ cpuid_no_ext:
     or eax, edi
     mov cr4, eax
 
-    // CR3 指向 5 级页表顶层
+    // 按 CPUID 支持情况选择顶层页表：支持 LA57 使用 pml5，否则使用 pml4
+    test edi, 0x1000
+    je short cr3_use_pml4
     mov eax, pml5
+    jmp short cr3_set
+cr3_use_pml4:
+    mov eax, pml4
+cr3_set:
     mov cr3, eax
 
     // EFER：开启 LME 及当前 CPU 支持的长模式特性
     mov ecx, 0xc0000080
-    .u8 0x0f, 0x32  // rdmsr
+    rdmsr
     or eax, 0x00000100  // LME
     test esi, 0x00000800  // SYSCALL/SYSRET
     je short efer_no_sce
@@ -177,7 +240,7 @@ efer_no_nxe:
     je short efer_no_ffxsr
     or eax, 0x00004000  // FFXSR
 efer_no_ffxsr:
-    .u8 0x0f, 0x30  // wrmsr
+    wrmsr
 
     // 开启分页，进入兼容模式
     mov eax, cr0
@@ -185,17 +248,15 @@ efer_no_ffxsr:
     mov cr0, eax
 
     // 远跳转切换到 64 位代码段
-    .u8 0xea  // jmp far ptr16:32
-    .u32 low_trampoline
-    .u16 GDT_CODE64
+    jmp far GDT_CODE64:low_trampoline
 
-cpu_no_la57:
-    jmp short cpu_no_la57
+// 64 位代码
+    .amd64
 
 // ==== 64 位低地址跳板：跳转到高地址入口 ====
 low_trampoline:
     movabs rax, entry64
-    .u8 0xff, 0xe0  // jmp rax
+    jmp rax
 
 // ==== GDT：平坦模型 + 64 位代码段 ====
     .align 8
@@ -253,9 +314,6 @@ pd_high:
     .u64 0x83  // 2MiB 页，物理地址 0，P|RW|PS
     .u64 res(511)
 
-// 64 位代码
-    .amd64
-
 // 将后续符号地址平移到高 canonical 区域
     .address + HIGH_DELTA
 
@@ -266,14 +324,38 @@ entry64:
 
     // GDT 切换到高地址基址
     movabs rbx, gdt_desc64 + HIGH_DELTA
-    .u8 0x0f, 0x01, 0x13  // lgdt [rbx]
+    lgdt [rbx]
 
-    // 清除临时低地址映射并刷新 TLB
+    // 根据 CR4.LA57 选择顶层页表，清除临时低地址映射并刷新 TLB
+    mov rax, cr4
+    test eax, 0x1000  // LA57
+    je short entry64_use_pml4
     movabs rbx, pml5 + HIGH_DELTA
     xor eax, eax
     mov [rbx], rax
     movabs rax, pml5
     mov cr3, rax
+    jmp short long_mode_loop
+entry64_use_pml4:
+    movabs rbx, pml4 + HIGH_DELTA
+    xor eax, eax
+    mov [rbx], rax
+    movabs rax, pml4
+    mov cr3, rax
 
 long_mode_loop:
     jmp short long_mode_loop
+
+// ==== 64 位启动信息保存区：32 位入口写入，64 位内核使用 ====
+    .align 16
+mb2_boot_info_magic:
+    .u32 0  // EAX：Multiboot2 bootloader magic
+mb2_boot_info_size:
+    .u32 0  // 复制的 information 表字节数
+mb2_boot_info_phys:
+    .u32 0  // EBX：information 表原物理地址
+    .u32 0  // 保留，保持 16 字节对齐
+mb2_boot_info_ptr:
+    .u64 mb2_info_copy  // 高地址副本指针
+mb2_info_copy:
+    .u8 res(MB2_INFO_MAX)
