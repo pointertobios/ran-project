@@ -1,0 +1,9 @@
+# ran-project 公共 Makefile 变量
+# RMAKE_PROJECT_DIR 由 rmake 内建提供，表示根 Makefile 所在目录相对当前目录的路径
+
+BUILD_DIR = $(RMAKE_PROJECT_DIR)/build
+INSTALL_DIR = $(RMAKE_PROJECT_DIR)/.install
+RASM = $(INSTALL_DIR)/rasm
+RLD = $(INSTALL_DIR)/rld
+RMAKE = $(INSTALL_DIR)/rmake
+STD_INCLUDE_DIR = $(RMAKE_PROJECT_DIR)/std/include

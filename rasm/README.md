@@ -22,21 +22,6 @@
 
 内存管理：输入源、include 文件、预处理输出、镜像输出、符号/修复/导出表与 token 缓冲都通过 `std.mem.allocate` 按需增长，缓冲区描述符采用 `{end, cap, base}` 布局，不再受固定地址缓冲区大小限制。
 
-标准库先按 [`../std/README.md`](../std/README.md) 构建并安装为 `.install/std.ranlib`。自举构建使用当前 `.install/rasm` 分别输出各模块的 ROBJ 目标文件到 `build/rasm/src/`，再由 `.install/rld elf` 直接链接 `.install/std.ranlib` 生成可执行文件 `build/rasm/rasm`，与 `.install/rasm` 比较后复制安装：
-
-```sh
-mkdir -p build/rasm/src
-for f in rasm preprocess front encode actions parser object directives instructions tables; do
-    ./.install/rasm --include-dir std/include "rasm/src/$f.rasm" "build/rasm/src/$f.obj"
-done
-./.install/rld elf build/rasm/rasm build/rasm/src/rasm.obj build/rasm/src/preprocess.obj build/rasm/src/front.obj build/rasm/src/encode.obj \
-    build/rasm/src/actions.obj build/rasm/src/parser.obj build/rasm/src/object.obj build/rasm/src/directives.obj \
-    build/rasm/src/instructions.obj build/rasm/src/tables.obj .install/std.ranlib
-chmod +x build/rasm/rasm
-cmp build/rasm/rasm .install/rasm
-cp build/rasm/rasm .install/rasm
-```
-
 汇编器用法：
 
 ```sh

@@ -229,3 +229,6 @@ L_read_line_fd_exit:
     pop rbx
     ret
 
+    .export std.io.file.mtime
+std.io.file.mtime: // rdi=path, rsi=path_len -> rax=秒, rdx=纳秒 或 rax=STD_ERR
+    jmp std.io.file.linux.mtime

@@ -93,3 +93,46 @@ linux_write_ok:
 linux_write_fail:
     mov rax, STD_ERR
     ret
+
+alias SYS_STAT = 4
+alias STAT_BUF_SIZE = 0x90
+alias STAT_MTIME_SEC = 0x58
+alias STAT_MTIME_NSEC = 0x60
+
+std.io.file.linux.mtime: // rdi=path, rsi=len -> rax=秒, rdx=纳秒 或 rax=STD_ERR
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    cmp r12, OPEN_PATH_MAX
+    jae short linux_mtime_fail
+    sub rsp, OPEN_PATH_MAX + STAT_BUF_SIZE
+    xor ecx, ecx
+    mov rdi, rsp
+linux_mtime_copy:
+    cmp rcx, r12
+    jae short linux_mtime_copy_done
+    mov al, byte [rbx + rcx]
+    mov byte [rdi + rcx], al
+    inc rcx
+    jmp short linux_mtime_copy
+linux_mtime_copy_done:
+    mov byte [rdi + rcx], 0x0
+    lea rsi, [rsp + OPEN_PATH_MAX]
+    mov rax, SYS_STAT
+    syscall
+    test rax, rax
+    js short linux_mtime_fail_stack
+    mov rdx, [rsp + OPEN_PATH_MAX + STAT_MTIME_NSEC]
+    mov rax, [rsp + OPEN_PATH_MAX + STAT_MTIME_SEC]
+    add rsp, OPEN_PATH_MAX + STAT_BUF_SIZE
+    jmp short linux_mtime_exit
+linux_mtime_fail_stack:
+    add rsp, OPEN_PATH_MAX + STAT_BUF_SIZE
+linux_mtime_fail:
+    mov rax, STD_ERR
+    xor edx, edx
+linux_mtime_exit:
+    pop r12
+    pop rbx
+    ret

@@ -1,4 +1,5 @@
 .install/*
 !.install/rasm
+!.install/rmake
 !.install/rld
 build/

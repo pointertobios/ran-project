@@ -4,3 +4,135 @@ alias SYS_EXIT = 60
 std.process.linux.exit: // rdi=status，不返回
     mov rax, SYS_EXIT
     syscall
+
+alias SYS_FORK = 57
+alias SYS_EXECVE = 59
+alias SYS_WAIT4 = 61
+alias SHELL_CMD_MAX = 0x10000
+
+std.process.linux.run_shell: // rdi=cmd, rsi=len, rdx=envp -> rax=退出码 或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    cmp r12, SHELL_CMD_MAX
+    jae linux_run_shell_fail_no_stack
+    lea r14, [r12 + 0x28]
+    add r14, 0x1
+    add r14, 0x7
+    and r14, -0x8
+    sub rsp, r14
+    lea rdi, [rsp + 0x28]
+    xor ecx, ecx
+linux_run_shell_copy:
+    cmp rcx, r12
+    jae short linux_run_shell_copy_done
+    mov al, byte [rbx + rcx]
+    mov byte [rdi + rcx], al
+    inc rcx
+    jmp short linux_run_shell_copy
+linux_run_shell_copy_done:
+    mov byte [rdi + rcx], 0x0
+    lea rax, [rel std_process_linux_sh_path]
+    mov [rsp], rax
+    lea rax, [rel std_process_linux_sh_c]
+    mov [rsp + 0x8], rax
+    lea rax, [rsp + 0x28]
+    mov [rsp + 0x10], rax
+    mov qword [rsp + 0x18], 0x0
+    mov rax, SYS_FORK
+    syscall
+    test rax, rax
+    js linux_run_shell_fail_stack
+    je linux_run_shell_child
+    mov r15, rax
+linux_run_shell_wait:
+    mov rdi, r15
+    lea rsi, [rsp + 0x20]
+    xor edx, edx
+    xor r10d, r10d
+    mov rax, SYS_WAIT4
+    syscall
+    cmp rax, -0x4
+    je linux_run_shell_wait
+    test rax, rax
+    js linux_run_shell_fail_stack
+    mov eax, [rsp + 0x20]
+    mov edx, eax
+    and edx, 0x7f
+    jne short linux_run_shell_signaled
+    shr eax, 8
+    and eax, 0xff
+    jmp short linux_run_shell_done_stack
+linux_run_shell_signaled:
+    and eax, 0x7f
+    add eax, 0x80
+linux_run_shell_done_stack:
+    add rsp, r14
+    jmp short linux_run_shell_exit
+linux_run_shell_fail_stack:
+    add rsp, r14
+linux_run_shell_fail_no_stack:
+    mov rax, STD_ERR
+linux_run_shell_exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+linux_run_shell_child:
+    mov rdi, [rsp]
+    mov rsi, rsp
+    mov rdx, r13
+    mov rax, SYS_EXECVE
+    syscall
+    mov edi, 0x7f
+    mov rax, SYS_EXIT
+    syscall
+
+std_process_linux_sh_path:
+    .u8 0x2f, 0x62, 0x69, 0x6e, 0x2f, 0x73, 0x68, 0x0
+std_process_linux_sh_c:
+    .u8 0x2d, 0x63, 0x0
+
+alias SYS_CHDIR = 80
+alias CHDIR_PATH_MAX = 0x1000
+
+std.process.linux.set_cwd: // rdi=path, rsi=len -> rax=0 或 STD_ERR
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    cmp r12, CHDIR_PATH_MAX
+    jae linux_set_cwd_fail
+    sub rsp, CHDIR_PATH_MAX
+    xor ecx, ecx
+    mov rdi, rsp
+linux_set_cwd_copy:
+    cmp rcx, r12
+    jae short linux_set_cwd_copy_done
+    mov al, byte [rbx + rcx]
+    mov byte [rdi + rcx], al
+    inc rcx
+    jmp short linux_set_cwd_copy
+linux_set_cwd_copy_done:
+    mov byte [rdi + rcx], 0x0
+    mov rax, SYS_CHDIR
+    syscall
+    add rsp, CHDIR_PATH_MAX
+    test rax, rax
+    js short linux_set_cwd_fail
+    xor eax, eax
+    jmp short linux_set_cwd_exit
+linux_set_cwd_fail:
+    mov rax, STD_ERR
+linux_set_cwd_exit:
+    pop r12
+    pop rbx
+    ret

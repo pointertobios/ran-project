@@ -1,2 +1,4 @@
 // std.process 对外声明
     .extern std.process.exit
+    .extern std.process.run_shell
+    .extern std.process.set_cwd

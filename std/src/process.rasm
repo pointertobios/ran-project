@@ -2,6 +2,14 @@
     .include "../include/std/core/defs.rasmh"
     .include "process.linux.rasmh"
 
+    .export std.process.run_shell
+std.process.run_shell: // rdi=cmd, rsi=len, rdx=envp -> rax=退出码 或 STD_ERR
+    jmp std.process.linux.run_shell
+
+    .export std.process.set_cwd
+std.process.set_cwd: // rdi=path, rsi=len -> rax=0 或 STD_ERR
+    jmp std.process.linux.set_cwd
+
     .export std.process.exit
 std.process.exit: // rdi=status，不返回
     jmp std.process.linux.exit

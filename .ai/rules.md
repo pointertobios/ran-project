@@ -22,12 +22,13 @@
 
 ## 构建产物布局
 
-- 基础工具链（`rasm`、`rld`、`texted`）与标准库的所有中间产物与目标产物都必须放在仓库根目录 `build/` 中，并按原程序目录结构分目录存放。
-- 构建标准库时，各 `std/src` 模块由 `rasm` 汇编后经 `rld ranlib` 合并为 `build/std/std.ranlib`，再复制为 `.install/std.ranlib`。
-- 构建完成后从 `build/` 复制目标产物 `rasm`、`rld`、`texted` 与 `std.ranlib` 到 `.install/`，不得直接将构建输出写入 `.install/`。
-- `.install/rasm`、`.install/rld`、`.install/texted` 是当前工具链与文本编辑器的使用入口，`.install/std.ranlib` 是标准库链接入口；`rasm/`、`rld/`、`texted/` 源目录不再放置可执行文件。
-- 其它程序链接标准库时直接使用 `.install/std.ranlib`，不再逐个列出 std 对象文件。
-- `.install/rasm` 与 `.install/rld` 纳入 git；`.install/texted` 与 `.install/std.ranlib` 由构建生成。
+- 基础工具链（`rasm`、`rld`、`texted`、`rmake`）与标准库的所有中间产物与目标产物都必须放在仓库根目录 `build/` 中，并按原程序目录结构分目录存放；构建目标只写入 `build/`，不得写入 `.install/`。
+- 构建标准库时，各 `std/src` 模块由 `rasm` 汇编后经 `rld ranlib` 合并为 `build/std/std.ranlib`，另构建仅含 `std.core` 模块的 `build/std/std.core.ranlib`。
+- 安装由根目录 `Makefile` 的 `install` 目标完成，将 `build/` 目标产物 `rasm`、`rld`、`texted`、`rmake`、`std.ranlib` 与 `std.core.ranlib` 复制到 `.install/`；构建目标不得直接写入 `.install/`。
+- `.install/rasm`、`.install/rld`、`.install/texted` 是当前工具链与文本编辑器的使用入口，`.install/rmake` 是 makefile 构建工具入口，`.install/std.ranlib` 与 `.install/std.core.ranlib` 是标准库链接入口；`rasm/`、`rld/`、`texted/` 源目录不再放置可执行文件。
+- 其它程序链接完整标准库时直接使用 `.install/std.ranlib`，仅需平台无关 `std.core` 的程序链接 `.install/std.core.ranlib`，不再逐个列出 std 对象文件。
+- `.install/rasm`、`.install/rld` 与 `.install/rmake` 纳入 git；`.install/texted`、`.install/std.ranlib` 与 `.install/std.core.ranlib` 由 `install` 目标安装生成。
+- 根目录 `Makefile` 由 rmake 执行，使用 `subproject <target_name>: <path>` 声明各程序子项目，并通过 `./.install/rmake <子项目> [目标...]` 分发到各程序自己的 Makefile（`std/Makefile`、`rasm/Makefile`、`rld/Makefile`、`texted/Makefile`、`rmake/Makefile`、`metaverse/Makefile`）：各程序构建过程放在自身 Makefile 中，`all` 与各具体目标只在 `build/` 中构建，`install` 目标安装到 `.install/`；各 Makefile 通过 `include` 引入 `Makefile.common`，其中基于 rmake 内建变量 `$(RMAKE_PROJECT_DIR)` 定义 `BUILD_DIR`、`INSTALL_DIR`、`RASM`、`RLD`、`RMAKE`、`STD_INCLUDE_DIR` 等变量；rmake 的 Makefile 子集与构建方式见 `rmake/README.md`，配方行可用空格或制表符缩进，不强制制表符。
 
 ## 源码与模块约定
 

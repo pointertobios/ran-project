@@ -11,16 +11,7 @@
 - `build/grub.cfg`：GRUB 配置副本
 - `build/OVMF_VARS.4m.fd`：QEMU/OVMF 使用的独立 UEFI 变量文件
 
-## 构建内核
-
-内核镜像不包含 ELF 封装，直接以 Multiboot2 头开头：
-
-```sh
-./.install/rasm metaverse/src/entry.rasm metaverse/build/entry.obj
-./.install/rld raw metaverse/build/entry.mb2 metaverse/build/entry.obj
-```
-
-当前镜像布局：
+## 内核镜像布局
 
 | 偏移   | 内容                                                                                                      |
 | ------ | --------------------------------------------------------------------------------------------------------- |
@@ -52,59 +43,3 @@ Information request tag 用于声明内核希望获取的 Multiboot2 信息 tag�
 6. `entry64` 立即把 `rsp` 设置为 `stack_top + HIGH_DELTA`，复用同一块 4096B 栈空间；随后用 `gdt_desc64` 将 GDTR 基址切换到高地址，按 `CR4.LA57` 选择顶层页表，清除 `pml5[0]` 或 `pml4[0]` 并重新加载 CR3 刷新 TLB，最终仅保留高地址映射，然后进入 `long_mode_loop` 死循环。
 
 由于 32 位兼容模式在开启分页后仍以低 32 位线性地址取指，必须保留切换用单页低地址映射，无法在切换前完全省去；该映射在进入高地址入口后立即移除。
-
-## 验证环境
-
-验证环境不要求只使用本项目工具链，使用系统已安装的 `grub`、`parted`、`mkfs.vfat`、`edk2` 与 `qemu` 构建。
-
-### 磁盘与 GRUB
-
-- `metaverse/build/disk.img`：128 MiB GPT 磁盘镜像
-- 分区 1：1 MiB–127 MiB 的 FAT32 EFI 系统分区（卷标 `METAVERSE`）
-- ESP 内文件：
-  - `/EFI/BOOT/BOOTX64.EFI`：GRUB EFI 核心，内置 `part_gpt`、`fat`、`ext2`、`normal`、`configfile`、`search`、`search_fs_file`、`search_label`、`fshelp`、`multiboot2` 等模块
-  - `/boot/grub/grub.cfg`：GRUB 配置
-  - `/boot/entry.mb2`：内核镜像
-  - `/boot/grub/x86_64-efi/`：GRUB 模块目录（包含 `all_video`、`efi_gop` 等）
-
-GRUB 通过 loop 设备挂载镜像内的 ESP 后安装，并使用 `--removable --no-nvram`，避免修改本机 NVRAM 或本机 GRUB/systemd-boot 环境。
-
-GRUB 配置：
-
-```
-set timeout=0
-set default=0
-
-insmod part_gpt
-insmod fat
-insmod all_video
-insmod multiboot2
-
-menuentry "metaverse" {
-    multiboot2 /boot/entry.mb2
-}
-```
-
-### 启动 QEMU
-
-```sh
-qemu-system-x86_64 \
-  -name metaverse \
-  -machine q35 \
-  -cpu host \
-  -accel kvm \
-  -m 1G \
-  -smp 1 \
-  -net none \
-  -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
-  -drive if=pflash,format=raw,file=metaverse/build/OVMF_VARS.4m.fd \
-  -drive file=metaverse/build/disk.img,format=raw,if=virtio \
-  -s
-```
-
-- 单核 CPU，1 GiB 内存
-- 使用 KVM 硬件加速与宿主 CPU 配置（`-cpu host`）；CPU 支持 LA57 时启用 5 级页表，否则使用 4 级页表
-- 使用 OVMF 启动，`OVMF_VARS.4m.fd` 为独立副本
-- 开启 GDB stub，监听 `localhost:1234`
-
-入口按 CPUID.07H:ECX[16]（LA57）选择分页级别：支持时使用 `pml5` 的 5 级页表并设置 CR4.LA57，不支持时使用 `pml4` 的 4 级页表。已在本机验证两种路径：KVM/`-cpu host`（宿主未暴露 LA57）进入 4 级长模式，`CR3 = pml4`；TCG/`-cpu max` 进入 5 级长模式，`CR3 = pml5`；两者均进入高地址 `long_mode_loop` 并清除了对应顶层页表的低地址映射。

@@ -2,44 +2,7 @@
 
 `std` 是 ran-project 标准库，使用点分命名空间组织模块。
 
-## 构建标准库 ranlib
-
-标准库构建时会生成单个 `ROBJ` 库文件 `build/std/std.ranlib`，并复制安装为
-`.install/std.ranlib`。其它程序链接标准库时直接传入 `std.ranlib`，不需要逐个列出 std 对象；
-`rld elf`/`rld raw` 会按符号 `size` 剔除未使用的库符号。
-
-```sh
-mkdir -p build/std/src/core build/std/src/io build/std/src/mem
-./.install/rasm std/src/io/file.rasm build/std/src/io/file.obj
-./.install/rasm std/src/core/allocate.rasm build/std/src/core/allocate.obj
-./.install/rasm std/src/mem/allocate.rasm build/std/src/mem/allocate.obj
-./.install/rasm std/src/io/file_buf.rasm build/std/src/io/file_buf.obj
-./.install/rasm std/src/io/stdio.rasm build/std/src/io/stdio.obj
-./.install/rasm std/src/core/mem.rasm build/std/src/core/mem.obj
-./.install/rasm std/src/mem/copy.rasm build/std/src/mem/copy.obj
-./.install/rasm std/src/mem/compare.rasm build/std/src/mem/compare.obj
-./.install/rasm std/src/mem/fill.rasm build/std/src/mem/fill.obj
-./.install/rasm std/src/core/buf.rasm build/std/src/core/buf.obj
-./.install/rasm std/src/buf.rasm build/std/src/buf.obj
-./.install/rasm std/src/core/parse.rasm build/std/src/core/parse.obj
-./.install/rasm std/src/parse.rasm build/std/src/parse.obj
-./.install/rasm std/src/core/text.rasm build/std/src/core/text.obj
-./.install/rasm std/src/text.rasm build/std/src/text.obj
-./.install/rasm std/src/core/unicode.rasm build/std/src/core/unicode.obj
-./.install/rasm std/src/unicode.rasm build/std/src/unicode.obj
-./.install/rasm std/src/process.rasm build/std/src/process.obj
-./.install/rld ranlib build/std/std.ranlib \
-    build/std/src/io/file.obj build/std/src/core/allocate.obj build/std/src/mem/allocate.obj \
-    build/std/src/io/file_buf.obj build/std/src/io/stdio.obj build/std/src/core/mem.obj \
-    build/std/src/mem/copy.obj build/std/src/mem/compare.obj build/std/src/mem/fill.obj \
-    build/std/src/core/buf.obj build/std/src/buf.obj build/std/src/core/parse.obj \
-    build/std/src/parse.obj build/std/src/core/text.obj build/std/src/text.obj \
-    build/std/src/core/unicode.obj build/std/src/unicode.obj build/std/src/process.obj
-cp build/std/std.ranlib .install/std.ranlib
-```
-
-`std.ranlib` 是单个 `ROBJ` 对象，因此各 std 模块的导出符号名（包括本地符号）必须跨模块唯一；
-内部标签需带模块前缀，避免 `rld ranlib` 因同名符号拒绝合并。
+标准库产物包括完整 `std.ranlib` 与仅含 `std.core` 模块的 `std.core.ranlib`；`std.ranlib` 是单个 `ROBJ` 对象，各模块的导出符号名（包括本地符号）必须跨模块唯一，内部标签需带模块前缀。`std.core.ranlib` 不包含任何依赖操作系统的命名空间。
 
 ## 命名空间与平台约定
 
@@ -96,12 +59,13 @@ cp build/std/std.ranlib .install/std.ranlib
 - `std.io.file.read_all(rdi=path, rsi=path_len, rdx=buf, rcx=len)` -> `rax=字节数`：与 `read_file` 相同
 - `std.io.file.read_all_fd(rdi=fd, rsi=buf, rdx=len)` -> `rax=字节数` 或 `STD_ERR`：读到 EOF，不关闭 fd；容量不足返回失败
 - `std.io.file.read_line_fd(rdi=fd, rsi=buf, rdx=len)` -> `rax=字节数` / `STD_EOF` / `STD_TOO_LONG` / `STD_ERR`：读取一行，去掉行尾 LF 及紧邻的 CR；不追加终止符；超长时排空当前行并返回 `STD_TOO_LONG`
+- `std.io.file.mtime(rdi=path, rsi=path_len)` -> `rax=秒`, `rdx=纳秒`：读取文件或目录的 mtime；失败返回 `rax=STD_ERR`、`rdx=0`
 
 - `src/io/file_buf.rasm`：基于 `std.buf` 的动态读取函数
 - `std.io.file.read_all_buf(rdi=path, rsi=path_len, rdx=buf)` -> `rax=字节数` 或 `STD_ERR`：读取整个文件并按需扩展 `std.buf`，成功时覆盖 `buf` 内容
 - `std.io.file.read_all_fd_buf(rdi=fd, rsi=buf)` -> 同上，不关闭 fd
 - `std.io.file.read_line_buf(rdi=fd, rsi=buf)` -> `rax=字节数` / `STD_EOF` / `STD_ERR`：读取一行到 `std.buf`，去掉行尾 LF 及紧邻 CR
-- `_buf` 接口由 `src/io/file_buf.rasm` 提供（构建 `std.ranlib` 时需同时汇编其依赖 `src/io/file.rasm`、`src/buf.rasm`、`src/core/buf.rasm`、`src/core/allocate.rasm`、`src/core/mem.rasm`、`src/mem/allocate.rasm`）；其它程序链接 `.install/std.ranlib` 即可
+- `_buf` 接口由 `src/io/file_buf.rasm` 提供；其它程序链接 `.install/std.ranlib` 即可
 
 ### std.core.allocate
 
@@ -165,7 +129,7 @@ cp build/std/std.ranlib .install/std.ranlib
 - `std.core.buf.next_capacity(rdi=buf, rsi=required)` -> 新容量或 `0`
 - `std.core.buf.install(rdi=buf, rsi=newptr, rdx=newcap)` -> `rax=0` 或 `STD_ERR`：安装新存储并迁移旧内容
 - `src` 指向外部内存；`offset` 必须在 `[0, len]` 内，删除范围不得越界
-- `std.buf` 的依赖模块 `src/core/allocate.rasm`、`src/core/mem.rasm`、`src/core/buf.rasm`、`src/mem/allocate.rasm`、`src/buf.rasm` 均汇编进入 `std.ranlib`；其它程序链接 `.install/std.ranlib` 即可
+- `std.buf` 及其依赖模块均包含在 `std.ranlib` 中；其它程序链接 `.install/std.ranlib` 即可
 
 ### std.core.parse / std.parse
 
@@ -208,5 +172,7 @@ cp build/std/std.ranlib .install/std.ranlib
 跨平台进程接口；平台实现由 `src/process.rasm` include `src/process.linux.rasmh`。
 
 - `src/process.rasm`：跨平台接口
-- `src/process.linux.rasmh`：Linux `exit` 系统调用实现
+- `src/process.linux.rasmh`：Linux `exit`、`fork`、`execve`、`wait4`、`chdir` 系统调用实现
 - `std.process.exit(rdi=status)`：退出进程，不返回
+- `std.process.run_shell(rdi=cmd, rsi=len, rdx=envp)` -> `rax=退出码` 或 `STD_ERR`：经 `/bin/sh -c` 执行命令，`envp` 为环境变量指针数组；命令非零退出或被信号终止时返回非零状态
+- `std.process.set_cwd(rdi=path, rsi=len)` -> `rax=0` 或 `STD_ERR`：切换当前工作目录

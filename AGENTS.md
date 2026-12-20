@@ -5,7 +5,7 @@
   `rasm/src/` 各模块和 `texted/texted.rasm` 中对应的原始字节或旧写法替换为汇编语句。
 - 替换后必须用新 `rasm` 重新汇编 `rasm/src/` 各模块与 `texted/texted.rasm`，确认输出逐字节一致并验证自举（新 `rasm` 汇编自身源码输出与自身逐字节一致）。
 - 修改文本源码优先通过 `.install/texted` 完成；详细说明见 `README.md` 与 `.ai/rules.md`。
-- 基础工具链与标准库的所有中间产物与目标产物都按原程序目录结构放在根目录 `build/` 中；构建完成后从 `build/` 复制目标产物到 `.install/`，不得直接将构建输出写入 `.install/`；`.install/rasm`、`.install/rld`、`.install/texted`、`.install/std.ranlib` 是当前入口，`.install/rasm` 与 `.install/rld` 纳入 git。标准库构建时由 `rld ranlib` 生成 `build/std/std.ranlib` 并复制为 `.install/std.ranlib`，其它程序链接标准库时直接使用 `.install/std.ranlib`。
+- 基础工具链与标准库的所有中间产物与目标产物都按原程序目录结构放在根目录 `build/` 中；构建目标只写入 `build/`，由根目录 `Makefile` 的 `install` 目标将 `build/` 目标产物安装到 `.install/`，不得在构建目标中写入 `.install/`；`.install/rasm`、`.install/rld`、`.install/texted`、`.install/rmake`、`.install/std.ranlib`、`.install/std.core.ranlib` 是当前入口，`.install/rasm`、`.install/rld` 与 `.install/rmake` 纳入 git。标准库构建时由 `rld ranlib` 生成 `build/std/std.ranlib`，同时构建仅含 `std.core` 模块的 `build/std/std.core.ranlib`；其它程序链接标准库时使用 `.install/std.ranlib`，平台无关程序可链接 `.install/std.core.ranlib`。根目录 `Makefile` 由 rmake 执行，使用 `subproject <target_name>: <path>` 声明各程序子项目（`std`、`rasm`、`rld`、`texted`、`rmake`、`metaverse`），并通过 `./.install/rmake <子项目> [目标...]` 将 `all`、`install`、`test`、`clean` 分发到各程序自己的 Makefile（`std/Makefile`、`rasm/Makefile`、`rld/Makefile`、`texted/Makefile`、`rmake/Makefile`、`metaverse/Makefile`），配方行不强制制表符缩进；rmake 的构建与 Makefile 子集见 `rmake/README.md`。各 Makefile 通过 `include` 引入 `Makefile.common`，其中基于 rmake 内建变量 `$(RMAKE_PROJECT_DIR)` 定义 `BUILD_DIR`、`INSTALL_DIR`、`RASM`、`RLD`、`RMAKE`、`STD_INCLUDE_DIR` 等变量。
 - 汇编语句的注释不要重复指令本身，只保留补充说明。
 - 汇编源码统一使用 4 空格缩进：标签、注释和顶层 `alias` 顶格，作用域花括号顶格，指令、`.uXX` 数据行及作用域内的 `alias` 缩进 4 空格。
 - 函数/顶层标签之间及段注释前后使用空行分隔，局部标签保持紧凑。
