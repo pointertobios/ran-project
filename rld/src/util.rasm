@@ -12,3 +12,11 @@ check_range: // rdi=off, rsi=len, rdx=total；越界调用 die
     cmp rsi, rax
     ja die
     ret
+
+    .export reloc_next
+reloc_next: // rdi=当前重定位项指针 -> rax=下一重定位项指针
+    mov eax, [rdi + 0xc]
+    shl rax, 4
+    add rax, rdi
+    add rax, RELOC_HDR
+    ret

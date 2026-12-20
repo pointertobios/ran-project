@@ -43,12 +43,12 @@ expect_status() {
     fi
 }
 
-for name in expected_pair_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw expected_gc_raw expected_unref_raw expected_preserve_raw expected_jump_raw \
+for name in expected_pair_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw expected_gc_raw expected_unref_raw expected_preserve_raw expected_jump_raw expected_poly_raw \
             raw_bad_addr raw_dup_sym raw_overlap raw_bad_len raw_overlap_sym; do
     extract_raw "$name"
 done
 
-for name in obj_a obj_b obj_default_entry obj_entry obj_elf_abs obj_reloc obj_gc_main obj_gc_lib obj_unref obj_preserve obj_jump; do
+for name in obj_a obj_b obj_default_entry obj_entry obj_elf_abs obj_reloc obj_gc_main obj_gc_lib obj_unref obj_preserve obj_jump obj_poly; do
     assemble "$name"
 done
 
@@ -75,6 +75,8 @@ cmp "$TMP/preserve.raw" "$TMP/expected_preserve_raw.obj"
 
 "$RLD" raw "$TMP/jump.raw" "$TMP/obj_jump.obj"
 cmp "$TMP/jump.raw" "$TMP/expected_jump_raw.obj"
+"$RLD" raw "$TMP/poly.raw" "$TMP/obj_poly.obj"
+cmp "$TMP/poly.raw" "$TMP/expected_poly_raw.obj"
 
 "$RLD" ranlib "$TMP/jump.lib" "$TMP/obj_jump.obj"
 "$RLD" raw "$TMP/jump_lib.raw" "$TMP/jump.lib"
@@ -83,6 +85,9 @@ cmp "$TMP/jump_lib.raw" "$TMP/expected_jump_raw.obj"
 "$RLD" ranlib "$TMP/jump_mix.lib" "$TMP/obj_jump.obj" "$TMP/obj_b.obj"
 "$RLD" raw "$TMP/jump_mix.raw" "$TMP/jump_mix.lib"
 cmp "$TMP/jump_mix.raw" "$TMP/expected_jump_raw.obj"
+"$RLD" ranlib "$TMP/poly.lib" "$TMP/obj_poly.obj"
+"$RLD" raw "$TMP/poly_lib.raw" "$TMP/poly.lib"
+cmp "$TMP/poly_lib.raw" "$TMP/expected_poly_raw.obj"
 
 "$RLD" ranlib "$TMP/pair.lib" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
 "$RLD" raw "$TMP/pair_lib.raw" "$TMP/pair.lib"
@@ -99,6 +104,7 @@ cmp "$TMP/gc_lib.raw" "$TMP/expected_gc_raw.obj"
 "$RLD" elf "$TMP/gc.elf" "$TMP/obj_gc_main.obj" "$TMP/obj_gc_lib.obj"
 "$RLD" elf "$TMP/gc_lib.elf" "$TMP/obj_gc_main.obj" "$TMP/gc.lib"
 "$RLD" elf "$TMP/pair_lib.elf" "$TMP/pair.lib"
+"$RLD" elf "$TMP/poly.elf" "$TMP/obj_poly.obj"
 chmod +x "$TMP/pair.elf" "$TMP/default.elf" "$TMP/elf_abs.elf" "$TMP/entry.elf" \
     "$TMP/gc.elf" "$TMP/gc_lib.elf" "$TMP/pair_lib.elf"
 
@@ -126,5 +132,7 @@ expect_error "elf address jump" "$RLD" elf "$TMP/jump.elf" "$TMP/obj_jump.obj"
 expect_error "elf address jump via ranlib" "$RLD" elf "$TMP/jump_mix.elf" "$TMP/jump_mix.lib"
 expect_error "extern in constant expression" "$RASM" "$TESTS/neg_extern_const.rasm" "$TMP/neg_extern_const.obj"
 expect_error "reserve undefined symbol" "$RASM" "$TESTS/neg_reserve_undef.rasm" "$TMP/neg_reserve_undef.obj"
+expect_error "symbol multiply" "$RASM" "$TESTS/neg_sym_mul.rasm" "$TMP/neg_sym_mul.obj"
+expect_error "symbol division" "$RASM" "$TESTS/neg_sym_div.rasm" "$TMP/neg_sym_div.obj"
 
 echo "rld tests: ok"

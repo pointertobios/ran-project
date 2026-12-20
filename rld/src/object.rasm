@@ -61,21 +61,47 @@ parse_object: // rdi=obj_idx, rsi=file_ptr, rdx=file_size
     add rax, r15
     mov [rbx + OBF_EXPORTS], rax
     mov [rbx + OBF_EXPORTN], rbp
-// 重定位表
+// 重定位表（项变长，逐项校验范围）
     mov eax, [r13 + 0x20]
     mov r15, rax
-    mov eax, [r13 + 0x24]
-    mov rbp, rax
-    mov rax, rbp
-    shl rax, 5
-    mov rsi, rax
     mov rdi, r15
+    mov rsi, 0
     mov rdx, r14
     call check_range
     mov rax, r13
     add rax, r15
     mov [rbx + OBF_RELOCS], rax
+    mov r15, rax
+    mov eax, [r13 + 0x24]
+    mov rbp, rax
     mov [rbx + OBF_RELOCN], rbp
+    mov r12, r13
+    add r12, r14
+po_rel_loop:
+    test rbp, rbp
+    je short po_rel_done
+    mov rax, r15
+    add rax, RELOC_HDR
+    jc die
+    cmp rax, r12
+    ja die
+    mov eax, [r15 + 0xc]
+    mov r8, rax
+    shl r8, 4
+    mov r9, r8
+    shr r9, 4
+    cmp r9, rax
+    jne die
+    add r15, RELOC_HDR
+    jc die
+    add r15, r8
+    jc die
+    cmp r15, r12
+    ja die
+    dec rbp
+    jmp po_rel_loop
+po_rel_done:
+    mov [rbx + OBF_RELOCEND], r15
 // 字符串表
     mov eax, [r13 + 0x28]
     mov r15, rax

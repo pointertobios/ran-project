@@ -1,0 +1,14 @@
+// 测试对象：多符号一次多项式重定位
+    .export _start
+_start:
+    .u8 0x90, 0x90, 0x90, 0x90
+a:
+    .u32 a - _start + 4
+b:
+    .u32 b * 2 - _start + 1
+c:
+    .u32 a + -b + 20
+d:
+    .u32 3 * (b - a) + _start
+e:
+    .u8 0xc3

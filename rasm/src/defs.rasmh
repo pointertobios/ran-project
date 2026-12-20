@@ -21,6 +21,12 @@ alias OBJEXP_DESC = 0x610940     // 导出表生成缓冲
 alias OBJREL_DESC = 0x610958     // 重定位表生成缓冲
 alias INCDIR_DESC = 0x610970     // --include-dir 表（项 16 字节：路径指针、长度）
 alias SEG_DESC = 0x610988       // 地址映射分段表（项 16 字节：镜像偏移、地址偏移）
+alias TERM_DESC = 0x6109a0      // 表达式符号项列表（每项 24 字节：名字指针、长度、系数）
+alias OBJSTR_DESC = 0x6109b8    // 重定位项符号名字符串缓冲
+alias TERM_COUNT = 0x6109d0     // 当前表达式符号项数量
+alias BO_TMP0 = 0x6109d8
+alias BO_TMP1 = 0x6109e0
+alias TERM_SIZE = 0x18
 
 // ==== 运行时状态 ====
 alias OUTPATH = 0x6103a0         // 输出文件路径

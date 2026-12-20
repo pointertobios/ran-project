@@ -4,7 +4,7 @@
     .include "std/mem/allocate.rasmh"
     .include "std/mem/copy.rasmh"
 
-    .extern die
+    .extern die, reloc_next
 
     .export compact_images
 compact_images:
@@ -190,10 +190,7 @@ ci_rel_obj:
     shl rbx, 7
     add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r12, [rbx + OBF_RELOCS]
-    mov rax, [rbx + OBF_RELOCN]
-    shl rax, 5
-    mov rbp, r12
-    add rbp, rax
+    mov rbp, [rbx + OBF_RELOCEND]
 ci_rel_loop:
     cmp r12, rbp
     jae ci_rel_obj_next
@@ -277,7 +274,9 @@ ci_rel_map_finish:
 ci_rel_dropped:
     mov dword [r12 + 0x8], 0xff
 ci_rel_next:
-    add r12, RELOC_SIZE
+    mov rdi, r12
+    call reloc_next
+    mov r12, rax
     jmp ci_rel_loop
 ci_rel_obj_next:
     inc qword [S_TMP0]

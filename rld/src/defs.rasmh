@@ -39,6 +39,7 @@ alias OBF_FILEPTR = 0x00
 alias OBF_FILESIZE = 0x08
 alias OBF_IMAGEPTR = 0x10
 alias OBF_IMAGESIZE = 0x18
+alias OBF_RELOCEND = 0x20
 alias OBF_EXPORTS = 0x30
 alias OBF_EXPORTN = 0x38
 alias OBF_RELOCS = 0x40
@@ -53,9 +54,9 @@ alias OBF_SEGN = 0x78
 // ==== ROBJ 常量 ====
 alias ROBJ_MAGIC = 0x4a424f52
 alias ROBJ_HDRSIZE = 0x38
+alias ROBJ_VERSION = 0x4
+alias RELOC_HDR = 0x18
 alias EXPORT_SIZE = 0x20
-alias ROBJ_VERSION = 0x3
-alias RELOC_SIZE = 0x20
 alias SEG_SIZE = 0x10
 
 // ==== 重定位类型 ====

@@ -1,6 +1,7 @@
 // rasm 模块：ROBJ 目标文件生成与符号化表达式解析
     .include "defs.rasmh"
     .include "std/mem/compare.rasmh"
+    .include "std/mem/copy.rasmh"
     .include "std/mem/allocate.rasmh"
 
     .extern die, lex_init, tok_advance, expr_mul_pair, expr_div_pair, dyn_init, dyn_reserve
@@ -26,6 +27,10 @@ build_object: // 第二趟：生成 ROBJ 导出表、重定位表与文件头
     call dyn_init
     mov rdi, OBJREL_DESC
     call dyn_init
+    mov rdi, TERM_DESC
+    call dyn_init
+    mov rdi, OBJSTR_DESC
+    call dyn_init
     mov rdi, 0x38
     call std.mem.allocate
     test rax, rax
@@ -42,13 +47,17 @@ bo_pre_loop:
     mov rsi, rdi
     add rsi, [r12 + 0x10]
     call lex_init
-    mov qword [0x610108], 0x0
     call sx_expr_parse
-    cmp qword [0x610108], 0x0
-    je short bo_pre_next
-    mov rdi, [0x610110]
-    mov rsi, [0x610118]
+    mov r14, [TERM_DESC + BUF_BASE]
+    mov r15, [TERM_DESC + BUF_END]
+bo_pre_term:
+    cmp r14, r15
+    jae short bo_pre_next
+    mov rdi, [r14]
+    mov rsi, [r14 + 0x8]
     call symbol_mark_ref
+    add r14, TERM_SIZE
+    jmp bo_pre_term
 bo_pre_next:
     add r12, 0x30
     jmp bo_pre_loop
@@ -231,20 +240,24 @@ bo_rt_ok:
     mov rsi, rdi
     add rsi, [r12 + 0x10]
     call lex_init
-    mov qword [0x610108], 0x0
     call sx_expr_parse
     cmp qword [0x610300], 0x0
     jne die
-    cmp qword [0x610108], 0x0
-    je die
     sub rsp, 0x10
     mov [BO_SAVE_RAX], rax
     mov [BO_SAVE_RDX], rdx
-    mov rdi, [0x610110]
-    mov rsi, [0x610118]
+    mov rbp, [TERM_DESC + BUF_BASE]
+bo_rel_val_loop:
+    cmp rbp, [TERM_DESC + BUF_END]
+    jae short bo_rel_val_done
+    mov rdi, [rbp]
+    mov rsi, [rbp + 0x8]
     call symbol_ref_valid
     test rax, rax
     je die
+    add rbp, TERM_SIZE
+    jmp bo_rel_val_loop
+bo_rel_val_done:
     mov rdx, [BO_SAVE_RDX]
     mov rax, [BO_SAVE_RAX]
     add rsp, 0x10
@@ -291,34 +304,73 @@ bo_rel_addend_ok:
     sub rcx, rbx
     cmp r15, rcx
     ja die
-    sub rsp, 0x8
-    mov [BO_SAVE_RAX], rax
+    mov [BO_TMP0], rax
+    mov rax, [TERM_COUNT]
+    mov rdx, 0xffffffff
+    cmp rax, rdx
+    ja die
+    mov rcx, rax
+    shl rcx, 4
+    add rcx, 0x18
+    jc die
+    mov [BO_TMP1], rcx
     mov rdi, OBJREL_DESC
-    mov rsi, 0x20
+    mov rsi, rcx
     call dyn_reserve
-    mov rdi, rax
-    mov [rdi], rbx
+    mov rbp, rax
+    mov [rbp], rbx
     mov rcx, r14
-    mov rdx, [0x610130]
+    mov rdx, [TERM_COUNT]
     shl rdx, 0x20
     or rcx, rdx
-    mov [rdi + 0x8], rcx
-    mov rcx, [0x610118]
-    mov [rdi + 0x10], rcx
-    mov rax, [BO_SAVE_RAX]
-    mov [rdi + 0x18], rax
-    add rdi, 0x20
-    mov [OBJREL_DESC + BUF_END], rdi
-    add rsp, 0x8
+    mov [rbp + 0x8], rcx
+    mov rcx, [BO_TMP0]
+    mov [rbp + 0x10], rcx
+    lea r14, [rbp + 0x18]
+    mov rbx, [TERM_COUNT]
+    shl rbx, 3
+    add rbx, r14
+    mov r15, [TERM_DESC + BUF_BASE]
+bo_rel_term_loop:
+    cmp r15, [TERM_DESC + BUF_END]
+    jae bo_rel_term_done
+    mov rcx, [0x610130]
+    mov rdx, [r15 + 0x8]
+    shl rdx, 0x20
+    or rcx, rdx
+    mov [r14], rcx
+    mov rdi, OBJSTR_DESC
+    mov rsi, [r15 + 0x8]
+    call dyn_reserve
+    mov [BO_TMP0], rax
+    mov rdi, rax
+    mov rsi, [r15]
+    mov rdx, [r15 + 0x8]
+    call std.mem.copy
+    mov rax, [BO_TMP0]
+    add rax, [r15 + 0x8]
+    mov [OBJSTR_DESC + BUF_END], rax
+    mov rax, [0x610130]
+    add rax, [r15 + 0x8]
+    mov [0x610130], rax
+    mov rcx, 0xffffffff
+    cmp rax, rcx
+    ja die
+    mov rax, [r15 + 0x10]
+    mov [rbx], rax
+    add r14, 0x8
+    add rbx, 0x8
+    add r15, TERM_SIZE
+    jmp bo_rel_term_loop
+bo_rel_term_done:
+    mov rax, [BO_TMP1]
+    add rax, rbp
+    mov [OBJREL_DESC + BUF_END], rax
     mov rcx, [0x610128]
     inc rcx
     mov [0x610128], rcx
-    mov rcx, [0x610118]
-    mov rdx, [0x610130]
-    add rdx, rcx
-    mov [0x610130], rdx
-    mov rcx, 0xffffffff
-    cmp rdx, rcx
+    mov rdx, 0xffffffff
+    cmp rcx, rdx
     ja die
     add r12, 0x30
     jmp bo_rel_loop
@@ -331,12 +383,13 @@ bo_rel_done:
     shl rcx, 0x5
     add rax, rcx
     mov [0x610158], rax
-    mov rcx, [0x610128]
-    shl rcx, 0x5
+    mov rcx, [OBJREL_DESC + BUF_END]
+    sub rcx, [OBJREL_DESC + BUF_BASE]
     add rax, rcx
+    jc die
     mov [0x610160], rax
     mov rdi, [OBJHDR_PTR]
-    mov rax, 0x003800034a424f52
+    mov rax, 0x003800044a424f52
     mov [rdi], rax
     mov rax, 0x0000003800000000
     mov [rdi + 0x8], rax
@@ -574,17 +627,110 @@ srv_no:
     ret
 
     .export sx_expr_parse
-sx_expr_parse: // 符号化表达式：rax/rdx=常量加数，0x610108 起保存符号信息
+sx_expr_parse: // 一次多项式表达式求值：rax/rdx=常量加数，TERM_DESC 保存符号项列表
+    mov rax, [TERM_DESC + BUF_BASE]
+    mov [TERM_DESC + BUF_END], rax
+    mov qword [TERM_COUNT], 0x0
     call sx_expr
     ret
+
+term_append: // rdi=名字指针, rsi=长度, rdx=系数 -> 追加符号项
+{
+    alias TA_NAME = rsp
+    alias TA_LEN = rsp + 0x8
+    alias TA_COEF = rsp + 0x10
+    sub rsp, 0x18
+    mov [TA_NAME], rdi
+    mov [TA_LEN], rsi
+    mov [TA_COEF], rdx
+    mov rdi, TERM_DESC
+    mov rsi, TERM_SIZE
+    call dyn_reserve
+    mov rcx, [TA_NAME]
+    mov [rax], rcx
+    mov rcx, [TA_LEN]
+    mov [rax + 0x8], rcx
+    mov rcx, [TA_COEF]
+    mov [rax + 0x10], rcx
+    add rax, TERM_SIZE
+    mov [TERM_DESC + BUF_END], rax
+    inc qword [TERM_COUNT]
+    add rsp, 0x18
+    ret
+}
+
+term_ptr: // rdi=项索引 -> rax=项指针
+    mov rax, rdi
+    shl rax, 4
+    mov rcx, rdi
+    shl rcx, 3
+    add rax, rcx
+    add rax, [TERM_DESC + BUF_BASE]
+    ret
+
+term_negate_from: // rdi=起始项索引；取反其后所有项的系数
+    push rbx
+    push r12
+    mov r12, rdi
+    mov rbx, [TERM_COUNT]
+tnf_loop:
+    cmp r12, rbx
+    jae tnf_done
+    mov rdi, r12
+    call term_ptr
+    mov rcx, [rax + 0x10]
+    neg rcx
+    mov [rax + 0x10], rcx
+    inc r12
+    jmp tnf_loop
+tnf_done:
+    pop r12
+    pop rbx
+    ret
+
+term_scale_from: // rdi=起始项索引, rsi=有符号乘数；缩放其后所有项系数
+    push rbx
+    push rbp
+    push r12
+    mov r12, rdi
+    mov rbp, rsi
+    mov rbx, [TERM_COUNT]
+tsf_loop:
+    cmp r12, rbx
+    jae tsf_done
+    mov rdi, r12
+    call term_ptr
+    mov rcx, [rax + 0x10]
+    imul rcx, rbp
+    mov [rax + 0x10], rcx
+    inc r12
+    jmp tsf_loop
+tsf_done:
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+scalar_to_s64: // 65 位常量 rax/rdx -> 64 位有符号整数 rax；超出范围报错
+    test rdx, rdx
+    jne short sts_neg
+    mov rcx, 0x7fffffffffffffff
+    cmp rax, rcx
+    ja die
+    ret
+sts_neg:
+    mov rcx, 0x8000000000000000
+    cmp rax, rcx
+    jb die
+    ret
+
 sx_expr:
 {
     alias SX_LEFT_RAX = rsp
     alias SX_LEFT_RDX = rsp + 0x8
-    alias SX_LEFT_HAS = rsp + 0x10
-    alias SX_LEFT_PTR = rsp + 0x18
-    alias SX_LEFT_LEN = rsp + 0x20
-    alias SX_OP = rsp + 0x28
+    alias SX_OP = rsp + 0x10
+    alias SX_SNAP = rsp + 0x18
+    sub rsp, 0x20
     call sx_term
 sx_expr_loop:
     mov rcx, [0x610300]
@@ -592,6 +738,7 @@ sx_expr_loop:
     je short sx_expr_plus
     cmp rcx, 0x9
     je short sx_expr_minus
+    add rsp, 0x20
     ret
 sx_expr_plus:
     mov r11, 0x0
@@ -599,74 +746,64 @@ sx_expr_plus:
 sx_expr_minus:
     mov r11, 0x1
 sx_expr_op:
-    sub rsp, 0x30
     mov [SX_LEFT_RAX], rax
     mov [SX_LEFT_RDX], rdx
-    mov rcx, [0x610108]
-    mov [SX_LEFT_HAS], rcx
-    mov rcx, [0x610110]
-    mov [SX_LEFT_PTR], rcx
-    mov rcx, [0x610118]
-    mov [SX_LEFT_LEN], rcx
     mov [SX_OP], r11
+    mov rcx, [TERM_COUNT]
+    mov [SX_SNAP], rcx
     call tok_advance
     call sx_term
     mov r10, [SX_OP]
-    mov r11, [SX_LEFT_LEN]
-    mov rsi, [SX_LEFT_PTR]
-    mov r9, [SX_LEFT_HAS]
-    mov r8, [SX_LEFT_RDX]
-    mov rcx, [SX_LEFT_RAX]
-    add rsp, 0x30
-    mov rdi, [0x610108]
-    test r9, r9
-    je short sxo_left_nosym
-    test rdi, rdi
-    jne die
-    mov qword [0x610108], 0x1
-    mov [0x610110], rsi
-    mov [0x610118], r11
-    jmp short sxo_arith
-sxo_left_nosym:
-    test rdi, rdi
-    je short sxo_arith
-    test r10, r10
-    jne die
-    jmp short sxo_arith
-sxo_arith:
     test r10, r10
     jne short sxo_sub
-    mov r9, r8
+    mov r8, [SX_LEFT_RDX]
+    mov rcx, [SX_LEFT_RAX]
+    mov r11, r8
     mov rdi, rdx
     add rcx, rax
     adc r8, rdx
     and r8, 1
     mov rax, rcx
     mov rdx, r8
-    cmp r9, rdi
+    cmp r11, rdi
     jne sx_expr_loop
-    cmp rdx, r9
+    cmp rdx, r11
     jne die
     jmp sx_expr_loop
 sxo_sub:
-    mov r9, r8
+    mov r8, [SX_LEFT_RDX]
+    mov rcx, [SX_LEFT_RAX]
+    mov r11, r8
     mov rdi, rdx
     sub rcx, rax
     sbb r8, rdx
     and r8, 1
-    mov rax, rcx
-    mov rdx, r8
-    cmp r9, rdi
-    je sx_expr_loop
-    cmp rdx, r9
+    mov [SX_LEFT_RAX], rcx
+    mov [SX_LEFT_RDX], r8
+    cmp r11, rdi
+    je short sxo_sub_check_ok
+    cmp r8, r11
     jne die
+sxo_sub_check_ok:
+    mov rdi, [SX_SNAP]
+    call term_negate_from
+    mov rax, [SX_LEFT_RAX]
+    mov rdx, [SX_LEFT_RDX]
     jmp sx_expr_loop
 }
+
 sx_term:
 {
     alias SXT_LEFT_RAX = rsp
     alias SXT_LEFT_RDX = rsp + 0x8
     alias SXT_OP = rsp + 0x10
+    alias SXT_START = rsp + 0x18
+    alias SXT_MID = rsp + 0x20
+    alias SXT_RIGHT_RAX = rsp + 0x28
+    alias SXT_RIGHT_RDX = rsp + 0x30
+    sub rsp, 0x38
+    mov rcx, [TERM_COUNT]
+    mov [SXT_START], rcx
     call sx_factor
 sx_term_loop:
     mov rcx, [0x610300]
@@ -674,6 +811,7 @@ sx_term_loop:
     je short sx_term_mul
     cmp rcx, 0xb
     je short sx_term_div
+    add rsp, 0x38
     ret
 sx_term_mul:
     mov r11, 0x0
@@ -681,34 +819,68 @@ sx_term_mul:
 sx_term_div:
     mov r11, 0x1
 sx_term_op:
-    cmp qword [0x610108], 0x0
-    jne die
-    sub rsp, 0x18
     mov [SXT_LEFT_RAX], rax
     mov [SXT_LEFT_RDX], rdx
     mov [SXT_OP], r11
+    mov rcx, [TERM_COUNT]
+    mov [SXT_MID], rcx
     call tok_advance
     call sx_factor
-    cmp qword [0x610108], 0x0
-    jne die
+    mov [SXT_RIGHT_RAX], rax
+    mov [SXT_RIGHT_RDX], rdx
+    mov r8, [SXT_MID]
+    mov r9, [SXT_START]
+    mov r10, [TERM_COUNT]
+    mov rcx, r10
+    sub rcx, r8
+    mov rdi, r8
+    sub rdi, r9
     mov r11, [SXT_OP]
-    mov rcx, rax
-    mov r8, rdx
-    mov rdx, [SXT_LEFT_RDX]
-    mov rax, [SXT_LEFT_RAX]
-    add rsp, 0x18
     test r11, r11
-    jne short sx_term_div_call
+    jne sx_term_div_op
+    test rdi, rdi
+    je short sx_term_mul_left_none
+    test rcx, rcx
+    jne die
+    mov rax, [SXT_RIGHT_RAX]
+    mov rdx, [SXT_RIGHT_RDX]
+    jmp short sx_term_mul_scale
+sx_term_mul_left_none:
+    test rcx, rcx
+    je sx_term_mul_const
+    mov rax, [SXT_LEFT_RAX]
+    mov rdx, [SXT_LEFT_RDX]
+sx_term_mul_scale:
+    call scalar_to_s64
+    mov rsi, rax
+    mov rdi, [SXT_START]
+    call term_scale_from
+sx_term_mul_const:
+    mov rcx, [SXT_RIGHT_RAX]
+    mov r8, [SXT_RIGHT_RDX]
+    mov rax, [SXT_LEFT_RAX]
+    mov rdx, [SXT_LEFT_RDX]
     call expr_mul_pair
     jmp sx_term_loop
-sx_term_div_call:
+sx_term_div_op:
+    test rcx, rcx
+    jne die
+    test rdi, rdi
+    jne die
+    mov rcx, [SXT_RIGHT_RAX]
+    mov r8, [SXT_RIGHT_RDX]
+    mov rax, [SXT_LEFT_RAX]
+    mov rdx, [SXT_LEFT_RDX]
     call expr_div_pair
     jmp sx_term_loop
 }
+
 sx_factor:
 {
-    alias SXF_SAVE_RAX = rsp
-    alias SXF_SAVE_RDX = rsp + 0x8
+    alias SXF_RAX = rsp
+    alias SXF_RDX = rsp + 0x8
+    alias SXF_START = rsp + 0x10
+    sub rsp, 0x18
     mov rax, [0x610300]
     cmp rax, 0x8
     je short sxf_plus
@@ -723,61 +895,66 @@ sx_factor:
     jmp die
 sxf_plus:
     call tok_advance
+    add rsp, 0x18
     jmp sx_factor
 sxf_minus:
+    mov rcx, [TERM_COUNT]
+    mov [SXF_START], rcx
     call tok_advance
     call sx_factor
-    cmp qword [0x610108], 0x0
-    jne die
+    mov [SXF_RAX], rax
+    mov [SXF_RDX], rdx
+    mov rdi, [SXF_START]
+    call term_negate_from
+    mov rax, [SXF_RAX]
+    mov rdx, [SXF_RDX]
     test rdx, rdx
-    jne short sxf_neg
+    jne short sxf_neg_neg
     neg rax
     test rax, rax
-    je short sxf_ret
+    je short sxf_minus_done
     mov rdx, 0x1
-    ret
-sxf_neg:
+    jmp short sxf_minus_done
+sxf_neg_neg:
     test rax, rax
     je die
     neg rax
     xor edx, edx
-sxf_ret:
+sxf_minus_done:
+    add rsp, 0x18
     ret
 sxf_paren:
     call tok_advance
     call sx_expr
-    sub rsp, 0x10
-    mov [SXF_SAVE_RAX], rax
-    mov [SXF_SAVE_RDX], rdx
+    mov [SXF_RAX], rax
+    mov [SXF_RDX], rdx
     cmp qword [0x610300], 0xd
     jne die
     call tok_advance
-    mov rdx, [SXF_SAVE_RDX]
-    mov rax, [SXF_SAVE_RAX]
-    add rsp, 0x10
+    mov rax, [SXF_RAX]
+    mov rdx, [SXF_RDX]
+    add rsp, 0x18
     ret
 sxf_num:
     mov rax, [0x610308]
-    sub rsp, 0x8
-    mov [SXF_SAVE_RAX], rax
+    mov [SXF_RAX], rax
     call tok_advance
-    mov rax, [SXF_SAVE_RAX]
-    add rsp, 0x8
+    mov rax, [SXF_RAX]
     xor edx, edx
-    mov qword [0x610108], 0x0
+    add rsp, 0x18
     ret
 sxf_word:
-    mov qword [0x610108], 0x1
-    mov rax, [0x610310]
-    mov [0x610110], rax
-    mov rcx, [0x610318]
-    sub rcx, rax
-    test rcx, rcx
+    mov rdi, [0x610310]
+    mov rsi, [0x610318]
+    sub rsi, rdi
+    test rsi, rsi
     je die
-    mov [0x610118], rcx
+    mov rdx, 0x1
+    call term_append
     call tok_advance
     xor eax, eax
     xor edx, edx
+    add rsp, 0x18
     ret
 }
 

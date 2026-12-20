@@ -4,7 +4,7 @@
     .include "std/mem/allocate.rasmh"
     .include "std/mem/copy.rasmh"
 
-    .extern die
+    .extern die, reloc_next
 
     .export write_ranlib
 write_ranlib:
@@ -19,6 +19,7 @@ write_ranlib:
     mov qword [S_TMP3], 0x0
     mov qword [S_TMP4], 0x0
     mov qword [S_TMP0], 0x0
+    mov qword [S_TMP5], 0x0
 wr_sum_obj:
     mov rax, [S_TMP0]
     cmp rax, [S_OBJCOUNT]
@@ -36,6 +37,10 @@ wr_sum_obj:
     jb die
     mov rax, [rbx + OBF_RELOCN]
     add [S_TMP3], rax
+    jb die
+    mov rax, [rbx + OBF_RELOCEND]
+    sub rax, [rbx + OBF_RELOCS]
+    add [S_TMP5], rax
     jb die
     mov rax, [rbx + OBF_STR_SIZE]
     add [S_TMP4], rax
@@ -87,17 +92,19 @@ wr_segcnt_done:
     mov rax, 0x38
     add rax, [S_TMP1]
     jb die
-    mov [S_TMP5], rax
     mov rcx, [S_TMP2]
     shl rcx, 5
     add rax, rcx
     jb die
     mov [S_TMP6], rax
-    mov rcx, [S_TMP3]
-    shl rcx, 5
+    mov rcx, [S_TMP5]
     add rax, rcx
     jb die
     mov [S_TMP7], rax
+    mov rcx, 0x38
+    add rcx, [S_TMP1]
+    jb die
+    mov [S_TMP5], rcx
     add rax, [S_TMP4]
     jb die
     mov rcx, 0xffffffff
@@ -120,7 +127,7 @@ wr_alloc_go:
     mov [S_OUTBUF], rax
 // 文件头
     mov rbx, [S_OUTBUF]
-    mov rax, 0x003800034a424f52
+    mov rax, 0x003800044a424f52
     mov [rbx], rax
     mov rax, 0x0000003800000000
     mov [rbx + 0x8], rax
@@ -219,10 +226,7 @@ wr_rel_obj:
     shl rbx, 7
     add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r14, [rbx + OBF_RELOCS]
-    mov rax, [rbx + OBF_RELOCN]
-    mov r15, rax
-    shl r15, 5
-    add r15, r14
+    mov r15, [rbx + OBF_RELOCEND]
 wr_rel_loop:
     cmp r14, r15
     jae wr_rel_obj_done
@@ -230,17 +234,42 @@ wr_rel_loop:
     add rax, [rbx + OBF_PLACE]
     mov [r12], rax
     mov eax, [r14 + 0x8]
-    mov ecx, [r14 + 0xc]
-    add rcx, r13
-    shl rcx, 0x20
-    or rax, rcx
-    mov [r12 + 0x8], rax
-    mov eax, [r14 + 0x10]
+    mov [r12 + 0x8], eax
+    mov eax, [r14 + 0xc]
+    mov [r12 + 0xc], eax
+    mov rax, [r14 + 0x10]
     mov [r12 + 0x10], rax
-    mov rax, [r14 + 0x18]
-    mov [r12 + 0x18], rax
-    add r12, RELOC_SIZE
-    add r14, RELOC_SIZE
+    mov eax, [r14 + 0xc]
+    lea rdx, [r14 + 0x18]
+    lea rsi, [r12 + 0x18]
+wr_rel_sym_loop:
+    test rax, rax
+    je short wr_rel_coeff_start
+    mov edi, [rdx]
+    add rdi, r13
+    mov [rsi], edi
+    mov edi, [rdx + 4]
+    mov [rsi + 4], edi
+    add rdx, 8
+    add rsi, 8
+    dec rax
+    jmp wr_rel_sym_loop
+wr_rel_coeff_start:
+    mov eax, [r14 + 0xc]
+    test rax, rax
+    je short wr_rel_entry_done
+wr_rel_coeff_loop:
+    mov rdi, [rdx]
+    mov [rsi], rdi
+    add rdx, 8
+    add rsi, 8
+    dec rax
+    jne wr_rel_coeff_loop
+wr_rel_entry_done:
+    mov r12, rsi
+    mov rdi, r14
+    call reloc_next
+    mov r14, rax
     jmp wr_rel_loop
 wr_rel_obj_done:
     add r13, [rbx + OBF_STR_SIZE]

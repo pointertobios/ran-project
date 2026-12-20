@@ -2,7 +2,7 @@
     .include "defs.rasmh"
     .include "std/buf.rasmh"
 
-    .extern die, find_sym, obj_map_addr
+    .extern die, find_sym, obj_map_addr, reloc_next
 
 reloc_width: // rdi=重定位类型 -> rax=写入宽度；未知类型报错
     cmp rdi, R_ABS8
@@ -55,9 +55,7 @@ cr_obj_loop:
     je cr_obj_next
     mov rdx, [rax + OBF_RELOCS]
     mov [S_TMP1], rdx
-    mov rax, rcx
-    shl rax, 5
-    add rax, rdx
+    mov rax, [rax + OBF_RELOCEND]
     mov [S_TMP2], rax
 cr_a_loop:
     mov r13, [S_TMP1]
@@ -70,17 +68,33 @@ cr_a_loop:
     mov [S_TMP7], rdx
     mov rbx, [S_TMP6]
     mov eax, [r13 + 0xc]
-    mov ecx, [r13 + 0x10]
+    mov rcx, rax
+    shl rcx, 3
+    lea rdx, [r13 + 0x18]
+    mov [S_TMP8], rdx
+    add rcx, rdx
+    mov [S_TMP9], rcx
+cr_term_loop:
+    mov r8, [S_TMP8]
+    cmp r8, [S_TMP9]
+    jae cr_term_done
+    mov eax, [r8]
+    mov ecx, [r8 + 4]
     mov rdx, [rbx + OBF_STRPTR]
-    mov r8, [rbx + OBF_STR_SIZE]
-    cmp rax, r8
+    mov r10, [rbx + OBF_STR_SIZE]
+    cmp rax, r10
     ja die
-    mov r9, r8
-    sub r9, rax
-    cmp rcx, r9
+    mov r11, r10
+    sub r11, rax
+    cmp rcx, r11
     ja die
     test rcx, rcx
     je die
+    mov rax, [S_TMP8]
+    add rax, 0x8
+    mov [S_TMP8], rax
+    jmp cr_term_loop
+cr_term_done:
     mov rdx, [S_TMP7]
     mov rcx, [rbx + OBF_IMAGESIZE]
     cmp rdx, rcx
@@ -89,8 +103,9 @@ cr_a_loop:
     mov rax, [S_TMP3]
     cmp rax, rcx
     ja die
-    mov r14, r13
-    add r14, RELOC_SIZE
+    mov rdi, r13
+    call reloc_next
+    mov r14, rax
 cr_b_loop:
     cmp r14, [S_TMP2]
     jae cr_a_next
@@ -118,11 +133,13 @@ cr_b_loop:
     jae short cr_no_overlap
     jmp die
 cr_no_overlap:
-    add r14, RELOC_SIZE
+    mov rdi, r14
+    call reloc_next
+    mov r14, rax
     jmp cr_b_loop
 cr_a_next:
-    mov rax, [S_TMP1]
-    add rax, RELOC_SIZE
+    mov rdi, r13
+    call reloc_next
     mov [S_TMP1], rax
     jmp cr_a_loop
 cr_obj_next:
@@ -156,10 +173,7 @@ rr_obj_loop:
     shl rbx, 7
     add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r13, [rbx + OBF_RELOCS]
-    mov rax, [rbx + OBF_RELOCN]
-    shl rax, 5
-    mov r14, r13
-    add r14, rax
+    mov r14, [rbx + OBF_RELOCEND]
 rr_rel_loop:
     cmp r13, r14
     jae rr_obj_next
@@ -167,15 +181,31 @@ rr_rel_loop:
     mov ebp, [r13 + 0x8]
     cmp ebp, 0xff
     je rr_rel_next
+    mov rax, [r13 + 0x10]
+    mov [S_TMP0], rax
     mov eax, [r13 + 0xc]
-    mov ecx, [r13 + 0x10]
+    mov [S_TMP2], rax
+    mov qword [S_TMP1], 0x0
+    lea rax, [r13 + 0x18]
+    mov [S_TMP3], rax
+    mov eax, [r13 + 0xc]
+    shl rax, 3
+    add rax, [S_TMP3]
+    mov [S_TMP4], rax
+rr_term_loop:
+    mov rax, [S_TMP1]
+    cmp rax, [S_TMP2]
+    jae rr_term_done
+    mov r8, [S_TMP3]
+    mov eax, [r8]
+    mov ecx, [r8 + 4]
     mov rdx, [rbx + OBF_STRPTR]
-    mov r8, [rbx + OBF_STR_SIZE]
-    cmp rax, r8
+    mov r9, [rbx + OBF_STR_SIZE]
+    cmp rax, r9
     ja die
-    mov r9, r8
-    sub r9, rax
-    cmp rcx, r9
+    mov r10, r9
+    sub r10, rax
+    cmp rcx, r10
     ja die
     test rcx, rcx
     je die
@@ -184,7 +214,20 @@ rr_rel_loop:
     mov rsi, rdx
     mov rdx, rcx
     call find_sym
-    add rax, [r13 + 0x18]
+    mov rcx, [S_TMP4]
+    mov rcx, [rcx]
+    imul rax, rcx
+    add [S_TMP0], rax
+    mov rax, [S_TMP3]
+    add rax, 0x8
+    mov [S_TMP3], rax
+    mov rax, [S_TMP4]
+    add rax, 0x8
+    mov [S_TMP4], rax
+    inc qword [S_TMP1]
+    jmp rr_term_loop
+rr_term_done:
+    mov rax, [S_TMP0]
     cmp rbp, 5
     jb short rr_value_ready
     cmp rbp, 6
@@ -277,7 +320,9 @@ rr_store_loop:
     dec rcx
     jne rr_store_loop
 rr_rel_next:
-    add r13, RELOC_SIZE
+    mov rdi, r13
+    call reloc_next
+    mov r13, rax
     jmp rr_rel_loop
 rr_obj_next:
     inc r12

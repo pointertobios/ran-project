@@ -1,0 +1,4 @@
+// 负例：符号乘符号不能形成一次多项式
+    .export _start
+_start:
+    .u32 _start * _start

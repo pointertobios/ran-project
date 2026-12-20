@@ -3,7 +3,7 @@
     .include "std/text.rasmh"
     .include "std/buf.rasmh"
 
-    .extern die, obj_map_addr
+    .extern die, obj_map_addr, reloc_next
 
 // ==== 符号重名检查 ====
     .export check_dups
@@ -375,36 +375,6 @@ gm_done:
     ret
 }
 
-gc_resolve_reloc: // rdi=对象索引, rsi=重定位项指针 -> rdx=导出项指针, rcx=对象表项指针
-    push rbx
-    push r12
-    push r13
-    mov r12, rdi
-    mov rbx, rsi
-    mov r13, r12
-    shl r13, 7
-    add r13, [OBJTAB_BUF + STD_BUF_OFF_PTR]
-    mov eax, [rbx + 0xc]
-    mov ecx, [rbx + 0x10]
-    mov rdx, [r13 + OBF_STRPTR]
-    mov r8, [r13 + OBF_STR_SIZE]
-    cmp rax, r8
-    ja die
-    mov r9, r8
-    sub r9, rax
-    cmp rcx, r9
-    ja die
-    test rcx, rcx
-    je die
-    add rdx, rax
-    mov rdi, r12
-    mov rsi, rdx
-    mov rdx, rcx
-    call find_sym
-    pop r13
-    pop r12
-    pop rbx
-    ret
 
 gc_chunk_terminates: // rdi=对象表项指针, rsi=起始偏移, rdx=结束偏移 -> rax=1 表示不会顺序落入
     mov rcx, [rdi + OBF_IMAGEPTR]
@@ -434,13 +404,62 @@ gc_term_yes:
     ret
 
 gc_follow_reloc: // rdi=对象索引, rsi=重定位项指针
+{
+    alias GF_OBJIDX = rsp
+    alias GF_TERM = rsp + 0x8
+    alias GF_END = rsp + 0x10
     push rbx
-    call gc_resolve_reloc
+    push r12
+    push r13
+    push r14
+    sub rsp, 0x28
+    mov [GF_OBJIDX], rdi
+    mov r12, rdi
+    shl r12, 7
+    add r12, [OBJTAB_BUF + STD_BUF_OFF_PTR]
+    mov eax, [rsi + 0xc]
+    mov rcx, rax
+    shl rcx, 3
+    lea rdx, [rsi + 0x18]
+    mov [GF_TERM], rdx
+    add rcx, rdx
+    mov [GF_END], rcx
+gf_term_loop:
+    mov r13, [GF_TERM]
+    cmp r13, [GF_END]
+    jae gf_done
+    mov eax, [r13]
+    mov ecx, [r13 + 0x4]
+    mov rdx, [r12 + OBF_STRPTR]
+    mov r8, [r12 + OBF_STR_SIZE]
+    cmp rax, r8
+    ja die
+    mov r9, r8
+    sub r9, rax
+    cmp rcx, r9
+    ja die
+    test rcx, rcx
+    je die
+    add rdx, rax
+    mov rdi, [GF_OBJIDX]
+    mov rsi, rdx
+    mov rdx, rcx
+    call find_sym
     mov rdi, rcx
     mov rsi, rdx
     call gc_mark
+    mov rax, [GF_TERM]
+    add rax, 0x8
+    mov [GF_TERM], rax
+    jmp gf_term_loop
+gf_done:
+    add rsp, 0x28
+    pop r14
+    pop r13
+    pop r12
     pop rbx
     ret
+}
 
     .export mark_used_symbols
 mark_used_symbols:
@@ -527,10 +546,7 @@ mu_gi_loop:
     shl rbx, 7
     add rbx, [OBJTAB_BUF + STD_BUF_OFF_PTR]
     mov r12, [rbx + OBF_RELOCS]
-    mov rax, [rbx + OBF_RELOCN]
-    shl rax, 5
-    mov rbp, r12
-    add rbp, rax
+    mov rbp, [rbx + OBF_RELOCEND]
 mu_gr_loop:
     cmp r12, rbp
     jae mu_gi_next
@@ -558,7 +574,9 @@ mu_g_uncovered:
     mov rsi, r12
     call gc_follow_reloc
 mu_gr_next:
-    add r12, RELOC_SIZE
+    mov rdi, r12
+    call reloc_next
+    mov r12, rax
     jmp mu_gr_loop
 mu_gi_next:
     mov rax, [S_TMP0]
@@ -585,10 +603,7 @@ mu_queue_loop:
     cmp r13, r15
     je mu_after_rel
     mov r12, [rbx + OBF_RELOCS]
-    mov rax, [rbx + OBF_RELOCN]
-    shl rax, 5
-    mov rbp, r12
-    add rbp, rax
+    mov rbp, [rbx + OBF_RELOCEND]
 mu_qrel:
     cmp r12, rbp
     jae mu_after_rel
@@ -601,7 +616,9 @@ mu_qrel:
     mov rsi, r12
     call gc_follow_reloc
 mu_qrel_next:
-    add r12, RELOC_SIZE
+    mov rdi, r12
+    call reloc_next
+    mov r12, rax
     jmp mu_qrel
 mu_after_rel:
     mov r12, [S_TMP1]
