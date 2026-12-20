@@ -67,4 +67,5 @@ alias R_ABS64 = 3
 alias R_S32 = 4
 alias R_PC8 = 5
 alias R_PC32 = 6
+alias R_PC16 = 7
 alias ELF_MEMSZ = 0x720000  // ELF 固定映射大小（覆盖到 0xb20000 工作区）

@@ -103,6 +103,7 @@ alias FK_DISP32 = 9
 alias FK_REL8 = 10
 alias FK_REL32 = 11
 alias FK_RET16 = 12
+alias FK_REL16 = 13
 
 // ==== Linux x86-64 系统调用号 ====
 alias SYS_READ = 0

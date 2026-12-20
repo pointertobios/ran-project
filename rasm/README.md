@@ -54,7 +54,7 @@ cp build/rasm/rasm .install/rasm
   `.export`/`.reserve` 的局部标签不写入导出表，其字节并入前一个导出符号的 `size` 区间（或成为未覆盖字节）。
   `value` 为镜像内相对偏移，符号最终地址由地址映射分段表映射得到，`size` 为到下一个导出符号或镜像末尾的长度；默认 `flags = 0`，通过 `.export` 标记为 `GLOBAL`，通过 `.reserve` 标记为 `PRESERVE`。
 - `.extern` 不进入导出表，只用于汇编期声明与校验；链接阶段仍由 `rld` 按重定位目标符号名解析其他对象的 `GLOBAL` 导出符号。
-- 含符号修复表达式化为一次多项式 `A + Σ cᵢ·Sᵢ`：支持 `+`、`-`、一元 `-`、括号、符号与常量标量乘法（除法仅允许常量之间），再按修复类型生成 `R_ABS*`、`R_S32`、`R_PC8` 或 `R_PC32` 重定位；符号相乘或含符号除法等非线性形式报错。
+- 含符号修复表达式化为一次多项式 `A + Σ cᵢ·Sᵢ`：支持 `+`、`-`、一元 `-`、括号、符号与常量标量乘法（除法仅允许常量之间），再按修复类型生成 `R_ABS*`、`R_S32`、`R_PC8`、`R_PC16` 或 `R_PC32` 重定位；符号相乘或含符号除法等非线性形式报错。
 - 相对重定位的 `addend` 已包含字段宽度及后续立即数字节长度（如 `call rel32` 为 `-4`）。
 - `.address` 产生的地址跳跃记录到地址映射分段表；导出符号表与重定位表仍保存镜像偏移，链接器按分段表映射出符号与重定位字段地址。
 - 顺序落入与运行时计算地址的保留限制见 [`../rld/OBJECT_FORMAT.md`](../rld/OBJECT_FORMAT.md)。
@@ -78,7 +78,7 @@ cp build/rasm/rasm .install/rasm
   - 符号名可包含 `.`（不能以 `.` 开头，行首 `.` 保留给汇编器指令），可利用 `模块.符号` 的形式实现命名空间
   - `.extern` 符号只能出现在会生成重定位的表达式（指令立即数、分支/RIP 相对、数据值等）中；未在本文件定义的 `.extern` 符号不能参与常量求值（`.address`、`.align`、`res(n)` 及寻址比例等），否则报错
 - 包含：`.include "<path>"` 在预处理阶段读取目标文件（相对路径先按当前正在汇编的源码文件所在目录解析，支持嵌套；以 `/` 开头按绝对路径；相对路径找不到时按 `--include-dir` 指定目录顺序搜索），并将内容插入指令位置；被包含文件中的 `alias` 也会生效并受当前作用域约束；被包含的共享源码使用 `.rasmh` 后缀以区别直接汇编的 `.rasm` 文件
-- 汇编模式：`.i386` / `.amd64` 切换 32/64 位模式（默认 `amd64`）；i386 拒绝 64 位寄存器、REX 专用寄存器、`movabs`、`movsxd`、`syscall`、`sysret`、`cr8`、`qword` 操作数及 `[rip]` / `[rel]`；同一写法按模式生成对应编码（绝对寻址、地址大小前缀、`push` / `pop` 默认宽度、i386 `inc` / `dec` 32 位寄存器短编码等）
+- 汇编模式：`.i386` / `.amd64` 切换 32/64 位模式（默认 `amd64`）；i386 拒绝 64 位寄存器、REX 专用寄存器、`movabs`、`movsxd`、`syscall`、`sysret`、`cr8`、`qword` 操作数及 `[rip]` / `[rel]`；同一写法按模式生成对应编码（绝对寻址、地址大小前缀、`push` / `pop` 默认宽度、i386 `inc` / `dec` 32 位寄存器短编码等）；i386 支持 16 位近跳转与 `far selector:offset` 直接远跳转，amd64 拒绝 16 位近跳转和直接远跳转并使用 `far [mem]` 的 m16:64 远间接跳转
 - 数字与表达式：`0x` / `0b` / `0o` / 十进制（支持完整 64 位无符号数）；表达式使用 65 位有符号数求值（符号位 + 64 位无符号位模式），支持 `+ - * /`、括号、一元 `+/-` 与符号替换，溢出或除零报错
 - 指令：
   - `mov`、`movabs`、`movzx`、`movsx`、`movsxd`、`lea`
@@ -87,8 +87,8 @@ cp build/rasm/rasm .install/rasm
   - `add`、`adc`、`sub`、`sbb`、`and`、`or`、`xor`
   - `inc`、`dec`、`neg`、`not`、`mul`、`imul`、`div`、`idiv`
   - `rol`、`ror`、`rcl`、`rcr`、`shl`、`sal`、`shr`、`sar`
-  - `jmp`、全部 `jcc` 助记符（支持 `short` / `near`）
-  - `call`、`ret`、`syscall`、`sysret`、`cpuid`
+  - `jmp`（支持 `short` / `near` / `far` 与可选 `word` / `dword` / `qword` 大小前缀：直接相对近跳转、寄存器/内存近间接跳转、i386 `far selector:offset` 直接远跳转，以及 i386 `far [mem]` m16:16/m16:32 与 amd64 `far [mem]` m16:64 远间接跳转；`ljmp` 等价 `jmp far`）、全部 `jcc` 助记符（支持 `short` / `near`，i386 可用 `word` 选择 rel16）
+  - `call`、`ret`、`syscall`、`sysret`、`cpuid`、`cli`、`sti`、`lgdt`（i386 `m16&32`、amd64 `m16&64`，支持 `word` / `dword` / `qword` 大小前缀与完整内存寻址）
 - 操作数：
   - 寄存器：`rax..r15`、`eax..r15d`、`ax..r15w`、`al..r15b`（含 `spl/bpl/sil/dil`；不支持 `ah/ch/dh/bh`）；段寄存器 `cs` / `ds` / `es` / `fs` / `gs` / `ss`（支持 `mov` 与 `push` / `pop`）；控制寄存器 `cr0..cr8`（支持与 32/64 位 GPR 间的 `mov`）
   - 内存：完整 x86-64 寻址，支持 64/32 位基址与变址、scale、绝对 `disp32`、`[rip]`、`[rel expr]`、

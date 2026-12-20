@@ -206,6 +206,8 @@ bo_rel_loop:
     je bo_rt_pc8
     cmp rcx, 0xb
     je bo_rt_pc32
+    cmp rcx, 0xd
+    je bo_rt_pc16
     jmp die
 bo_rt_abs8:
     mov r14, 0x0
@@ -234,6 +236,10 @@ bo_rt_pc8:
 bo_rt_pc32:
     mov r14, 0x6
     mov r15, 0x4
+    jmp bo_rt_ok
+bo_rt_pc16:
+    mov r14, 0x7
+    mov r15, 0x2
 bo_rt_ok:
     mov rdi, [FIXEXPR_DESC + BUF_BASE]
     add rdi, [r12 + 0x8]
@@ -266,7 +272,10 @@ bo_rel_const_ok:
     cmp rcx, 0xa
     je bo_rel_pcrel
     cmp rcx, 0xb
-    jne bo_rel_addend_ok
+    je bo_rel_pcrel
+    cmp rcx, 0xd
+    je bo_rel_pcrel
+    jmp bo_rel_addend_ok
 bo_rel_pcrel:
     mov r8, rax
     mov r9, rdx

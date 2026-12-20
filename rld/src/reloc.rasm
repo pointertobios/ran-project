@@ -19,6 +19,8 @@ reloc_width: // rdi=重定位类型 -> rax=写入宽度；未知类型报错
     je short rw_1
     cmp rdi, R_PC32
     je short rw_4
+    cmp rdi, R_PC16
+    je short rw_2
     jmp die
 rw_1:
     mov rax, 0x1
@@ -230,7 +232,7 @@ rr_term_done:
     mov rax, [S_TMP0]
     cmp rbp, 5
     jb short rr_value_ready
-    cmp rbp, 6
+    cmp rbp, 7
     ja die
     mov [S_TMP8], rax
     mov rdi, rbx
@@ -252,6 +254,8 @@ rr_value_ready:
     je rr_t_abs64
     cmp rbp, R_S32
     je rr_t_s32
+    cmp rbp, R_PC16
+    je rr_t_pc16
     cmp rbp, R_PC8
     je rr_t_pc8
     jmp rr_t_pc32
@@ -294,6 +298,14 @@ rr_t_pc8:
     cmp rcx, rax
     jne die
     mov r8, 0x1
+    jmp rr_store
+rr_t_pc16:
+    mov rcx, rax
+    shl rcx, 0x30
+    sar rcx, 0x30
+    cmp rcx, rax
+    jne die
+    mov r8, 0x2
     jmp rr_store
 rr_t_pc32:
     mov rcx, rax

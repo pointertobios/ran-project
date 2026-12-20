@@ -4,7 +4,7 @@
     .extern die, lex_init, tok_advance, lookup_cur_table, define_symbol_cur, dyn_init
     .extern seg_init
     .extern parse_directive_entry
-    .extern act_twoop, act_branch, act_call, act_ret, act_syscall, act_sysret, act_cpuid
+    .extern act_twoop, act_branch, act_call, act_ret, act_syscall, act_sysret, act_cpuid, act_cli_sti, act_lgdt
     .extern act_push, act_pop, act_cmp, act_test, act_alu, act_one, act_imul, act_shift
     .extern directive_table, instr_table
 
@@ -51,6 +51,10 @@ parse_statement: // 按表分派数据指令与汇编指令
     je ps_shift
     cmp rax, 0xe
     je ps_cpuid
+    cmp rax, 0xf
+    je ps_cli_sti
+    cmp rax, 0x10
+    je ps_lgdt
     jmp die
 // 双操作数指令
 ps_two:
@@ -74,6 +78,12 @@ ps_sysret:
 ps_cpuid:
     call tok_advance
     jmp act_cpuid
+ps_cli_sti:
+    call tok_advance
+    jmp act_cli_sti
+ps_lgdt:
+    call tok_advance
+    jmp act_lgdt
 ps_push:
     call tok_advance
     jmp act_push

@@ -646,6 +646,8 @@ validate_patch: // 按修复类型检查 65 位值范围（rdi=低64位，rdx=�
     je vp_s32
     cmp rsi, 0xc
     je vp_u16
+    cmp rsi, 0xd
+    je vp_s16
     jmp die
 vp_u8:
     test rdx, rdx
@@ -714,6 +716,17 @@ vp_s32:
     test rax, rax
     je die
     ret
+vp_s16:
+    test rdx, rdx
+    jne short vp_s16_neg
+    cmp rdi, 0x7fff
+    ja die
+    ret
+vp_s16_neg:
+    mov rax, -0x8000
+    cmp rdi, rax
+    jb die
+    ret
 vp_ok:
     ret
     .export fits_s8
@@ -752,6 +765,8 @@ fs32_no:
     xor rax, rax
     ret
 kind_width: // 返回修复类型对应写入字节数
+    cmp rdi, 0xd
+    je short kw2
     cmp rdi, 0x0
     je short kw1
     cmp rdi, 0x4
