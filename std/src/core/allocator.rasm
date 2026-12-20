@@ -1,4 +1,4 @@
-// std.core.allocate：平台无关的固定块空闲链表分配器
+// std.core.allocator：平台无关的固定块空闲链表分配器，操作外部提供的分配器结构
     .include "../../include/std/core/defs.rasmh"
 
 alias ALLOCATE_HDR_SIZE = 0x20
@@ -8,26 +8,26 @@ alias ALLOCATE_OFF_SIZE = 0x0
 alias ALLOCATE_OFF_NEXT = 0x8
 alias ALLOCATE_OFF_PREV = 0x10
 alias ALLOCATE_OFF_USED = 0x18
+alias ALLOCATE_OFF_HEAD = 0x0
 
-    .export std.core.allocate.init
-std.core.allocate.init: // 清空分配器块链表 -> rax=0
-    lea rax, [rel std_core_allocate_head]
-    mov qword [rax], 0x0
+    .export std.core.allocator.init
+std.core.allocator.init: // rdi=allocator -> rax=0
+    mov qword [rdi + ALLOCATE_OFF_HEAD], 0x0
     xor eax, eax
     ret
 
-    .export std.core.allocate.add_region
-std.core.allocate.add_region: // rdi=base, rsi=size -> rax=0 或 -1
-    test rdi, rdi
-    je allocate_add_fail
+    .export std.core.allocator.add_region
+std.core.allocator.add_region: // rdi=allocator, rsi=base, rdx=size -> rax=0 或 -1
     test rsi, rsi
     je allocate_add_fail
-    mov r8, rdi
+    test rdx, rdx
+    je allocate_add_fail
+    mov r8, rsi
     add r8, ALLOCATE_ALIGN - 1
     jc allocate_add_fail
     and r8, -ALLOCATE_ALIGN
-    mov rax, rdi
-    add rax, rsi
+    mov rax, rsi
+    add rax, rdx
     jc allocate_add_fail
     and rax, -ALLOCATE_ALIGN
     cmp rax, r8
@@ -39,7 +39,7 @@ std.core.allocate.add_region: // rdi=base, rsi=size -> rax=0 或 -1
     mov qword [r8 + ALLOCATE_OFF_NEXT], 0x0
     mov qword [r8 + ALLOCATE_OFF_PREV], 0x0
     mov qword [r8 + ALLOCATE_OFF_USED], 0x0
-    lea r9, [rel std_core_allocate_head]
+    lea r9, [rdi + ALLOCATE_OFF_HEAD]
     mov r10, [r9]
     xor r11d, r11d
 allocate_add_scan:
@@ -70,14 +70,14 @@ allocate_add_fail:
     mov rax, STD_ERR
     ret
 
-    .export std.core.allocate.allocate
-std.core.allocate.allocate: // rdi=size -> rax=指针 或 0
-    mov rsi, ALLOCATE_ALIGN
-    jmp std.core.allocate.aligned_allocate
+    .export std.core.allocator.allocate
+std.core.allocator.allocate: // rdi=allocator, rsi=size -> rax=指针 或 0
+    mov rdx, ALLOCATE_ALIGN
+    jmp std.core.allocator.aligned_allocate
 
-    .export std.core.allocate.aligned_allocate
-std.core.allocate.aligned_allocate: // rdi=size, rsi=alignment -> rax=指针 或 0
-    mov rax, rsi
+    .export std.core.allocator.aligned_allocate
+std.core.allocator.aligned_allocate: // rdi=allocator, rsi=size, rdx=alignment -> rax=指针 或 0
+    mov rax, rdx
     test rax, rax
     je allocate_aligned_fail
     mov rcx, rax
@@ -89,14 +89,12 @@ std.core.allocate.aligned_allocate: // rdi=size, rsi=alignment -> rax=指针 或
     mov eax, ALLOCATE_ALIGN
 allocate_aligned_norm:
     mov rdx, rax
-    test rdi, rdi
+    test rsi, rsi
     je allocate_aligned_fail
-    mov rsi, rdi
     add rsi, ALLOCATE_HDR_SIZE + ALLOCATE_ALIGN - 1
     jc allocate_aligned_fail
     and rsi, -ALLOCATE_ALIGN
-    lea r9, [rel std_core_allocate_head]
-    mov r10, [r9]
+    mov r10, [rdi + ALLOCATE_OFF_HEAD]
 allocate_aligned_scan:
     test r10, r10
     je allocate_aligned_fail
@@ -170,8 +168,8 @@ allocate_aligned_fail:
     xor eax, eax
     ret
 
-    .export std.core.allocate.deallocate
-std.core.allocate.deallocate: // rdi=ptr -> rax=0 或 -1
+    .export std.core.allocator.deallocate
+std.core.allocator.deallocate: // rdi=ptr -> rax=0 或 -1
     test rdi, rdi
     je allocate_deallocate_fail
     mov r10, rdi
@@ -221,6 +219,3 @@ allocate_deallocate_ok:
 allocate_deallocate_fail:
     mov rax, STD_ERR
     ret
-
-std_core_allocate_head: // 按地址排序的块链表头
-    .u64 0

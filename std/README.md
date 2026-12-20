@@ -7,6 +7,7 @@
 ## 命名空间与平台约定
 
 - `core`（`std.core`）：实现不依赖任何平台和操作系统的库与共享定义。
+- `std.core` 只能包含代码，禁止定义会成为程序符号的变量或数据对象（全局/本地数据标签及 `.uXX`、`.str`、`.rstr`、`res(n)` 等数据定义）；汇编期常量使用 `alias`，运行期状态由调用方传入结构地址或由非 core 包装持有。
 - 不依赖平台的功能必须在 `std.core` 中实现；非 core 命名空间可提供薄包装，不适合直接使用的危险操作不得提供非 core 包装。
 - 传递一段内存时始终传入 `ptr` 和 `len` 两个参数，不使用首尾指针（start/end）。
 - 禁止 C 式字符串：所有字符串都必须显式携带长度（汇编期常量或运行时计算值），接口统一使用 `ptr` 与 `len`，不提供依赖终止符的字符串接口。
@@ -19,8 +20,8 @@
 ## 对外头文件
 
 - `include/std/io/file.rasmh`：向外部提供 `std.io.file.*` 的 `.extern` 声明
-- `include/std/core/allocate.rasmh`：向外部提供 `std.core.allocate.*` 的 `.extern` 声明
-- `include/std/mem/allocate.rasmh`：向外部提供 `std.mem.*` 的 `.extern` 声明
+- `include/std/core/allocator.rasmh`：分配器结构布局常量与 `std.core.allocator.*` 的 `.extern` 声明
+- `include/std/mem/allocate.rasmh`：向外部提供 `std.mem.*` 的 `.extern` 声明与 `std.mem.allocator` 分配器结构地址
 - `include/std/core/defs.rasmh`：平台无关常量定义（同时作为 std.core 对外头文件）
 - `include/std/core/mem.rasmh`、`include/std/mem/copy.rasmh`、`include/std/mem/compare.rasmh`、`include/std/mem/fill.rasmh`：`std.core.mem.*` / `std.mem.copy` / `std.mem.compare` / `std.mem.fill` 声明
 - `include/std/core/buf.rasmh`、`include/std/buf.rasmh`：`std.core.buf.*` / `std.buf.*` 声明与缓冲区布局常量
@@ -35,6 +36,8 @@
 ## 当前模块
 
 ### std.core
+
+`std.core` 只包含平台无关代码（以及共享常量头文件），不得定义程序符号形式的变量或数据对象；运行期状态由调用方传入结构地址或由非 core 包装持有。
 
 - `include/std/core/defs.rasmh`：平台无关状态常量 `STD_OK = 0`、`STD_ERR = -1`、`STD_EOF = -2`、`STD_TOO_LONG = -3`，供外部 include
 
@@ -68,27 +71,27 @@
 - `std.io.file.read_line_buf(rdi=fd, rsi=buf)` -> `rax=字节数` / `STD_EOF` / `STD_ERR`：读取一行到 `std.buf`，去掉行尾 LF 及紧邻 CR
 - `_buf` 接口由 `src/io/file_buf.rasm` 提供；其它程序链接 `.install/std.ranlib` 即可
 
-### std.core.allocate
+### std.core.allocator
 
-平台无关内存分配算法：按地址排序的块链表、首次适配、块拆分与空闲块合并；默认分配数据区 16 字节对齐，`aligned_allocate` 支持指定 2 的幂对齐。
+平台无关内存分配算法：按地址排序的块链表、首次适配、块拆分与空闲块合并；默认分配数据区 16 字节对齐，`aligned_allocate` 支持指定 2 的幂对齐。核心分配器不持有全局状态，由调用方在 `rdi` 提供分配器结构地址；结构布局由 `include/std/core/allocator.rasmh` 提供：`STD_ALLOCATOR_OFF_HEAD = 0`、`STD_ALLOCATOR_SIZE = 8`。
 
-- `src/core/allocate.rasm`：核心分配算法实现
-- `std.core.allocate.init()` -> `rax=0`：清空分配器状态
-- `std.core.allocate.add_region(rdi=base, rsi=size)` -> `rax=0` 或 `STD_ERR`：将内存区域加入分配器（基址向上对齐 16 字节、长度向下对齐 16 字节）
-- `std.core.allocate.allocate(rdi=size)` -> `rax=指针` 或 `0`：按 16 字节对齐分配
-- `std.core.allocate.aligned_allocate(rdi=size, rsi=alignment)` -> `rax=指针` 或 `0`：alignment 必须为 2 的幂，小于 16 按 16 处理
-- `std.core.allocate.deallocate(rdi=ptr)` -> `rax=0` 或 `STD_ERR`：释放块并合并相邻空闲块，释放的内存可被后续 `allocate` 复用；空指针或已释放块返回 `STD_ERR`
+- `src/core/allocator.rasm`：核心分配算法实现
+- `std.core.allocator.init(rdi=allocator)` -> `rax=0`：清空分配器状态
+- `std.core.allocator.add_region(rdi=allocator, rsi=base, rdx=size)` -> `rax=0` 或 `STD_ERR`：将内存区域加入分配器（基址向上对齐 16 字节、长度向下对齐 16 字节）
+- `std.core.allocator.allocate(rdi=allocator, rsi=size)` -> `rax=指针` 或 `0`：按 16 字节对齐分配
+- `std.core.allocator.aligned_allocate(rdi=allocator, rsi=size, rdx=alignment)` -> `rax=指针` 或 `0`：alignment 必须为 2 的幂，小于 16 按 16 处理
+- `std.core.allocator.deallocate(rdi=ptr)` -> `rax=0` 或 `STD_ERR`：释放块并合并相邻空闲块，释放的内存可被后续 `allocate` 复用；空指针或已释放块返回 `STD_ERR`
 
 ### std.mem
 
-操作系统页分配及对 `std.core.allocate` 的跨平台包装；`src/mem/allocate.rasm` include `src/mem/allocate.linux.rasmh`，与 `src/core/allocate.rasm` 一起汇编进入 `std.ranlib`；其它程序链接 `.install/std.ranlib` 即可使用这些接口。
+操作系统页分配及对 `std.core.allocator` 的跨平台包装；`src/mem/allocate.rasm` include `src/mem/allocate.linux.rasmh`，并维护全局分配器结构 `std.mem.allocator` 供核心分配器与 `std.buf` 包装使用；与 `src/core/allocator.rasm` 一起汇编进入 `std.ranlib`；其它程序链接 `.install/std.ranlib` 即可使用这些接口。
 
-- `src/mem/allocate.rasm`：跨平台页分配与堆包装
+- `src/mem/allocate.rasm`：跨平台页分配、堆包装与分配器结构
 - `src/mem/allocate.linux.rasmh`：Linux `mmap` / `munmap` 页分配实现
 - `std.mem.page.allocate(rdi=size)` -> `rax=页对齐地址` 或 `0`
 - `std.mem.page.deallocate(rdi=ptr, rsi=size)` -> `rax=0` 或 `STD_ERR`
-- `std.mem.allocate(rdi=size)` -> `rax=指针` 或 `0`：按 16 字节对齐，按需通过页分配扩展区域后调用 `std.core.allocate`
-- `std.mem.aligned_allocate(rdi=size, rsi=alignment)` -> `rax=指针` 或 `0`：按指定 2 的幂对齐，按需通过页分配扩展区域后调用 `std.core.allocate.aligned_allocate`
+- `std.mem.allocate(rdi=size)` -> `rax=指针` 或 `0`：按 16 字节对齐，按需通过页分配扩展区域后调用 `std.core.allocator`
+- `std.mem.aligned_allocate(rdi=size, rsi=alignment)` -> `rax=指针` 或 `0`：按指定 2 的幂对齐，按需通过页分配扩展区域后调用 `std.core.allocator.aligned_allocate`
 - `std.mem.deallocate(rdi=ptr)` -> `rax=0` 或 `STD_ERR`
 
 ### std.io
@@ -116,9 +119,9 @@
 
 动态字节缓冲区。缓冲区结构占 24 字节，字段偏移由 `include/std/core/buf.rasmh` 提供：`STD_BUF_OFF_PTR = 0`、`STD_BUF_OFF_LEN = 8`、`STD_BUF_OFF_CAP = 16`、`STD_BUF_SIZE = 24`。
 
-- `src/core/buf.rasm`：平台无关缓冲区算法，使用 `std.core.allocate` 获取存储
-- `src/buf.rasm`：非 core 包装，使用 `std.mem.allocate` 按需通过页扩展堆
-- `std.core.buf.*` / `std.buf.*` 提供相同接口：
+- `src/core/buf.rasm`：平台无关缓冲区算法，需要分配存储的函数额外以 `rdi` 接收 `std.core.allocator` 分配器结构地址
+- `src/buf.rasm`：非 core 包装，使用 `std.mem.allocate` 按需通过页扩展堆，并把 `std.mem.allocator` 传入核心缓冲区函数
+- `std.buf.*` 接口：
   - `init(rdi=buf)` -> `rax=0`
   - `free(rdi=buf)` -> `rax=0` 或 `STD_ERR`：释放存储并清空结构，空缓冲区可重复释放
   - `reserve(rdi=buf, rsi=capacity)` -> `rax=0` 或 `STD_ERR`：确保容量不少于 `capacity`，按倍增扩容
@@ -127,6 +130,12 @@
   - `insert(rdi=buf, rsi=offset, rdx=src, rcx=len)` -> `rax=0` 或 `STD_ERR`
   - `delete(rdi=buf, rsi=offset, rdx=count)` -> `rax=0` 或 `STD_ERR`
   - `swap(rdi=a, rsi=b)` -> `rax=0`：交换两个缓冲区的 `ptr`、`len`、`cap` 字段，不复制或释放存储
+- `std.core.buf.*` 在上述接口基础上额外需要分配器结构地址：
+  - `reserve(rdi=allocator, rsi=buf, rdx=capacity)` -> `rax=0` 或 `STD_ERR`
+  - `resize(rdi=allocator, rsi=buf, rdx=new_len)` -> `rax=0` 或 `STD_ERR`
+  - `append(rdi=allocator, rsi=buf, rdx=src, rcx=len)` -> `rax=0` 或 `STD_ERR`
+  - `insert(rdi=allocator, rsi=buf, rdx=offset, rcx=src, r8=len)` -> `rax=0` 或 `STD_ERR`
+  - `init`、`free`、`delete`、`swap` 以及以下辅助函数不需要分配器结构地址
 - `std.core.buf.next_capacity(rdi=buf, rsi=required)` -> 新容量或 `0`
 - `std.core.buf.install(rdi=buf, rsi=newptr, rdx=newcap)` -> `rax=0` 或 `STD_ERR`：安装新存储并迁移旧内容
 - `src` 指向外部内存；`offset` 必须在 `[0, len]` 内，删除范围不得越界

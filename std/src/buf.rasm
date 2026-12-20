@@ -61,8 +61,9 @@ std.buf.resize: // rdi=buf, rsi=new_len -> rax=0 或 STD_ERR
     call std.buf.reserve
     test rax, rax
     js L_buf_wrap_resize_fail
-    mov rdi, rbx
-    mov rsi, r12
+    lea rdi, [rel std.mem.allocator]
+    mov rsi, rbx
+    mov rdx, r12
     call std.core.buf.resize
     jmp L_buf_wrap_resize_exit
 L_buf_wrap_resize_fail:
@@ -88,9 +89,10 @@ std.buf.append: // rdi=buf, rsi=src, rdx=len -> rax=0 或 STD_ERR
     call std.buf.reserve
     test rax, rax
     js L_buf_wrap_append_fail
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
+    lea rdi, [rel std.mem.allocator]
+    mov rsi, rbx
+    mov rdx, r12
+    mov rcx, r13
     call std.core.buf.append
     jmp L_buf_wrap_append_exit
 L_buf_wrap_append_fail:
@@ -121,10 +123,11 @@ std.buf.insert: // rdi=buf, rsi=offset, rdx=src, rcx=len -> rax=0 或 STD_ERR
     call std.buf.reserve
     test rax, rax
     js L_buf_wrap_insert_fail
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    mov rcx, r14
+    lea rdi, [rel std.mem.allocator]
+    mov rsi, rbx
+    mov rdx, r12
+    mov rcx, r13
+    mov r8, r14
     call std.core.buf.insert
     jmp L_buf_wrap_insert_exit
 L_buf_wrap_insert_fail:

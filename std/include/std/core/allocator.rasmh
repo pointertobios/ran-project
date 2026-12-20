@@ -1,0 +1,7 @@
+// std.core.allocator 分配器结构布局与对外声明
+alias STD_ALLOCATOR_OFF_HEAD = 0x0
+alias STD_ALLOCATOR_SIZE = 0x8
+
+    .extern std.core.allocator.init, std.core.allocator.add_region
+    .extern std.core.allocator.allocate, std.core.allocator.deallocate
+    .extern std.core.allocator.aligned_allocate

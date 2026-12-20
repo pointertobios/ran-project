@@ -2,3 +2,6 @@
     .extern std.mem.page.allocate, std.mem.page.deallocate
     .extern std.mem.allocate, std.mem.deallocate
     .extern std.mem.aligned_allocate
+
+// std.mem 包装持有的分配器结构地址（布局见 core/allocator.rasmh）
+    .extern std.mem.allocator

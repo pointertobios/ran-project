@@ -36,6 +36,7 @@
 - 多个 `.rasm` 模块可分别汇编为 `ROBJ` 对象后由 `rld elf` 链接为可执行文件（原始镜像使用 `rld raw`）；共享内存布局、结构与常量放入 `.rasmh` 供各模块 `.include`。
 - 源码中不内嵌 ELF 头模板；可执行文件的 ELF 头由 `rld elf` 生成。
 - `std/src/core`（`std.core`）实现不依赖任何平台和操作系统的库；`std` 下的其余命名空间可以依赖操作系统。
+- `std.core` 只能包含代码，禁止定义会成为程序符号的变量或数据对象（全局/本地数据标签及 `.uXX`、`.str`、`.rstr`、`res(n)` 等数据定义）；汇编期常量使用 `alias`，运行期状态由调用方传入结构地址或由非 core 包装持有。
 - 直接依赖指定操作系统的源码必须使用 `.linux.rasm` / `.linux.rasmh` 这类文件后缀；其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
 - `std` 的源码放在 `std/src/`，对外符号的 `.extern` 声明放在 `std/include/std/`；外部程序可通过 `--include-dir` 指定目录并按 `std/...` 路径 include 头文件。
 - 不依赖平台的功能必须在 `std.core` 中实现；非 core 命名空间仅可提供包装，危险操作不提供非 core 包装；传递内存区域一律使用 `ptr` 与 `len`，禁止使用首尾指针（start/end）。

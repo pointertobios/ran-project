@@ -1,7 +1,7 @@
-// std.mem.allocate：操作系统页分配与 std.core.allocate 的跨平台包装
+// std.mem.allocate：操作系统页分配与 std.core.allocator 的跨平台包装
     .include "../../include/std/core/defs.rasmh"
     .include "allocate.linux.rasmh"
-    .include "../../include/std/core/allocate.rasmh"
+    .include "../../include/std/core/allocator.rasmh"
 
 alias MEM_ALLOCATE_CHUNK = 0x10000
 
@@ -24,8 +24,10 @@ std.mem.aligned_allocate: // rdi=size, rsi=alignment -> rax=指针 或 0
     push r12
     push r13
     push r14
+    push r15
     mov rbx, rdi
     mov r14, rsi
+    lea r15, [rel std.mem.allocator]
     test rbx, rbx
     je mem_allocate_fail
     mov rax, r14
@@ -41,9 +43,10 @@ std.mem.aligned_allocate: // rdi=size, rsi=alignment -> rax=指针 或 0
     mov r14, rax
 mem_allocate_align_ok:
 mem_allocate_retry:
-    mov rdi, rbx
-    mov rsi, r14
-    call std.core.allocate.aligned_allocate
+    mov rdi, r15
+    mov rsi, rbx
+    mov rdx, r14
+    call std.core.allocator.aligned_allocate
     test rax, rax
     jne mem_allocate_ret
     mov r12, rbx
@@ -63,9 +66,10 @@ mem_allocate_size_ok:
     test rax, rax
     je mem_allocate_fail
     mov r13, rax
-    mov rdi, r13
-    mov rsi, r12
-    call std.core.allocate.add_region
+    mov rdi, r15
+    mov rsi, r13
+    mov rdx, r12
+    call std.core.allocator.add_region
     test rax, rax
     js mem_allocate_region_fail
     jmp mem_allocate_retry
@@ -76,6 +80,7 @@ mem_allocate_region_fail:
 mem_allocate_fail:
     xor eax, eax
 mem_allocate_ret:
+    pop r15
     pop r14
     pop r13
     pop r12
@@ -84,4 +89,9 @@ mem_allocate_ret:
 
     .export std.mem.deallocate
 std.mem.deallocate: // rdi=ptr -> rax=0 或 -1
-    jmp std.core.allocate.deallocate
+    jmp std.core.allocator.deallocate
+
+// std.mem 包装维护的 std.core.allocator 分配器结构
+    .export std.mem.allocator
+std.mem.allocator:
+    .u64 0

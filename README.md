@@ -33,7 +33,7 @@ ran-project 是一个从零开始的自举式 x86-64 工具链项目：不依赖
 - 基础工具链的所有中间产物与目标产物均放在根目录 `build/` 中，并按原程序目录结构分目录存放；构建目标只写入 `build/`，由根目录 `Makefile` 的 `install` 目标将 `build/` 中目标产物 `rasm`、`rld`、`texted`、`rmake`、`std.ranlib` 与 `std.core.ranlib` 安装到 `.install/`，不得在构建目标中直接写入 `.install/`；`.install/rasm`、`.install/rld` 与 `.install/rmake` 纳入 git，`.install/texted`、`.install/std.ranlib` 与 `.install/std.core.ranlib` 由 `install` 目标安装生成。
 - 标准库位于 `std/`：源码放在 `std/src/`，对外符号的 `.extern` 声明放在 `std/include/std/`（include 路径以 `std/` 开头，如 `.include "std/io/file.rasmh"`）；标准库构建由 `rld ranlib` 生成 `build/std/std.ranlib` 与仅含 `std.core` 模块的 `build/std/std.core.ranlib`，`install` 目标安装为 `.install/std.ranlib` 与 `.install/std.core.ranlib`；其它程序链接完整标准库时使用 `std.ranlib`，平台无关程序可链接 `std.core.ranlib`；`std.core` 为平台无关库；直接依赖操作系统的源码使用 `.linux.rasm` / `.linux.rasmh` 后缀，其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
 - 根目录 `Makefile` 由 rmake 执行，使用 `subproject <target_name>: <path>` 声明各程序子项目，并通过 `./.install/rmake <子项目> [目标...]` 将 `all`、`install`、`test`、`clean` 分发到 `std/Makefile`、`rasm/Makefile`、`rld/Makefile`、`texted/Makefile`、`rmake/Makefile`、`metaverse/Makefile`；根目录与各程序 Makefile 通过 `include` 引入 `Makefile.common`，其中基于 rmake 内建变量 `$(RMAKE_PROJECT_DIR)` 定义 `BUILD_DIR`、`INSTALL_DIR`、`RASM`、`RLD`、`RMAKE`、`STD_INCLUDE_DIR` 等变量；配方行不强制制表符缩进（空格或制表符均可），rmake 的 Makefile 子集见 [`rmake/README.md`](rmake/README.md)。
-- 不依赖平台的功能必须在 `std.core` 中实现；非 core 命名空间仅可提供包装，危险操作不提供非 core 包装。
+- 不依赖平台的功能必须在 `std.core` 中实现；非 core 命名空间仅可提供包装，危险操作不提供非 core 包装；`std.core` 只能包含代码，禁止定义程序符号形式的变量或数据对象（运行期状态由调用方传入或由非 core 包装持有，汇编期常量使用 `alias`）。
 - 传递内存区域一律使用 `ptr` 与 `len`，禁止使用首尾指针（start/end）。
 - 头文件搜索可通过 `--include-dir <dir>` 多次指定；`.include` 相对路径找不到时按指定顺序搜索这些目录。
 - 所有源码文件必须以换行符结尾。

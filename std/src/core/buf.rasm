@@ -1,6 +1,6 @@
 // std.core.buf：平台无关动态字节缓冲区
     .include "../../include/std/core/defs.rasmh"
-    .include "../../include/std/core/allocate.rasmh"
+    .include "../../include/std/core/allocator.rasmh"
     .include "../../include/std/core/mem.rasmh"
 
 alias BUF_OFF_PTR = 0x0
@@ -23,7 +23,7 @@ std.core.buf.free: // rdi=buf -> rax=0 或 STD_ERR
     mov rdi, qword [rbx + BUF_OFF_PTR]
     test rdi, rdi
     je L_buf_free_clear
-    call std.core.allocate.deallocate
+    call std.core.allocator.deallocate
     test rax, rax
     js L_buf_free_fail
 L_buf_free_clear:
@@ -80,7 +80,7 @@ std.core.buf.install: // rdi=buf, rsi=newptr, rdx=newcap -> rax=0 或 STD_ERR
     call std.core.mem.copy
 L_buf_install_free_old:
     mov rdi, qword [rbx + BUF_OFF_PTR]
-    call std.core.allocate.deallocate
+    call std.core.allocator.deallocate
     test rax, rax
     js L_buf_install_fail
 L_buf_install_store:
@@ -97,12 +97,14 @@ L_buf_install_exit:
     ret
 
     .export std.core.buf.reserve
-std.core.buf.reserve: // rdi=buf, rsi=capacity -> rax=0 或 STD_ERR
+std.core.buf.reserve: // rdi=allocator, rsi=buf, rdx=capacity -> rax=0 或 STD_ERR
     push rbx
     push r12
     push r13
-    mov rbx, rdi
-    mov r12, rsi
+    push r14
+    mov rbx, rsi
+    mov r12, rdx
+    mov r14, rdi
     mov rax, qword [rbx + BUF_OFF_CAP]
     cmp rax, r12
     jae L_buf_reserve_ok
@@ -112,8 +114,9 @@ std.core.buf.reserve: // rdi=buf, rsi=capacity -> rax=0 或 STD_ERR
     test rax, rax
     je L_buf_reserve_fail
     mov r12, rax
-    mov rdi, r12
-    call std.core.allocate.allocate
+    mov rdi, r14
+    mov rsi, r12
+    call std.core.allocator.allocate
     test rax, rax
     je L_buf_reserve_fail
     mov r13, rax
@@ -128,21 +131,22 @@ L_buf_reserve_ok:
     jmp L_buf_reserve_exit
 L_buf_reserve_install_fail:
     mov rdi, r13
-    call std.core.allocate.deallocate
+    call std.core.allocator.deallocate
 L_buf_reserve_fail:
     mov rax, STD_ERR
 L_buf_reserve_exit:
+    pop r14
     pop r13
     pop r12
     pop rbx
     ret
 
     .export std.core.buf.resize
-std.core.buf.resize: // rdi=buf, rsi=new_len -> rax=0 或 STD_ERR
+std.core.buf.resize: // rdi=allocator, rsi=buf, rdx=new_len -> rax=0 或 STD_ERR
     push rbx
     push r12
-    mov rbx, rdi
-    mov r12, rsi
+    mov rbx, rsi
+    mov r12, rdx
     call std.core.buf.reserve
     test rax, rax
     js L_buf_resize_fail
@@ -157,16 +161,16 @@ L_buf_resize_exit:
     ret
 
     .export std.core.buf.insert
-std.core.buf.insert: // rdi=buf, rsi=offset, rdx=src, rcx=len -> rax=0 或 STD_ERR
+std.core.buf.insert: // rdi=allocator, rsi=buf, rdx=offset, rcx=src, r8=len -> rax=0 或 STD_ERR
     push rbx
     push r12
     push r13
     push r14
     push r15
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
+    mov rbx, rsi
+    mov r12, rdx
+    mov r13, rcx
+    mov r14, r8
     mov rax, qword [rbx + BUF_OFF_LEN]
     cmp r12, rax
     ja L_buf_insert_fail
@@ -175,8 +179,8 @@ std.core.buf.insert: // rdi=buf, rsi=offset, rdx=src, rcx=len -> rax=0 或 STD_E
     mov r15, rax
     add r15, r14
     jc L_buf_insert_fail
-    mov rdi, rbx
-    mov rsi, r15
+    mov rsi, rbx
+    mov rdx, r15
     call std.core.buf.reserve
     test rax, rax
     js L_buf_insert_fail
@@ -208,10 +212,10 @@ L_buf_insert_exit:
     ret
 
     .export std.core.buf.append
-std.core.buf.append: // rdi=buf, rsi=src, rdx=len -> rax=0 或 STD_ERR
+std.core.buf.append: // rdi=allocator, rsi=buf, rdx=src, rcx=len -> rax=0 或 STD_ERR
+    mov r8, rcx
     mov rcx, rdx
-    mov rdx, rsi
-    mov rsi, qword [rdi + BUF_OFF_LEN]
+    mov rdx, qword [rsi + BUF_OFF_LEN]
     jmp std.core.buf.insert
 
     .export std.core.buf.delete
