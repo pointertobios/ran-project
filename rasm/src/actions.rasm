@@ -808,5 +808,23 @@ alg_emit:
     pop rbp
     ret
 
+    .export act_msr
+act_msr: // 编码 rdmsr（0F 32）/ wrmsr（0F 30），param 0/1
+    mov rax, [0x610300]
+    cmp rax, 0x1
+    je short amsr_emit
+    cmp rax, 0x0
+    jne die
+amsr_emit:
+    mov rax, 0xf
+    call emit_byte
+    mov rax, 0x32
+    test r14, r14
+    je short amsr_out
+    mov rax, 0x30
+amsr_out:
+    call emit_byte
+    ret
+
 act_res_kw:
     .str "res"

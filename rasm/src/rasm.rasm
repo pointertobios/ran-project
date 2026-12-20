@@ -13,7 +13,7 @@
 //   仅 .export/.reserve 符号、被重定位引用的符号及偏移 0 处的符号进入导出表：.export 标记 GLOBAL，.reserve 标记 PRESERVE，其余为 LOCAL；未引用且未保留的局部标签不写入导出表；
 //   .extern 声明其他对象定义的外部符号，不进入导出表；本地定义不得与 .extern 同名，重定位符号必须已定义或已声明；
 //   mov/movabs/movzx/movsx/movsxd/lea；push/pop；cmp/test；add/adc/sub/sbb/and/or/xor；
-//   inc/dec/neg/not/mul/imul/div/idiv；rol/ror/rcl/rcr/shl/sal/shr/sar；jmp/jcc/call/ret/syscall/sysret/cpuid/cli/sti/lgdt；
+//   inc/dec/neg/not/mul/imul/div/idiv；rol/ror/rcl/rcr/shl/sal/shr/sar；jmp/jcc/call/ret/syscall/sysret/cpuid/cli/sti/lgdt/rdmsr/wrmsr；
 //   数字常量 0x/0b/0o/十进制；编译期表达式使用 65 位有符号求值（符号位 + 64 位无符号位模式），支持 + - * /、括号、一元 +/-、符号；
 //   完整 x86-64 内存寻址（64/32 位 base/index/scale/disp、绝对 disp32、[rip]/[rel]）。
 //   段寄存器 cs/ds/es/fs/gs/ss 支持 mov 与 push/pop；控制寄存器 cr0..cr8 支持 mov；
