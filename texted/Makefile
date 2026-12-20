@@ -15,7 +15,6 @@ clean:
 $(BUILD_DIR)/texted/texted: $(BUILD_DIR)/texted/texted.obj $(BUILD_DIR)/std/std.ranlib
     @mkdir -p $(BUILD_DIR)/texted
     $(RLD) elf $@ $^
-    chmod +x $@
 
 $(BUILD_DIR)/texted/%.obj: %.rasm
     @mkdir -p $(BUILD_DIR)/texted

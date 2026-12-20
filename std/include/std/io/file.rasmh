@@ -5,3 +5,4 @@
     .extern std.io.file.read_all, std.io.file.read_all_fd, std.io.file.read_line_fd
     .extern std.io.file.read_all_buf, std.io.file.read_all_fd_buf, std.io.file.read_line_buf
     .extern std.io.file.mtime
+    .extern std.io.file.chmod

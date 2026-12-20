@@ -3,6 +3,7 @@ alias SYS_READ = 0
 alias SYS_WRITE = 1
 alias SYS_OPEN = 2
 alias SYS_CLOSE = 3
+alias SYS_CHMOD = 90
 alias OPEN_WRITE_FLAGS = 0x241
 alias OPEN_FILE_MODE = 0x1a4
 alias OPEN_PATH_MAX = 0x1000
@@ -133,6 +134,43 @@ linux_mtime_fail:
     mov rax, STD_ERR
     xor edx, edx
 linux_mtime_exit:
+    pop r12
+    pop rbx
+    ret
+
+std.io.file.linux.chmod: // rdi=path, rsi=len, rdx=mode -> rax=0 或 STD_ERR
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    cmp r12, OPEN_PATH_MAX
+    jae short linux_chmod_fail
+    sub rsp, OPEN_PATH_MAX
+    xor ecx, ecx
+    mov rdi, rsp
+linux_chmod_copy:
+    cmp rcx, r12
+    jae short linux_chmod_copy_done
+    mov al, byte [rbx + rcx]
+    mov byte [rdi + rcx], al
+    inc rcx
+    jmp short linux_chmod_copy
+linux_chmod_copy_done:
+    mov byte [rdi + rcx], 0x0
+    mov rsi, r13
+    mov rax, SYS_CHMOD
+    syscall
+    add rsp, OPEN_PATH_MAX
+    test rax, rax
+    js short linux_chmod_fail
+    xor eax, eax
+    jmp short linux_chmod_exit
+linux_chmod_fail:
+    mov rax, STD_ERR
+linux_chmod_exit:
+    pop r13
     pop r12
     pop rbx
     ret

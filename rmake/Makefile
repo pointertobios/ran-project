@@ -16,7 +16,6 @@ clean:
 $(BUILD_DIR)/rmake/rmake: $(BUILD_DIR)/rmake/rmake.obj $(BUILD_DIR)/std/std.ranlib
     @mkdir -p $(BUILD_DIR)/rmake
     $(RLD) elf $@ $^
-    chmod +x $@
 
 $(BUILD_DIR)/rmake/%.obj: src/%.rasm
     @mkdir -p $(BUILD_DIR)/rmake

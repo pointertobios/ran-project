@@ -60,6 +60,7 @@
 - `std.io.file.read_all_fd(rdi=fd, rsi=buf, rdx=len)` -> `rax=字节数` 或 `STD_ERR`：读到 EOF，不关闭 fd；容量不足返回失败
 - `std.io.file.read_line_fd(rdi=fd, rsi=buf, rdx=len)` -> `rax=字节数` / `STD_EOF` / `STD_TOO_LONG` / `STD_ERR`：读取一行，去掉行尾 LF 及紧邻的 CR；不追加终止符；超长时排空当前行并返回 `STD_TOO_LONG`
 - `std.io.file.mtime(rdi=path, rsi=path_len)` -> `rax=秒`, `rdx=纳秒`：读取文件或目录的 mtime；失败返回 `rax=STD_ERR`、`rdx=0`
+- `std.io.file.chmod(rdi=path, rsi=path_len, rdx=mode)` -> `rax=0` 或 `STD_ERR`：设置文件权限位
 
 - `src/io/file_buf.rasm`：基于 `std.buf` 的动态读取函数
 - `std.io.file.read_all_buf(rdi=path, rsi=path_len, rdx=buf)` -> `rax=字节数` 或 `STD_ERR`：读取整个文件并按需扩展 `std.buf`，成功时覆盖 `buf` 内容

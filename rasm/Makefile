@@ -17,7 +17,6 @@ clean:
 $(BUILD_DIR)/rasm/rasm: $(RASM_OBJS) $(BUILD_DIR)/std/std.ranlib
     @mkdir -p $(BUILD_DIR)/rasm
     $(RLD) elf $@ $^
-    chmod +x $@
 
 $(BUILD_DIR)/rasm/src/%.obj: src/%.rasm
     @mkdir -p $(BUILD_DIR)/rasm/src

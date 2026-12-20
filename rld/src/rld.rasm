@@ -196,6 +196,15 @@ output_ready:
     call std.io.file.write_file
     test rax, rax
     js die
+    cmp qword [S_MODE], 0x1
+    jne short skip_chmod
+    mov rdi, [S_OUTPATH]
+    mov rsi, [S_OUTPATH_LEN]
+    mov edx, 0x1ed
+    call std.io.file.chmod
+    test rax, rax
+    js die
+skip_chmod:
     xor edi, edi
     jmp std.process.exit
 
