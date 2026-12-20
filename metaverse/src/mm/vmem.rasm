@@ -1,0 +1,1031 @@
+// metaverse 虚拟地址空间 buddy 分配器与页表映射
+//
+// 地址空间布局 init(levels)：
+//   - 页粒度 4KiB，不管理物理地址空间；元数据位于 VMEM_DATA_PAGE（HIGH_DELTA + 2MiB）。
+//   - buddy 最大块为最大虚拟地址空间的 1/4。
+//   - 4 级页表：0xffff800000000000 起 64TiB 高地址低半区（最大 order 34）。
+//   - 5 级页表：0xff00000000000000 起 32PiB 高地址低半区（最大 order 43）。
+//   - 顶层索引 257 作为递归自映射窗口预先保留，不加入 buddy 空闲链表；
+//     4 级为 512GiB，5 级为 256TiB。
+//   - 低地址半区不使用；高地址高半区保留给向下延伸的栈区。
+//   - 当前 0 - 2MiB 映射为起始内核栈，并把 rsp 设为 0。
+//   - HIGH_DELTA 起 2MiB 初始映射若在分配区内则预先保留，否则加入空闲链表。
+//   - 清零 VMEM_DATA_PAGE 与 PMM_DATA_PAGE 并建立分配器状态；
+//     两页若在分配区内，则通过两次 order 0 分配保留。
+//
+// 启动与运行期页表来源：
+//   - 启动阶段使用内核镜像内的静态引导页表池（pt_pool_raw）。
+//   - 切换新页表后从 pmm 分配页表页，并通过顶层递归自映射访问页表。
+//
+// 元数据页 VMEM_DATA_PAGE：
+//   - 分配器状态与各 order 空闲链表头。
+//   - 229 个链表节点，位于页内偏移 0x1b0 起，填满剩余 3664 字节。
+//   - 当前页表根物理地址。
+//   - 启动阶段临时页表池的物理基址、访问虚拟基址与已用页数；
+//     切换新页表后清零，页表访问改走递归自映射。
+//
+// buddy 分配接口：
+//   - allocate(order)：分配 2^order 个连续虚拟页，返回块地址。
+//   - deallocate(addr, order)：释放块并与空闲伙伴合并。
+//   - order_for_pages(pages)：返回可容纳指定页数的最小 buddy order。
+//
+// 页表映射 map_range(va, pa, pages, levels, flags)：
+//   - 使用当前页表根遍历页表，缺下级页表时分配页表页，并为每页写入物理地址与 PTE 标志。
+//   - 启动阶段使用静态引导页表池。
+//   - 重建页表后使用顶层索引 257 的递归自映射访问页表：
+//     4 级根虚拟地址 0xffff80c060301000，5 级 0xff0180c060301000。
+//   - 缺页表时由 pt_pool_alloc 调用 pmm.allocate(0) 动态分配单个物理页，
+//     不再受固定页表池页数限制（仅受 pmm 可用物理内存及元数据节点限制）。
+//   - 启动阶段引导临时页表池为 pmm.allocate(5) 申请的 32 个连续物理页（128KiB）。
+//
+// rebuild_kernel_map(levels)：
+//   - 从当前根定位高地址 0–2MiB 对应的页目录项，分配新页表页。
+//   - 通过临时映射虚拟页填充：0–1MiB 不映射。
+//   - 1–2MiB 映射到物理 1–2MiB，仅置 P 位只读可执行（NX=0）。
+//   - 替换页目录项并重载 CR3，解除临时映射并释放该虚拟页。
+//
+// rebuild_tables(levels)：
+//   - pmm.allocate(5) 申请 32 个连续物理页（128KiB）作为引导临时池。
+//   - 从 vmem 申请对齐虚拟空间，并通过旧页表临时映射该物理池。
+//   - 清零后在新页表池中重建 2MiB 内核映射与两个元数据页映射。
+//   - 写入顶层索引 257 的递归自映射项，更新根与页表池元数据并切换 CR3。
+//   - 此后页表分配和映射使用新页表，pt_pool_alloc 每次从 pmm 动态分配页表页。
+//
+// 缺页处理 resolve_fault(va, error_code)：
+//   - 仅接受错误码 P=0。
+//   - 拒绝 HIGH_DELTA 起 2MiB + 8KiB 的内核/元数据保留区。
+//   - vmem 管理区内要求不属于递归自映射窗口，且不落在任何 buddy 空闲块内
+//     （即已分配虚拟页）。
+//   - vmem 管理区之上的高地址内核栈区直接按栈页处理。
+//   - 满足条件时从 pmm.allocate(0) 分配物理页框，用 map_range 映射为 P|W，
+//     刷新 CR3 并清零整页后返回 0；否则返回 -1。
+//
+// 页表池位于内核镜像内（pt_pool_raw）；分配器元数据位于 VMEM_DATA_PAGE。
+
+    .include "../defs.rasmh"
+    .include "../entry/entry.rasmh"
+    .include "pmm.rasmh"
+
+alias VMEM_MAX_ORDER = 43
+alias VMEM_NODE_COUNT = 229
+alias PT_POOL_ORDER = 5
+alias PT_POOL_PAGES = 32
+alias KERNEL_MAP_ORDER = 9
+alias VMEM_OFF_BASE = 0
+alias VMEM_OFF_MAX_ORDER = 8
+alias VMEM_OFF_LEVELS = 16
+alias VMEM_OFF_NODE_USED = 24
+alias VMEM_OFF_NODE_FREE_HEAD = 32
+alias VMEM_OFF_NODES_BASE = 40
+alias VMEM_OFF_ROOT = 48
+alias VMEM_OFF_PT_PHYS = 56
+alias VMEM_OFF_PT_VA = 64
+alias VMEM_OFF_PT_USED = 72
+alias VMEM_OFF_FREE_HEADS = 80
+alias VMEM_OFF_NODES = 432
+
+// ==== 初始化虚拟地址空间分配器 ====
+// rdi = 页表级数（4 或 5）；初始 2MiB 映射在分配区内时预先保留
+    .export mtvs.mm.vmem.init
+mtvs.mm.vmem.init:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    push rbp
+    movabs rbp, VMEM_DATA_PAGE
+    xor eax, eax
+    mov rcx, 512
+    mov rdx, rbp
+mtvs.mm.vmem.init_zero:
+    mov [rdx], rax
+    add rdx, 8
+    dec rcx
+    jne mtvs.mm.vmem.init_zero
+    cmp rdi, 5
+    je mtvs.mm.vmem.init_5
+    cmp rdi, 4
+    jne mtvs.mm.vmem.init_fail
+    movabs rax, VMEM_4LEVEL_BASE
+    mov rcx, 34
+    movabs rdx, mtvs.entry.pml4
+    jmp mtvs.mm.vmem.init_levels_ok
+mtvs.mm.vmem.init_5:
+    movabs rax, VMEM_5LEVEL_BASE
+    mov rcx, 43
+    movabs rdx, mtvs.entry.pml5
+mtvs.mm.vmem.init_levels_ok:
+    mov [rbp + VMEM_OFF_BASE], rax
+    mov [rbp + VMEM_OFF_MAX_ORDER], rcx
+    mov [rbp + VMEM_OFF_LEVELS], rdi
+    mov [rbp + VMEM_OFF_ROOT], rdx
+    lea rdx, [rbp + VMEM_OFF_FREE_HEADS]
+    xor eax, eax
+    mov ecx, VMEM_MAX_ORDER + 1
+mtvs.mm.vmem.init_clear:
+    mov [rdx], rax
+    add rdx, 8
+    dec ecx
+    jne mtvs.mm.vmem.init_clear
+    mov [rbp + VMEM_OFF_NODE_USED], rax
+    mov [rbp + VMEM_OFF_NODE_FREE_HEAD], rax
+    mov [rbp + VMEM_OFF_PT_USED], rax
+    mov [rbp + VMEM_OFF_PT_VA], rax
+    mov rax, rbp
+    add rax, VMEM_OFF_NODES
+    mov [rbp + VMEM_OFF_NODES_BASE], rax
+    lea rax, [rel mtvs.mm.vmem.pt_pool_raw]
+    add rax, 4095
+    and rax, -4096
+    movabs rcx, HIGH_DELTA
+    sub rax, rcx
+    mov [rbp + VMEM_OFF_PT_PHYS], rax
+    mov r12, [rbp + VMEM_OFF_BASE]
+    mov r13, [rbp + VMEM_OFF_MAX_ORDER]
+    mov rcx, r13
+    add rcx, 12
+    mov r15, 1
+    shl r15, cl
+    add r15, r12
+    movabs r14, HIGH_DELTA
+    xor ebx, ebx
+    cmp r14, r12
+    jb mtvs.mm.vmem.init_split
+    cmp r14, r15
+    jae mtvs.mm.vmem.init_split
+    mov ebx, 1
+mtvs.mm.vmem.init_split:
+    cmp r13, KERNEL_MAP_ORDER
+    jbe mtvs.mm.vmem.init_split_done
+    dec r13
+    mov rcx, r13
+    add rcx, 12
+    mov rax, 1
+    shl rax, cl
+    lea r15, [r12 + rax]
+    mov rcx, [rbp + VMEM_OFF_MAX_ORDER]
+    sub rcx, 7
+    cmp r13, rcx
+    je mtvs.mm.vmem.init_split
+    mov rdi, r15
+    mov rsi, r13
+    call mtvs.mm.vmem.add_free
+    jmp mtvs.mm.vmem.init_split
+mtvs.mm.vmem.init_split_done:
+    test rbx, rbx
+    jne mtvs.mm.vmem.init_done
+    mov rdi, r12
+    mov rsi, KERNEL_MAP_ORDER
+    call mtvs.mm.vmem.add_free
+mtvs.mm.vmem.init_done:
+    movabs rdx, VMEM_DATA_PAGE
+    mov rax, [rbp + VMEM_OFF_BASE]
+    cmp rdx, rax
+    jb mtvs.mm.vmem.init_ok
+    mov rcx, [rbp + VMEM_OFF_MAX_ORDER]
+    add rcx, 12
+    mov r8, 1
+    shl r8, cl
+    add r8, rax
+    cmp rdx, r8
+    jae mtvs.mm.vmem.init_ok
+    xor edi, edi
+    call mtvs.mm.vmem.allocate
+    movabs rdx, VMEM_DATA_PAGE
+    cmp rax, rdx
+    jne mtvs.mm.vmem.init_fail
+    xor edi, edi
+    call mtvs.mm.vmem.allocate
+    movabs rdx, PMM_DATA_PAGE
+    cmp rax, rdx
+    jne mtvs.mm.vmem.init_fail
+mtvs.mm.vmem.init_ok:
+    xor eax, eax
+    jmp mtvs.mm.vmem.init_exit
+mtvs.mm.vmem.init_fail:
+    mov rax, -1
+mtvs.mm.vmem.init_exit:
+    pop rbp
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+// ==== 空闲块链表操作 ====
+// rdi = 块地址，rsi = order
+mtvs.mm.vmem.add_free:
+    mov r8, rdi
+    mov r9, rsi
+    call mtvs.mm.vmem.node_alloc
+    test rax, rax
+    je mtvs.mm.vmem.fatal
+    mov [rax], r8
+    mov rdx, r9
+    shl rdx, 3
+    movabs rcx, VMEM_DATA_PAGE
+    add rdx, rcx
+    mov rcx, [rdx + VMEM_OFF_FREE_HEADS]
+    mov [rax + 8], rcx
+    mov [rdx + VMEM_OFF_FREE_HEADS], rax
+    ret
+
+mtvs.mm.vmem.node_alloc:
+    movabs rdx, VMEM_DATA_PAGE
+    mov rax, [rdx + VMEM_OFF_NODE_FREE_HEAD]
+    test rax, rax
+    je mtvs.mm.vmem.node_bump
+    mov rcx, [rax + 8]
+    mov [rdx + VMEM_OFF_NODE_FREE_HEAD], rcx
+    ret
+mtvs.mm.vmem.node_bump:
+    mov rax, [rdx + VMEM_OFF_NODE_USED]
+    cmp rax, VMEM_NODE_COUNT
+    jae mtvs.mm.vmem.node_fail
+    mov rcx, rax
+    inc rax
+    mov [rdx + VMEM_OFF_NODE_USED], rax
+    shl rcx, 4
+    mov rax, [rdx + VMEM_OFF_NODES_BASE]
+    add rax, rcx
+    ret
+mtvs.mm.vmem.node_fail:
+    xor eax, eax
+    ret
+
+mtvs.mm.vmem.fatal:
+    jmp mtvs.mm.vmem.fatal
+
+// rdi = 块地址，rsi = order -> rax = 1 找到并移除 / 0 未找到
+mtvs.mm.vmem.remove_free:
+    mov r8, rdi
+    mov r9, rsi
+    mov rax, r9
+    shl rax, 3
+    movabs r10, VMEM_DATA_PAGE
+    add r10, VMEM_OFF_FREE_HEADS
+    add r10, rax
+mtvs.mm.vmem.remove_loop:
+    mov r11, [r10]
+    test r11, r11
+    je mtvs.mm.vmem.remove_miss
+    cmp qword [r11], r8
+    je mtvs.mm.vmem.remove_hit
+    lea r10, [r11 + 8]
+    jmp mtvs.mm.vmem.remove_loop
+mtvs.mm.vmem.remove_hit:
+    mov rcx, [r11 + 8]
+    mov [r10], rcx
+    movabs rdx, VMEM_DATA_PAGE
+    mov rax, [rdx + VMEM_OFF_NODE_FREE_HEAD]
+    mov [r11 + 8], rax
+    mov [rdx + VMEM_OFF_NODE_FREE_HEAD], r11
+    mov eax, 1
+    ret
+mtvs.mm.vmem.remove_miss:
+    xor eax, eax
+    ret
+
+// ==== 将页数向上取整为 buddy order ====
+// rdi = 页数 -> rax = order
+    .export mtvs.mm.vmem.order_for_pages
+mtvs.mm.vmem.order_for_pages:
+    xor eax, eax
+    test rdi, rdi
+    je mtvs.mm.vmem.order_done
+    mov rcx, 1
+mtvs.mm.vmem.order_loop:
+    cmp rcx, rdi
+    jae mtvs.mm.vmem.order_done
+    shl rcx, 1
+    inc rax
+    jmp mtvs.mm.vmem.order_loop
+mtvs.mm.vmem.order_done:
+    ret
+
+// ==== 分配 buddy 块 ====
+// rdi = order -> rax = 虚拟地址或 0
+    .export mtvs.mm.vmem.allocate
+mtvs.mm.vmem.allocate:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    movabs rax, VMEM_DATA_PAGE
+    mov r14, [rax + VMEM_OFF_MAX_ORDER]
+    cmp r12, r14
+    ja mtvs.mm.vmem.allocate_fail
+    mov r13, r12
+mtvs.mm.vmem.allocate_search:
+    cmp r13, r14
+    ja mtvs.mm.vmem.allocate_fail
+    mov rax, r13
+    shl rax, 3
+    movabs rcx, VMEM_DATA_PAGE
+    add rcx, VMEM_OFF_FREE_HEADS
+    add rcx, rax
+    mov rax, [rcx]
+    test rax, rax
+    jne mtvs.mm.vmem.allocate_found
+    inc r13
+    jmp mtvs.mm.vmem.allocate_search
+mtvs.mm.vmem.allocate_found:
+    mov rbx, [rax]
+    mov rdx, [rax + 8]
+    mov [rcx], rdx
+    movabs rcx, VMEM_DATA_PAGE
+    mov rdx, [rcx + VMEM_OFF_NODE_FREE_HEAD]
+    mov [rax + 8], rdx
+    mov [rcx + VMEM_OFF_NODE_FREE_HEAD], rax
+mtvs.mm.vmem.allocate_split:
+    cmp r13, r12
+    je mtvs.mm.vmem.allocate_done
+    dec r13
+    mov rcx, r13
+    add rcx, 12
+    mov rax, 1
+    shl rax, cl
+    mov rdi, rbx
+    add rdi, rax
+    mov rsi, r13
+    call mtvs.mm.vmem.add_free
+    jmp mtvs.mm.vmem.allocate_split
+mtvs.mm.vmem.allocate_done:
+    mov rax, rbx
+    jmp mtvs.mm.vmem.allocate_exit
+mtvs.mm.vmem.allocate_fail:
+    xor eax, eax
+mtvs.mm.vmem.allocate_exit:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+// ==== 释放 buddy 块并合并空闲伙伴 ====
+// rdi = 块虚拟地址，rsi = order
+    .export mtvs.mm.vmem.deallocate
+mtvs.mm.vmem.deallocate:
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    movabs rax, VMEM_DATA_PAGE
+    mov r14, [rax + VMEM_OFF_MAX_ORDER]
+mtvs.mm.vmem.deallocate_merge:
+    cmp r13, r14
+    jae mtvs.mm.vmem.deallocate_insert
+    mov rcx, r13
+    add rcx, 12
+    mov rax, 1
+    shl rax, cl
+    mov r15, r12
+    xor r15, rax
+    mov rdi, r15
+    mov rsi, r13
+    call mtvs.mm.vmem.remove_free
+    test rax, rax
+    je mtvs.mm.vmem.deallocate_insert
+    cmp r15, r12
+    jae mtvs.mm.vmem.deallocate_no_lower
+    mov r12, r15
+mtvs.mm.vmem.deallocate_no_lower:
+    inc r13
+    jmp mtvs.mm.vmem.deallocate_merge
+mtvs.mm.vmem.deallocate_insert:
+    mov rdi, r12
+    mov rsi, r13
+    call mtvs.mm.vmem.add_free
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+
+// ==== 将虚拟页范围映射到物理页 ====
+// rdi = va, rsi = pa, rdx = 页数, rcx = 页表级数, r8 = PTE 标志 -> rax = 0 成功 / -1 失败
+    .export mtvs.mm.vmem.map_range
+mtvs.mm.vmem.map_range:
+    movabs rax, VMEM_DATA_PAGE
+    cmp qword [rax + VMEM_OFF_PT_PHYS], 0
+    je mtvs.mm.vmem.map_range_rec
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    mov rbp, r8
+    test r12, PAGE_SIZE - 1
+    jne mtvs.mm.vmem.map_fail
+    test r13, PAGE_SIZE - 1
+    jne mtvs.mm.vmem.map_fail
+    cmp r15, 4
+    je mtvs.mm.vmem.map_levels_ok
+    cmp r15, 5
+    jne mtvs.mm.vmem.map_fail
+mtvs.mm.vmem.map_levels_ok:
+    movabs rdx, VMEM_DATA_PAGE
+    mov rdi, [rdx + VMEM_OFF_ROOT]
+    mov rcx, [rdx + VMEM_OFF_PT_VA]
+    test rcx, rcx
+    jne mtvs.mm.vmem.map_root_pooled
+    movabs rax, HIGH_DELTA
+    add rdi, rax
+    mov rbx, rdi
+    jmp mtvs.mm.vmem.map_root_ready
+mtvs.mm.vmem.map_root_pooled:
+    mov rax, [rdx + VMEM_OFF_PT_PHYS]
+    sub rdi, rax
+    add rdi, rcx
+    mov rbx, rdi
+mtvs.mm.vmem.map_root_ready:
+mtvs.mm.vmem.map_page_loop:
+    test r14, r14
+    je mtvs.mm.vmem.map_ok
+    mov r8, rbx
+    mov rdi, r15
+    dec rdi
+    mov rax, rdi
+    shl rdi, 3
+    add rdi, rax
+    add rdi, 12
+mtvs.mm.vmem.map_walk:
+    cmp rdi, 12
+    je mtvs.mm.vmem.map_leaf
+    mov rax, r12
+    mov rcx, rdi
+    shr rax, cl
+    and rax, 0x1ff
+    shl rax, 3
+    mov r9, r8
+    add r9, rax
+    mov r10, [r9]
+    test r10, 1
+    jne mtvs.mm.vmem.map_table_exists
+    call mtvs.mm.vmem.pt_pool_alloc
+    test rax, rax
+    je mtvs.mm.vmem.map_fail
+    mov r10, rax
+    or r10, PTE_TABLE_FLAGS
+    mov [r9], r10
+    mov r8, rdx
+    jmp mtvs.mm.vmem.map_next_level
+mtvs.mm.vmem.map_table_exists:
+    and r10, -4096
+    movabs r11, VMEM_DATA_PAGE
+    mov rax, [r11 + VMEM_OFF_PT_VA]
+    test rax, rax
+    jne mtvs.mm.vmem.map_table_pooled
+    movabs rcx, HIGH_DELTA
+    add r10, rcx
+    jmp mtvs.mm.vmem.map_table_ready
+mtvs.mm.vmem.map_table_pooled:
+    mov rdx, [r11 + VMEM_OFF_PT_PHYS]
+    sub r10, rdx
+    add r10, rax
+mtvs.mm.vmem.map_table_ready:
+    mov r8, r10
+mtvs.mm.vmem.map_next_level:
+    sub rdi, 9
+    jmp mtvs.mm.vmem.map_walk
+mtvs.mm.vmem.map_leaf:
+    mov rax, r12
+    shr rax, 12
+    and rax, 0x1ff
+    shl rax, 3
+    add rax, r8
+    mov r10, r13
+    or r10, rbp
+    mov [rax], r10
+    add r12, PAGE_SIZE
+    add r13, PAGE_SIZE
+    dec r14
+    jmp mtvs.mm.vmem.map_page_loop
+mtvs.mm.vmem.map_ok:
+    xor eax, eax
+    jmp mtvs.mm.vmem.map_exit
+mtvs.mm.vmem.map_fail:
+    mov rax, -1
+mtvs.mm.vmem.map_exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+// ==== 递归映射模式下的虚拟页映射 ====
+mtvs.mm.vmem.map_range_rec:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov rbp, r8
+    test r12, PAGE_SIZE - 1
+    jne mtvs.mm.vmem.map_rec_fail
+    test r13, PAGE_SIZE - 1
+    jne mtvs.mm.vmem.map_rec_fail
+    cmp rcx, 4
+    je mtvs.mm.vmem.map_rec_4
+    cmp rcx, 5
+    jne mtvs.mm.vmem.map_rec_fail
+    movabs rbx, 0x01ffffffffffffff
+    movabs r15, 0xff0180c060301000
+    movabs rsi, 0xfe00000000000000
+    jmp mtvs.mm.vmem.map_rec_loop
+mtvs.mm.vmem.map_rec_4:
+    movabs rbx, 0x0000ffffffffffff
+    movabs r15, 0xffff80c060301000
+    movabs rsi, 0xffff000000000000
+mtvs.mm.vmem.map_rec_loop:
+    test r14, r14
+    je mtvs.mm.vmem.map_rec_ok
+    mov r8, r15
+    mov rdi, 48
+    movabs rax, 0x0000ffffffffffff
+    cmp rbx, rax
+    jne mtvs.mm.vmem.map_rec_walk
+    mov rdi, 39
+mtvs.mm.vmem.map_rec_walk:
+    cmp rdi, 12
+    je mtvs.mm.vmem.map_rec_leaf
+    mov rax, r12
+    mov rcx, rdi
+    shr rax, cl
+    and rax, 0x1ff
+    mov r9, rax
+    shl r9, 3
+    add r9, r8
+    mov r10, [r9]
+    test r10, 1
+    jne mtvs.mm.vmem.map_rec_exists
+    call mtvs.mm.vmem.pt_pool_alloc
+    test rax, rax
+    je mtvs.mm.vmem.map_rec_fail
+    mov r10, rax
+    or r10, PTE_TABLE_FLAGS
+    mov [r9], r10
+    mov rax, r12
+    mov rcx, rdi
+    shr rax, cl
+    and rax, 0x1ff
+    mov r11, r8
+    shl r11, 9
+    and r11, rbx
+    mov rcx, rax
+    shl rcx, 12
+    or r11, rcx
+    or r11, rsi
+    mov r8, r11
+    mov r11, r8
+    xor eax, eax
+    mov ecx, 512
+mtvs.mm.vmem.map_rec_zero:
+    mov [r11], rax
+    add r11, 8
+    dec ecx
+    jne mtvs.mm.vmem.map_rec_zero
+    jmp mtvs.mm.vmem.map_rec_next
+mtvs.mm.vmem.map_rec_exists:
+    mov r11, r8
+    shl r11, 9
+    and r11, rbx
+    mov rcx, rax
+    shl rcx, 12
+    or r11, rcx
+    or r11, rsi
+    mov r8, r11
+mtvs.mm.vmem.map_rec_next:
+    sub rdi, 9
+    jmp mtvs.mm.vmem.map_rec_walk
+mtvs.mm.vmem.map_rec_leaf:
+    mov rax, r12
+    shr rax, 12
+    and rax, 0x1ff
+    shl rax, 3
+    add rax, r8
+    mov r10, r13
+    or r10, rbp
+    mov [rax], r10
+    add r12, PAGE_SIZE
+    add r13, PAGE_SIZE
+    dec r14
+    jmp mtvs.mm.vmem.map_rec_loop
+mtvs.mm.vmem.map_rec_ok:
+    xor eax, eax
+    jmp mtvs.mm.vmem.map_rec_exit
+mtvs.mm.vmem.map_rec_fail:
+    mov rax, -1
+mtvs.mm.vmem.map_rec_exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+// ==== 重建高地址 0–2MiB 内核映像映射：0–1MiB 不映射，1–2MiB 只读可执行 ====
+// rdi = 页表级数（4 或 5） -> rax = 0 成功 / -1 失败
+    .export mtvs.mm.vmem.rebuild_kernel_map
+mtvs.mm.vmem.rebuild_kernel_map:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbp, rdi
+    cmp rdi, 4
+    je mtvs.mm.vmem.kernel_levels_4
+    cmp rdi, 5
+    jne mtvs.mm.vmem.kernel_fail
+    movabs r12, 0x01ffffffffffffff
+    movabs r13, 0xff0180c060301000
+    movabs rsi, 0xfe00000000000000
+    jmp mtvs.mm.vmem.kernel_levels_ok
+mtvs.mm.vmem.kernel_levels_4:
+    movabs r12, 0x0000ffffffffffff
+    movabs r13, 0xffff80c060301000
+    movabs rsi, 0xffff000000000000
+mtvs.mm.vmem.kernel_levels_ok:
+    movabs rax, 0x0000ffffffffffff
+    cmp r12, rax
+    je mtvs.mm.vmem.kernel_pml4
+    mov rbx, r13
+    shl rbx, 9
+    and rbx, r12
+    mov rcx, 511
+    shl rcx, 12
+    or rbx, rcx
+    or rbx, rsi
+    mov r13, rbx
+mtvs.mm.vmem.kernel_pml4:
+    mov rbx, r13
+    shl rbx, 9
+    and rbx, r12
+    mov rcx, 256
+    shl rcx, 12
+    or rbx, rcx
+    or rbx, rsi
+    mov r13, rbx
+    mov rbx, r13
+    shl rbx, 9
+    and rbx, r12
+    or rbx, rsi
+    mov r13, rbx
+    call mtvs.mm.vmem.pt_pool_alloc
+    test rax, rax
+    je mtvs.mm.vmem.kernel_fail
+    mov r14, rax
+    // 新页表在装入页目录前通过临时映射填充，避免旧内核大页缓存干扰递归别名访问
+    xor edi, edi
+    call mtvs.mm.vmem.allocate
+    test rax, rax
+    je mtvs.mm.vmem.kernel_fail
+    mov r15, rax
+    mov rdi, r15
+    mov rsi, r14
+    mov edx, 1
+    mov rcx, rbp
+    mov r8d, PTE_TABLE_FLAGS
+    call mtvs.mm.vmem.map_range
+    test rax, rax
+    js mtvs.mm.vmem.kernel_fail
+    mov rdi, r15
+    xor eax, eax
+    mov ecx, 512
+mtvs.mm.vmem.kernel_clear_pt:
+    mov [rdi], rax
+    add rdi, 8
+    dec ecx
+    jne mtvs.mm.vmem.kernel_clear_pt
+    mov rdi, r15
+    add rdi, 2048
+    mov rax, 0x100000
+    or rax, PTE_PRESENT
+    mov ecx, 256
+mtvs.mm.vmem.kernel_fill_pt:
+    mov [rdi], rax
+    add rdi, 8
+    add rax, PAGE_SIZE
+    dec ecx
+    jne mtvs.mm.vmem.kernel_fill_pt
+    mov rcx, r14
+    or rcx, PTE_TABLE_FLAGS
+    mov [r13], rcx
+    movabs rcx, VMEM_DATA_PAGE
+    mov rax, [rcx + VMEM_OFF_ROOT]
+    mov cr3, rax
+    mov rdi, r15
+    xor esi, esi
+    mov edx, 1
+    mov rcx, rbp
+    xor r8d, r8d
+    call mtvs.mm.vmem.map_range
+    test rax, rax
+    js mtvs.mm.vmem.kernel_fail
+    movabs rcx, VMEM_DATA_PAGE
+    mov rax, [rcx + VMEM_OFF_ROOT]
+    mov cr3, rax
+    mov rdi, r15
+    xor esi, esi
+    call mtvs.mm.vmem.deallocate
+    xor eax, eax
+    jmp mtvs.mm.vmem.kernel_exit
+mtvs.mm.vmem.kernel_fail:
+    mov rax, -1
+mtvs.mm.vmem.kernel_exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+// ==== 使用 pmm 物理页重建页表并切换 CR3 ====
+// rdi = 页表级数（4 或 5） -> rax = 0 成功 / -1 失败
+    .export mtvs.mm.vmem.rebuild_tables
+mtvs.mm.vmem.rebuild_tables:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r15, rdi
+    cmp r15, 4
+    je mtvs.mm.vmem.rebuild_levels_ok
+    cmp r15, 5
+    jne mtvs.mm.vmem.rebuild_fail
+mtvs.mm.vmem.rebuild_levels_ok:
+    mov edi, PT_POOL_ORDER
+    call mtvs.mm.pmm.allocate
+    test rax, rax
+    je mtvs.mm.vmem.rebuild_fail
+    mov r13, rax
+    mov edi, PT_POOL_ORDER
+    call mtvs.mm.vmem.allocate
+    test rax, rax
+    je mtvs.mm.vmem.rebuild_fail
+    mov r14, rax
+    mov rdi, r14
+    mov rsi, r13
+    mov edx, PT_POOL_PAGES
+    mov rcx, r15
+    mov r8d, PTE_TABLE_FLAGS
+    call mtvs.mm.vmem.map_range
+    test rax, rax
+    js mtvs.mm.vmem.rebuild_fail
+    mov rdi, r14
+    mov ecx, PT_POOL_PAGES * 512
+    xor eax, eax
+mtvs.mm.vmem.rebuild_zero:
+    mov [rdi], rax
+    add rdi, 8
+    dec ecx
+    jne mtvs.mm.vmem.rebuild_zero
+    movabs rbx, VMEM_DATA_PAGE
+    mov [rbx + VMEM_OFF_PT_PHYS], r13
+    mov [rbx + VMEM_OFF_PT_VA], r14
+    mov qword [rbx + VMEM_OFF_PT_USED], 0
+    call mtvs.mm.vmem.pt_pool_alloc
+    test rax, rax
+    je mtvs.mm.vmem.rebuild_fail
+    mov r12, rax
+    mov rbx, rdx
+    cmp r15, 5
+    jne mtvs.mm.vmem.rebuild_pml4
+    call mtvs.mm.vmem.pt_pool_alloc
+    test rax, rax
+    je mtvs.mm.vmem.rebuild_fail
+    mov rcx, rax
+    or rcx, PTE_TABLE_FLAGS
+    mov [rbx + 4088], rcx
+    mov rbx, rdx
+mtvs.mm.vmem.rebuild_pml4:
+    call mtvs.mm.vmem.pt_pool_alloc
+    test rax, rax
+    je mtvs.mm.vmem.rebuild_fail
+    mov rcx, rax
+    or rcx, PTE_TABLE_FLAGS
+    mov [rbx + 2048], rcx
+    mov rbx, rdx
+    call mtvs.mm.vmem.pt_pool_alloc
+    test rax, rax
+    je mtvs.mm.vmem.rebuild_fail
+    mov rcx, rax
+    or rcx, PTE_TABLE_FLAGS
+    mov [rbx], rcx
+    mov rbx, rdx
+    mov qword [rbx], 0x83
+    call mtvs.mm.vmem.pt_pool_alloc
+    test rax, rax
+    je mtvs.mm.vmem.rebuild_fail
+    mov rcx, rax
+    or rcx, PTE_TABLE_FLAGS
+    mov [rbx + 8], rcx
+    mov rbx, rdx
+    mov qword [rbx], 0x200003
+    mov qword [rbx + 8], 0x201003
+    mov rax, r12
+    sub rax, r13
+    add rax, r14
+    mov rcx, r12
+    or rcx, PTE_TABLE_FLAGS
+    mov [rax + 2056], rcx
+    movabs rbx, VMEM_DATA_PAGE
+    mov [rbx + VMEM_OFF_ROOT], r12
+    mov qword [rbx + VMEM_OFF_PT_PHYS], 0
+    mov qword [rbx + VMEM_OFF_PT_VA], 0
+    mov qword [rbx + VMEM_OFF_PT_USED], 0
+    mov rax, r12
+    mov cr3, rax
+    xor eax, eax
+    jmp mtvs.mm.vmem.rebuild_exit
+mtvs.mm.vmem.rebuild_fail:
+    mov rax, -1
+mtvs.mm.vmem.rebuild_exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+// 分配一个页表页 -> rax = 物理地址，rdx = 访问用虚拟地址；失败均为 0
+mtvs.mm.vmem.pt_pool_alloc:
+    movabs rdx, VMEM_DATA_PAGE
+    cmp qword [rdx + VMEM_OFF_PT_PHYS], 0
+    jne mtvs.mm.vmem.pt_pool_alloc_legacy
+    push rbx
+    push rbp
+    push r12
+    push rsi
+    mov rbx, rdi
+    mov rbp, r8
+    mov r12, r9
+    xor edi, edi
+    call mtvs.mm.pmm.allocate
+    mov rdi, rbx
+    mov r8, rbp
+    mov r9, r12
+    pop rsi
+    pop r12
+    pop rbp
+    pop rbx
+    xor edx, edx
+    ret
+mtvs.mm.vmem.pt_pool_alloc_legacy:
+    mov rax, [rdx + VMEM_OFF_PT_USED]
+    cmp rax, PT_POOL_PAGES
+    jae mtvs.mm.vmem.pt_pool_fail
+    mov rcx, rax
+    inc rax
+    mov [rdx + VMEM_OFF_PT_USED], rax
+    shl rcx, 12
+    mov rax, [rdx + VMEM_OFF_PT_PHYS]
+    add rax, rcx
+    mov rdx, [rdx + VMEM_OFF_PT_VA]
+    test rdx, rdx
+    jne mtvs.mm.vmem.pt_pool_alloc_pooled
+    mov rdx, rax
+    movabs rcx, HIGH_DELTA
+    add rdx, rcx
+    ret
+mtvs.mm.vmem.pt_pool_alloc_pooled:
+    add rdx, rcx
+    ret
+mtvs.mm.vmem.pt_pool_fail:
+    xor eax, eax
+    xor edx, edx
+    ret
+
+// ==== 处理 vmem 已分配虚拟地址与内核栈区的缺页 ====
+// rdi = 缺页地址，rsi = 缺页错误码 -> rax = 0 成功 / -1 失败
+    .export mtvs.mm.vmem.resolve_fault
+mtvs.mm.vmem.resolve_fault:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    test rsi, 1
+    jne mtvs.mm.vmem.fault_fail
+    mov r12, rdi
+    and r12, -4096
+    movabs r14, VMEM_DATA_PAGE
+    mov r15, [r14 + VMEM_OFF_BASE]
+    mov rcx, [r14 + VMEM_OFF_MAX_ORDER]
+    add rcx, 12
+    mov rax, 1
+    shl rax, cl
+    add rax, r15
+    movabs rcx, HIGH_DELTA
+    cmp r12, rcx
+    jb mtvs.mm.vmem.fault_check_range
+    add rcx, 0x202000
+    cmp r12, rcx
+    jb mtvs.mm.vmem.fault_fail
+mtvs.mm.vmem.fault_check_range:
+    cmp r12, r15
+    jb mtvs.mm.vmem.fault_fail
+    cmp r12, rax
+    jae mtvs.mm.vmem.fault_allocated
+mtvs.mm.vmem.fault_check_rec:
+    mov rcx, [r14 + VMEM_OFF_LEVELS]
+    cmp rcx, 5
+    je mtvs.mm.vmem.fault_rec_5
+    mov rcx, 39
+    jmp short mtvs.mm.vmem.fault_rec_shift
+mtvs.mm.vmem.fault_rec_5:
+    mov rcx, 48
+mtvs.mm.vmem.fault_rec_shift:
+    mov rax, r12
+    shr rax, cl
+    and rax, 0x1ff
+    cmp rax, 257
+    je mtvs.mm.vmem.fault_fail
+    xor ebx, ebx
+mtvs.mm.vmem.fault_order:
+    cmp rbx, [r14 + VMEM_OFF_MAX_ORDER]
+    ja mtvs.mm.vmem.fault_allocated
+    mov r15, rbx
+    shl r15, 3
+    add r15, r14
+    mov r15, [r15 + VMEM_OFF_FREE_HEADS]
+mtvs.mm.vmem.fault_node:
+    test r15, r15
+    je mtvs.mm.vmem.fault_next_order
+    mov rax, [r15]
+    cmp r12, rax
+    jb mtvs.mm.vmem.fault_next_node
+    mov rcx, rbx
+    add rcx, 12
+    mov rdx, 1
+    shl rdx, cl
+    add rdx, rax
+    cmp r12, rdx
+    jb mtvs.mm.vmem.fault_fail
+mtvs.mm.vmem.fault_next_node:
+    mov r15, [r15 + 8]
+    jmp short mtvs.mm.vmem.fault_node
+mtvs.mm.vmem.fault_next_order:
+    inc ebx
+    jmp short mtvs.mm.vmem.fault_order
+mtvs.mm.vmem.fault_allocated:
+    xor edi, edi
+    call mtvs.mm.pmm.allocate
+    test rax, rax
+    je mtvs.mm.vmem.fault_fail
+    mov r13, rax
+    mov rdi, r12
+    mov rsi, r13
+    mov edx, 1
+    mov rcx, [r14 + VMEM_OFF_LEVELS]
+    mov r8d, PTE_TABLE_FLAGS
+    call mtvs.mm.vmem.map_range
+    test rax, rax
+    js mtvs.mm.vmem.fault_fail
+    mov rax, [r14 + VMEM_OFF_ROOT]
+    mov cr3, rax
+    mov rdi, r12
+    xor eax, eax
+    mov ecx, 512
+mtvs.mm.vmem.fault_zero:
+    mov [rdi], rax
+    add rdi, 8
+    dec ecx
+    jne short mtvs.mm.vmem.fault_zero
+    xor eax, eax
+    jmp short mtvs.mm.vmem.fault_exit
+mtvs.mm.vmem.fault_fail:
+    mov rax, -1
+mtvs.mm.vmem.fault_exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+// 页表池位于内核镜像内；分配器元数据位于 VMEM_DATA_PAGE
+mtvs.mm.vmem.pt_pool_raw:
+    .u8 res((PT_POOL_PAGES + 1) * PAGE_SIZE)

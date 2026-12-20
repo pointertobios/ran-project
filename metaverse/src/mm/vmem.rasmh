@@ -1,0 +1,5 @@
+// metaverse mm.vmem 对外符号声明
+    .extern mtvs.mm.vmem.init, mtvs.mm.vmem.order_for_pages
+    .extern mtvs.mm.vmem.allocate, mtvs.mm.vmem.deallocate
+    .extern mtvs.mm.vmem.map_range, mtvs.mm.vmem.resolve_fault
+    .extern mtvs.mm.vmem.rebuild_kernel_map, mtvs.mm.vmem.rebuild_tables

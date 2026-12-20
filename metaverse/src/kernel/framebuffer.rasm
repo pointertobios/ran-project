@@ -1,0 +1,167 @@
+// metaverse framebuffer：查找 Multiboot2 framebuffer tag、映射虚拟地址空间并清屏
+//
+// 查找与像素格式：
+//   - find 查找 type 8 framebuffer information tag，并检查 tag 至少为
+//     MB2_FB_TAG_SIZE 字节。
+//   - Multiboot2 头中的 framebuffer tag 只含分辨率与深度，不含像素格式。
+//   - depth = 32 请求 32 位/像素 framebuffer。
+//   - QEMU/OVMF 下 GRUB 返回红/绿/蓝字段位置 16/8/0，即小端内存中的 BGR8/BGRX。
+//
+// 映射与清屏：
+//   - map 仅接受直接 RGB（type 1）且 bpp 为 8 的倍数的 framebuffer。
+//   - 按 pitch * height 并计入物理地址未对齐偏移计算所需页数。
+//   - 向 vmem 申请连续虚拟地址页，用 map_range 以不可缓存属性（PTE_FB_FLAGS）
+//     映射到 framebuffer 物理地址，返回加上页内偏移后的屏幕起始虚拟地址。
+//   - clear 按 pitch 逐行把 width * bpp / 8 字节填 0（黑色），先按 qword 写入，
+//     再处理尾部字节。
+
+    .include "../defs.rasmh"
+    .include "../mm/vmem.rasmh"
+    .include "multiboot.rasmh"
+
+// ==== 查找 framebuffer information tag ====
+// rdi = information 表指针 -> rax = tag 指针或 0
+    .export mtvs.kernel.framebuffer.find
+mtvs.kernel.framebuffer.find:
+    mov esi, MB2_TAG_FRAMEBUFFER
+    call mtvs.kernel.multiboot.find_tag
+    test rax, rax
+    je short mtvs.kernel.framebuffer.find_none
+    mov ecx, dword [rax + 4]
+    cmp ecx, MB2_FB_TAG_SIZE
+    jb short mtvs.kernel.framebuffer.find_none
+    ret
+mtvs.kernel.framebuffer.find_none:
+    xor eax, eax
+    ret
+
+// ==== 分配并映射 framebuffer 虚拟地址空间 ====
+// rdi = framebuffer tag 指针，esi = 页表级数 -> rax = 屏幕起始虚拟地址或 0
+    .export mtvs.kernel.framebuffer.map
+mtvs.kernel.framebuffer.map:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    cmp byte [r12 + MB2_FB_TYPE], MB2_FB_TYPE_RGB
+    jne mtvs.kernel.framebuffer.map_fail
+    movzx eax, byte [r12 + MB2_FB_BPP]
+    test eax, eax
+    je mtvs.kernel.framebuffer.map_fail
+    test eax, 7
+    jne mtvs.kernel.framebuffer.map_fail
+    shr eax, 3
+    mov rdx, rax
+    mov eax, dword [r12 + MB2_FB_WIDTH]
+    test eax, eax
+    je mtvs.kernel.framebuffer.map_fail
+    imul rax, rdx
+    mov r8, rax
+    mov eax, dword [r12 + MB2_FB_PITCH]
+    test eax, eax
+    je mtvs.kernel.framebuffer.map_fail
+    cmp rax, r8
+    jb mtvs.kernel.framebuffer.map_fail
+    mov r9, rax
+    mov eax, dword [r12 + MB2_FB_HEIGHT]
+    test eax, eax
+    je mtvs.kernel.framebuffer.map_fail
+    imul rax, r9
+    mov rcx, qword [r12 + MB2_FB_ADDR]
+    mov r14, rcx
+    and r14, PAGE_SIZE - 1
+    add rax, r14
+    jc mtvs.kernel.framebuffer.map_fail
+    add rax, PAGE_SIZE - 1
+    jc mtvs.kernel.framebuffer.map_fail
+    shr rax, 12
+    test rax, rax
+    je mtvs.kernel.framebuffer.map_fail
+    mov r15, rax
+    mov rdi, r15
+    call mtvs.mm.vmem.order_for_pages
+    mov rdi, rax
+    call mtvs.mm.vmem.allocate
+    test rax, rax
+    je mtvs.kernel.framebuffer.map_fail
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, qword [r12 + MB2_FB_ADDR]
+    and rsi, -4096
+    mov rdx, r15
+    mov rcx, r13
+    mov r8d, PTE_FB_FLAGS
+    call mtvs.mm.vmem.map_range
+    test rax, rax
+    jne mtvs.kernel.framebuffer.map_fail
+    lea rax, [rbx + r14]
+    jmp short mtvs.kernel.framebuffer.map_return
+mtvs.kernel.framebuffer.map_fail:
+    xor eax, eax
+mtvs.kernel.framebuffer.map_return:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+// ==== 清空 framebuffer ====
+// rdi = framebuffer tag 指针，rsi = framebuffer 虚拟地址
+    .export mtvs.kernel.framebuffer.clear
+mtvs.kernel.framebuffer.clear:
+    cmp byte [rdi + MB2_FB_TYPE], MB2_FB_TYPE_RGB
+    jne near mtvs.kernel.framebuffer.fill_done
+    movzx eax, byte [rdi + MB2_FB_BPP]
+    test eax, eax
+    je near mtvs.kernel.framebuffer.fill_done
+    test eax, 7
+    jne near mtvs.kernel.framebuffer.fill_done
+    shr eax, 3
+    mov rdx, rax
+    mov eax, dword [rdi + MB2_FB_WIDTH]
+    test eax, eax
+    je near mtvs.kernel.framebuffer.fill_done
+    imul rax, rdx
+    mov r11, rax
+    mov eax, dword [rdi + MB2_FB_PITCH]
+    test eax, eax
+    je near mtvs.kernel.framebuffer.fill_done
+    cmp rax, r11
+    jb near mtvs.kernel.framebuffer.fill_done
+    mov r9, rax
+    mov eax, dword [rdi + MB2_FB_HEIGHT]
+    test eax, eax
+    je near mtvs.kernel.framebuffer.fill_done
+    mov r10, rax
+    mov r8, rsi
+    xor eax, eax
+mtvs.kernel.framebuffer.fill_row:
+    test r10, r10
+    je near mtvs.kernel.framebuffer.fill_done
+    mov rdi, r8
+    mov rcx, r11
+mtvs.kernel.framebuffer.fill_qword:
+    cmp rcx, 8
+    jb short mtvs.kernel.framebuffer.fill_byte
+    mov qword [rdi], rax
+    add rdi, 8
+    sub rcx, 8
+    jmp short mtvs.kernel.framebuffer.fill_qword
+mtvs.kernel.framebuffer.fill_byte:
+    test rcx, rcx
+    je short mtvs.kernel.framebuffer.fill_next_row
+mtvs.kernel.framebuffer.fill_byte_loop:
+    mov [rdi], al
+    inc rdi
+    dec rcx
+    jne short mtvs.kernel.framebuffer.fill_byte_loop
+mtvs.kernel.framebuffer.fill_next_row:
+    add r8, r9
+    dec r10
+    jmp short mtvs.kernel.framebuffer.fill_row
+mtvs.kernel.framebuffer.fill_done:
+    ret

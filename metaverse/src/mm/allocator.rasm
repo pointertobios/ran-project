@@ -1,0 +1,125 @@
+// metaverse 内核通用分配器：以 std.core.allocator 管理块，vmem 扩展虚拟地址区域
+//
+// 分配器结构：
+//   - std.core.allocator 不持有全局状态，由调用方在 rdi 提供分配器结构地址。
+//   - 当前主流程临时把该结构放在内核栈上。
+//
+// 接口行为：
+//   - init（rdi=分配器结构地址）：清空 std.core.allocator 状态；在内核中断建立后调用。
+//   - allocate（rdi=分配器结构地址，rsi=大小）：返回 16 字节对齐内存或 0。
+//   - aligned_allocate（rdi=分配器结构地址，rsi=大小，rdx=对齐）：要求 2 的幂对齐，不足 16 时按 16 处理，返回指针或 0。
+//   - deallocate：将块归还 std.core.allocator 空闲链表，返回 0 或 -1；
+//     虚拟地址块不归还给 vmem。
+//
+// 区域扩展：
+//   - 现有区域不足时，按 size + alignment 计算页对齐块（另预留两页余量），
+//     且不小于 64KiB。
+//   - 通过 vmem.order_for_pages / vmem.allocate 获取虚拟地址块，
+//     调用 std.core.allocator.add_region 注册后重试。
+//   - 区域页面由缺页处理按需映射并清零。
+
+    .include "../defs.rasmh"
+    .include "vmem.rasmh"
+    .include "std/core/allocator.rasmh"
+
+alias ALLOCATOR_CHUNK_SIZE = 0x10000
+
+// ==== 初始化内核通用分配器 ====
+// rdi = 分配器结构地址；清空 core 分配器状态
+    .export mtvs.mm.allocator.init
+mtvs.mm.allocator.init:
+    jmp std.core.allocator.init
+
+// ==== 分配 16 字节对齐内存 ====
+// rdi = 分配器结构地址，rsi = 大小 -> rax = 指针或 0
+    .export mtvs.mm.allocator.allocate
+mtvs.mm.allocator.allocate:
+    mov rdx, 0x10
+    jmp mtvs.mm.allocator.aligned_allocate
+
+// ==== 按 2 的幂对齐分配内存 ====
+// rdi = 分配器结构地址，rsi = 大小，rdx = 对齐；现有区域不足时通过 vmem 扩展 -> rax = 指针或 0
+    .export mtvs.mm.allocator.aligned_allocate
+mtvs.mm.allocator.aligned_allocate:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    push rbp
+    mov rbp, rdi
+    mov rbx, rsi
+    mov r14, rdx
+    test rbx, rbx
+    je mtvs.mm.allocator.fail
+    test r14, r14
+    je mtvs.mm.allocator.fail
+    mov rax, r14
+    mov rcx, rax
+    sub rcx, 1
+    test rax, rcx
+    jne mtvs.mm.allocator.fail
+    cmp rax, 0x10
+    jae mtvs.mm.allocator.align_ok
+    mov eax, 0x10
+    mov r14, rax
+mtvs.mm.allocator.align_ok:
+mtvs.mm.allocator.retry:
+    mov rdi, rbp
+    mov rsi, rbx
+    mov rdx, r14
+    call std.core.allocator.aligned_allocate
+    test rax, rax
+    jne mtvs.mm.allocator.done
+    mov r12, rbx
+    add r12, r14
+    jc mtvs.mm.allocator.fail
+    add r12, PAGE_SIZE
+    jc mtvs.mm.allocator.fail
+    add r12, PAGE_SIZE - 1
+    jc mtvs.mm.allocator.fail
+    and r12, -PAGE_SIZE
+    cmp r12, ALLOCATOR_CHUNK_SIZE
+    jae mtvs.mm.allocator.size_ok
+    mov r12, ALLOCATOR_CHUNK_SIZE
+mtvs.mm.allocator.size_ok:
+    mov rdi, r12
+    shr rdi, 12
+    call mtvs.mm.vmem.order_for_pages
+    mov r15, rax
+    mov rdi, r15
+    call mtvs.mm.vmem.allocate
+    test rax, rax
+    je mtvs.mm.allocator.fail
+    mov r13, rax
+    mov rcx, r15
+    add rcx, 12
+    mov r12, 1
+    shl r12, cl
+    mov rdi, rbp
+    mov rsi, r13
+    mov rdx, r12
+    call std.core.allocator.add_region
+    test rax, rax
+    js mtvs.mm.allocator.region_fail
+    jmp mtvs.mm.allocator.retry
+mtvs.mm.allocator.region_fail:
+    mov rdi, r13
+    mov rsi, r15
+    call mtvs.mm.vmem.deallocate
+mtvs.mm.allocator.fail:
+    xor eax, eax
+mtvs.mm.allocator.done:
+    pop rbp
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+// ==== 释放先前分配的内存 ====
+// rdi = 指针 -> rax = 0 成功 / -1 失败
+    .export mtvs.mm.allocator.deallocate
+mtvs.mm.allocator.deallocate:
+    jmp std.core.allocator.deallocate

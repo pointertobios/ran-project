@@ -1,0 +1,490 @@
+// metaverse 物理页框分配器（buddy）
+//
+// 元数据布局：
+//   - 位于 PMM_DATA_PAGE（HIGH_DELTA + 2MiB + 4KiB，映射到物理 2MiB + 4KiB）。
+//   - 节点计数、空闲节点头与节点池基址。
+//   - orders 0..40 的空闲链表头（最大 order 为 40）。
+//   - 234 个链表节点，位于页内偏移 0x160 起。
+//
+// 初始化 init：
+//   - 清零元数据页。
+//   - 用 multiboot.find_tag 查找 type 6 memory map tag，按 entry_size 遍历。
+//   - 仅将 type 1（available RAM）区间作为可分配来源。
+//   - fb_range 根据 framebuffer tag 计算页对齐的物理页范围。
+//   - 从可用区间中剔除 0–2MiB、2MiB–2MiB + 8KiB 元数据页与 framebuffer 范围。
+//   - add_available 对齐并剔除保留区/交集；add_range 将剩余区间拆成对齐的
+//     buddy 块加入空闲链表。
+//
+// 分配接口：
+//   - allocate(order)：分配 2^order 个连续物理页，返回起始物理地址。
+//   - deallocate(addr, order)：释放并合并空闲伙伴。
+//   - order_for_pages(pages)：返回可容纳指定页数的最小 order。
+//
+// fb_range 校验 RGB 类型、bpp 为 8 的倍数与宽高/stride 合法性。
+
+    .include "../defs.rasmh"
+    .include "../kernel/multiboot.rasmh"
+
+alias PMM_MAX_ORDER = 40
+alias PMM_NODE_COUNT = 234
+alias PMM_OFF_NODE_USED = 0
+alias PMM_OFF_NODE_FREE_HEAD = 8
+alias PMM_OFF_NODES_BASE = 16
+alias PMM_OFF_FREE_HEADS = 24
+alias PMM_OFF_NODES = 352
+alias PMM_LOW_RESERVED_END = 0x202000
+
+// ==== 初始化物理页框分配器 ====
+// rdi = Multiboot2 information 指针，rsi = framebuffer tag 指针
+// 返回 rax = 0 成功 / -1 失败
+    .export mtvs.mm.pmm.init
+mtvs.mm.pmm.init:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    movabs rbp, PMM_DATA_PAGE
+    xor eax, eax
+    mov rcx, 512
+    mov rdx, rbp
+mtvs.mm.pmm.init_zero:
+    mov [rdx], rax
+    add rdx, 8
+    dec rcx
+    jne mtvs.mm.pmm.init_zero
+    mov [rbp + PMM_OFF_NODE_USED], rax
+    mov [rbp + PMM_OFF_NODE_FREE_HEAD], rax
+    mov rdx, rbp
+    add rdx, PMM_OFF_NODES
+    mov [rbp + PMM_OFF_NODES_BASE], rdx
+    mov rdi, r13
+    call mtvs.mm.pmm.fb_range
+    test rdx, rdx
+    je mtvs.mm.pmm.init_fail
+    mov r14, rax
+    mov r15, rdx
+    mov rdi, r12
+    mov esi, MB2_TAG_MMAP
+    call mtvs.kernel.multiboot.find_tag
+    test rax, rax
+    je mtvs.mm.pmm.init_fail
+    mov rbx, rax
+    mov ecx, dword [rbx + 4]
+    cmp ecx, 16
+    jb mtvs.mm.pmm.init_fail
+    mov r13d, dword [rbx + 8]
+    cmp r13, 24
+    jb mtvs.mm.pmm.init_fail
+    mov r12, rbx
+    add r12, rcx
+    lea rbx, [rbx + 16]
+mtvs.mm.pmm.init_entry:
+    cmp rbx, r12
+    jae mtvs.mm.pmm.init_ok
+    lea rax, [rbx + r13]
+    cmp rax, r12
+    ja mtvs.mm.pmm.init_fail
+    mov eax, dword [rbx + 16]
+    cmp eax, MB2_MMAP_TYPE_AVAILABLE
+    jne mtvs.mm.pmm.init_next
+    mov rdi, qword [rbx]
+    mov rsi, qword [rbx + 8]
+    test rsi, rsi
+    je mtvs.mm.pmm.init_next
+    add rsi, rdi
+    jc mtvs.mm.pmm.init_next
+    cmp rsi, rdi
+    jbe mtvs.mm.pmm.init_next
+    call mtvs.mm.pmm.add_available
+    test rax, rax
+    js mtvs.mm.pmm.init_fail
+mtvs.mm.pmm.init_next:
+    add rbx, r13
+    jmp mtvs.mm.pmm.init_entry
+mtvs.mm.pmm.init_ok:
+    xor eax, eax
+    jmp mtvs.mm.pmm.init_exit
+mtvs.mm.pmm.init_fail:
+    mov rax, -1
+mtvs.mm.pmm.init_exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+// ==== 计算 framebuffer 物理页范围 ====
+// rdi = framebuffer tag 指针 -> rax = 起始物理地址，rdx = 结束物理地址（失败时 rdx = 0）
+mtvs.mm.pmm.fb_range:
+    cmp byte [rdi + MB2_FB_TYPE], MB2_FB_TYPE_RGB
+    jne mtvs.mm.pmm.fb_fail
+    movzx eax, byte [rdi + MB2_FB_BPP]
+    test eax, eax
+    je mtvs.mm.pmm.fb_fail
+    test eax, 7
+    jne mtvs.mm.pmm.fb_fail
+    shr eax, 3
+    mov r8, rax
+    mov eax, dword [rdi + MB2_FB_WIDTH]
+    test eax, eax
+    je mtvs.mm.pmm.fb_fail
+    imul rax, r8
+    mov r9, rax
+    mov eax, dword [rdi + MB2_FB_PITCH]
+    test eax, eax
+    je mtvs.mm.pmm.fb_fail
+    cmp rax, r9
+    jb mtvs.mm.pmm.fb_fail
+    mov r9, rax
+    mov eax, dword [rdi + MB2_FB_HEIGHT]
+    test eax, eax
+    je mtvs.mm.pmm.fb_fail
+    imul rax, r9
+    mov r10, qword [rdi + MB2_FB_ADDR]
+    mov rdx, rax
+    mov rax, r10
+    and rax, -4096
+    add rdx, r10
+    jc mtvs.mm.pmm.fb_fail
+    add rdx, 4095
+    jc mtvs.mm.pmm.fb_fail
+    and rdx, -4096
+    cmp rdx, rax
+    jbe mtvs.mm.pmm.fb_fail
+    ret
+mtvs.mm.pmm.fb_fail:
+    xor eax, eax
+    xor edx, edx
+    ret
+
+// ==== 从可用区间剔除保留区并加入 buddy ====
+// rdi = 起始地址，rsi = 结束地址（不含），r14 = framebuffer 起始，r15 = framebuffer 结束
+// 返回 rax = 0 成功 / -1 失败
+mtvs.mm.pmm.add_available:
+    push r12
+    push r13
+    add rdi, PAGE_SIZE - 1
+    jc mtvs.mm.pmm.avail_fail
+    and rdi, -4096
+    and rsi, -4096
+    cmp rdi, rsi
+    jae mtvs.mm.pmm.avail_ok
+    mov rcx, PMM_LOW_RESERVED_END
+    cmp rdi, rcx
+    jae mtvs.mm.pmm.avail_fb
+    cmp rsi, rcx
+    jbe mtvs.mm.pmm.avail_ok
+    mov rdi, rcx
+mtvs.mm.pmm.avail_fb:
+    cmp rdi, rsi
+    jae mtvs.mm.pmm.avail_ok
+    mov r12, rdi
+    mov r13, rsi
+    cmp r14, r15
+    jae mtvs.mm.pmm.avail_single
+    cmp r13, r14
+    jbe mtvs.mm.pmm.avail_single
+    cmp r12, r15
+    jae mtvs.mm.pmm.avail_single
+    cmp r12, r14
+    jae mtvs.mm.pmm.avail_tail
+    mov rdi, r12
+    mov rsi, r14
+    call mtvs.mm.pmm.add_range
+    test rax, rax
+    js mtvs.mm.pmm.avail_fail
+mtvs.mm.pmm.avail_tail:
+    cmp r13, r15
+    jbe mtvs.mm.pmm.avail_ok
+    mov rdi, r15
+    mov rsi, r13
+    call mtvs.mm.pmm.add_range
+    test rax, rax
+    js mtvs.mm.pmm.avail_fail
+    jmp mtvs.mm.pmm.avail_ok
+mtvs.mm.pmm.avail_single:
+    mov rdi, r12
+    mov rsi, r13
+    call mtvs.mm.pmm.add_range
+    test rax, rax
+    js mtvs.mm.pmm.avail_fail
+mtvs.mm.pmm.avail_ok:
+    xor eax, eax
+    jmp mtvs.mm.pmm.avail_exit
+mtvs.mm.pmm.avail_fail:
+    mov rax, -1
+mtvs.mm.pmm.avail_exit:
+    pop r13
+    pop r12
+    ret
+
+// ==== 将连续页区间拆成对齐的 buddy 块加入空闲链表 ====
+// rdi = 起始地址，rsi = 结束地址（均按页对齐） -> rax = 0 成功 / -1 失败
+mtvs.mm.pmm.add_range:
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13, rsi
+mtvs.mm.pmm.range_loop:
+    cmp r12, r13
+    jae mtvs.mm.pmm.range_ok
+    mov rax, r12
+    shr rax, 12
+    xor ecx, ecx
+mtvs.mm.pmm.align_count:
+    test rax, 1
+    jne mtvs.mm.pmm.align_ready
+    inc ecx
+    shr rax, 1
+    jmp mtvs.mm.pmm.align_count
+mtvs.mm.pmm.align_ready:
+    mov rdx, r13
+    sub rdx, r12
+    shr rdx, 12
+    xor ebx, ebx
+    mov r8, 1
+mtvs.mm.pmm.size_pick:
+    mov r9, r8
+    shl r9, 1
+    cmp r9, rdx
+    ja mtvs.mm.pmm.size_ready
+    mov r8, r9
+    inc rbx
+    jmp mtvs.mm.pmm.size_pick
+mtvs.mm.pmm.size_ready:
+    cmp ebx, ecx
+    jbe mtvs.mm.pmm.order_ready
+    mov ebx, ecx
+mtvs.mm.pmm.order_ready:
+    cmp ebx, PMM_MAX_ORDER
+    jbe mtvs.mm.pmm.order_capped
+    mov ebx, PMM_MAX_ORDER
+mtvs.mm.pmm.order_capped:
+    mov rdi, r12
+    mov rsi, rbx
+    call mtvs.mm.pmm.add_free
+    test rax, rax
+    js mtvs.mm.pmm.range_fail
+    mov rcx, rbx
+    add rcx, 12
+    mov rax, 1
+    shl rax, cl
+    add r12, rax
+    jmp mtvs.mm.pmm.range_loop
+mtvs.mm.pmm.range_ok:
+    xor eax, eax
+    jmp mtvs.mm.pmm.range_exit
+mtvs.mm.pmm.range_fail:
+    mov rax, -1
+mtvs.mm.pmm.range_exit:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+// ==== 空闲链表节点与插入 ====
+// rdi = 块地址，rsi = order -> rax = 0 成功 / -1 失败
+mtvs.mm.pmm.add_free:
+    mov r8, rdi
+    mov r9, rsi
+    call mtvs.mm.pmm.node_alloc
+    test rax, rax
+    je mtvs.mm.pmm.add_free_fail
+    mov [rax], r8
+    mov rdx, r9
+    shl rdx, 3
+    movabs rcx, PMM_DATA_PAGE
+    add rdx, rcx
+    mov rcx, [rdx + PMM_OFF_FREE_HEADS]
+    mov [rax + 8], rcx
+    mov [rdx + PMM_OFF_FREE_HEADS], rax
+    xor eax, eax
+    ret
+mtvs.mm.pmm.add_free_fail:
+    mov rax, -1
+    ret
+
+mtvs.mm.pmm.node_alloc:
+    movabs rdx, PMM_DATA_PAGE
+    mov rax, [rdx + PMM_OFF_NODE_FREE_HEAD]
+    test rax, rax
+    je mtvs.mm.pmm.node_bump
+    mov rcx, [rax + 8]
+    mov [rdx + PMM_OFF_NODE_FREE_HEAD], rcx
+    ret
+mtvs.mm.pmm.node_bump:
+    mov rax, [rdx + PMM_OFF_NODE_USED]
+    cmp rax, PMM_NODE_COUNT
+    jae mtvs.mm.pmm.node_fail
+    mov rcx, rax
+    inc rax
+    mov [rdx + PMM_OFF_NODE_USED], rax
+    shl rcx, 4
+    mov rax, [rdx + PMM_OFF_NODES_BASE]
+    add rax, rcx
+    ret
+mtvs.mm.pmm.node_fail:
+    xor eax, eax
+    ret
+
+// rdi = 块地址，rsi = order -> rax = 1 找到并移除 / 0 未找到
+mtvs.mm.pmm.remove_free:
+    mov r8, rdi
+    mov r9, rsi
+    mov rax, r9
+    shl rax, 3
+    movabs r10, PMM_DATA_PAGE
+    add r10, PMM_OFF_FREE_HEADS
+    add r10, rax
+mtvs.mm.pmm.remove_loop:
+    mov r11, [r10]
+    test r11, r11
+    je mtvs.mm.pmm.remove_miss
+    cmp qword [r11], r8
+    je mtvs.mm.pmm.remove_hit
+    lea r10, [r11 + 8]
+    jmp mtvs.mm.pmm.remove_loop
+mtvs.mm.pmm.remove_hit:
+    mov rcx, [r11 + 8]
+    mov [r10], rcx
+    movabs rdx, PMM_DATA_PAGE
+    mov rax, [rdx + PMM_OFF_NODE_FREE_HEAD]
+    mov [r11 + 8], rax
+    mov [rdx + PMM_OFF_NODE_FREE_HEAD], r11
+    mov eax, 1
+    ret
+mtvs.mm.pmm.remove_miss:
+    xor eax, eax
+    ret
+
+mtvs.mm.pmm.fatal:
+    jmp mtvs.mm.pmm.fatal
+
+// ==== 将页数向上取整为 buddy order ====
+// rdi = 页数 -> rax = order
+    .export mtvs.mm.pmm.order_for_pages
+mtvs.mm.pmm.order_for_pages:
+    xor eax, eax
+    test rdi, rdi
+    je mtvs.mm.pmm.order_done
+    mov rcx, 1
+mtvs.mm.pmm.order_loop:
+    cmp rcx, rdi
+    jae mtvs.mm.pmm.order_done
+    shl rcx, 1
+    inc rax
+    jmp mtvs.mm.pmm.order_loop
+mtvs.mm.pmm.order_done:
+    ret
+
+// ==== 分配物理 buddy 块 ====
+// rdi = order -> rax = 物理地址或 0
+    .export mtvs.mm.pmm.allocate
+mtvs.mm.pmm.allocate:
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    cmp r12, PMM_MAX_ORDER
+    ja mtvs.mm.pmm.allocate_fail
+    mov r13, r12
+mtvs.mm.pmm.allocate_search:
+    cmp r13, PMM_MAX_ORDER
+    ja mtvs.mm.pmm.allocate_fail
+    mov rax, r13
+    shl rax, 3
+    movabs rcx, PMM_DATA_PAGE
+    add rcx, PMM_OFF_FREE_HEADS
+    add rcx, rax
+    mov rax, [rcx]
+    test rax, rax
+    jne mtvs.mm.pmm.allocate_found
+    inc r13
+    jmp mtvs.mm.pmm.allocate_search
+mtvs.mm.pmm.allocate_found:
+    mov rbx, [rax]
+    mov rdx, [rax + 8]
+    mov [rcx], rdx
+    movabs rcx, PMM_DATA_PAGE
+    mov rdx, [rcx + PMM_OFF_NODE_FREE_HEAD]
+    mov [rax + 8], rdx
+    mov [rcx + PMM_OFF_NODE_FREE_HEAD], rax
+mtvs.mm.pmm.allocate_split:
+    cmp r13, r12
+    je mtvs.mm.pmm.allocate_done
+    dec r13
+    mov rcx, r13
+    add rcx, 12
+    mov rax, 1
+    shl rax, cl
+    mov rdi, rbx
+    add rdi, rax
+    mov rsi, r13
+    call mtvs.mm.pmm.add_free
+    test rax, rax
+    js mtvs.mm.pmm.fatal
+    jmp mtvs.mm.pmm.allocate_split
+mtvs.mm.pmm.allocate_done:
+    mov rax, rbx
+    jmp mtvs.mm.pmm.allocate_exit
+mtvs.mm.pmm.allocate_fail:
+    xor eax, eax
+mtvs.mm.pmm.allocate_exit:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+// ==== 释放物理 buddy 块并合并空闲伙伴 ====
+// rdi = 物理块地址，rsi = order -> rax = 0 成功 / -1 失败
+    .export mtvs.mm.pmm.deallocate
+mtvs.mm.pmm.deallocate:
+    push r12
+    push r13
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    cmp r13, PMM_MAX_ORDER
+    ja mtvs.mm.pmm.deallocate_invalid
+mtvs.mm.pmm.deallocate_merge:
+    cmp r13, PMM_MAX_ORDER
+    jae mtvs.mm.pmm.deallocate_insert
+    mov rcx, r13
+    add rcx, 12
+    mov rax, 1
+    shl rax, cl
+    mov r15, r12
+    xor r15, rax
+    mov rdi, r15
+    mov rsi, r13
+    call mtvs.mm.pmm.remove_free
+    test rax, rax
+    je mtvs.mm.pmm.deallocate_insert
+    cmp r15, r12
+    jae mtvs.mm.pmm.deallocate_no_lower
+    mov r12, r15
+mtvs.mm.pmm.deallocate_no_lower:
+    inc r13
+    jmp mtvs.mm.pmm.deallocate_merge
+mtvs.mm.pmm.deallocate_insert:
+    mov rdi, r12
+    mov rsi, r13
+    call mtvs.mm.pmm.add_free
+    test rax, rax
+    js mtvs.mm.pmm.fatal
+    xor eax, eax
+    jmp mtvs.mm.pmm.deallocate_exit
+mtvs.mm.pmm.deallocate_invalid:
+    mov rax, -1
+mtvs.mm.pmm.deallocate_exit:
+    pop r15
+    pop r13
+    pop r12
+    ret

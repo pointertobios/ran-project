@@ -1,0 +1,2 @@
+// metaverse entry 对外符号声明
+    .extern mtvs.entry.pml5, mtvs.entry.pml4, mtvs.entry.pt_vmem

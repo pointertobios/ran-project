@@ -1,0 +1,142 @@
+// metaverse 内核主程序：解析 Multiboot2 information、分配虚拟地址空间并映射 framebuffer
+//
+// 主流程 kmain：
+//   1. map_meta_pages：映射两个元数据页并刷新 CR3。
+//   2. vmem.init：初始化虚拟地址空间分配器。
+//   3. framebuffer.find：查找 type 8 framebuffer tag，保存 tag 指针。
+//   4. pmm.init：查找 type 6 memory map，初始化物理页框分配器。
+//   5. vmem.rebuild_tables：从 pmm 分配页表页并重建、切换 CR3。
+//   6. map_stack：从 pmm 分配 2MiB 连续物理页并映射到虚拟地址 0 - 2MiB，
+//      随后把 rsp 设为 0 使用该内核栈。
+//   7. vmem.rebuild_kernel_map：重建高地址 0–2MiB 映射
+//      （0–1MiB 不映射，1–2MiB 只读可执行）。
+//   8. interrupt.setup：分配并映射 IDT 页，装入 256 项中断向量表并开中断。
+//   9. allocator.init：用内核栈上的分配器结构初始化内核通用分配器。
+//  10. framebuffer.map / framebuffer.clear：映射 framebuffer 并清屏，随后死循环。
+//
+// 辅助函数：
+//   - map_meta_pages：向 pt_vmem 写入物理 2MiB 与 2MiB + 4KiB 的 PTE（P|W），
+//     并重载 CR3。
+//   - map_stack：用 pmm.allocate(9) 分配 2MiB 连续物理空间，
+//     以 PTE_TABLE_FLAGS 映射到 STACK_VA（0 - 2MiB）。
+
+    .include "../defs.rasmh"
+    .include "../entry/entry.rasmh"
+    .include "../mm/pmm.rasmh"
+    .include "../mm/vmem.rasmh"
+    .include "../mm/allocator.rasmh"
+    .include "framebuffer.rasmh"
+    .include "interrupt.rasmh"
+
+// ==== 内核主入口 ====
+// rdi = Multiboot2 information 高地址副本指针，esi = 页表级数（4 或 5）
+    .export mtvs.kernel.main.kmain
+mtvs.kernel.main.kmain:
+{
+    push rbx
+    push r12
+    push r13
+
+    mov r12, rdi
+    mov ebx, esi
+    call mtvs.kernel.main.map_meta_pages
+    test rax, rax
+    js mtvs.kernel.main.kmain_halt
+
+    mov rdi, rbx
+    call mtvs.mm.vmem.init
+    test rax, rax
+    js mtvs.kernel.main.kmain_halt
+
+    mov rdi, r12
+    call mtvs.kernel.framebuffer.find
+    test rax, rax
+    je mtvs.kernel.main.kmain_halt
+
+    mov r13, rax
+    mov rdi, r12
+    mov rsi, r13
+    call mtvs.mm.pmm.init
+    test rax, rax
+    js mtvs.kernel.main.kmain_halt
+
+    mov rdi, rbx
+    call mtvs.mm.vmem.rebuild_tables
+    test rax, rax
+    js mtvs.kernel.main.kmain_halt
+
+    mov rdi, rbx
+    call mtvs.kernel.main.map_stack
+    test rax, rax
+    js mtvs.kernel.main.kmain_halt
+    xor rbp, rbp
+    xor rsp, rsp
+
+    sub rsp, 16
+    alias ALLOCATOR = rsp
+
+    mov rdi, rbx
+    call mtvs.mm.vmem.rebuild_kernel_map
+    test rax, rax
+    js mtvs.kernel.main.kmain_halt
+
+    call mtvs.kernel.interrupt.setup
+
+    mov rdi, ALLOCATOR
+    call mtvs.mm.allocator.init
+
+    mov rdi, r13
+    mov esi, ebx
+    call mtvs.kernel.framebuffer.map
+    test rax, rax
+    je mtvs.kernel.main.kmain_halt
+
+    mov rdi, r13
+    mov rsi, rax
+    call mtvs.kernel.framebuffer.clear
+
+mtvs.kernel.main.kmain_halt:
+    jmp short mtvs.kernel.main.kmain_halt
+}
+
+// ==== 映射 vmem 与 pmm 元数据页：HIGH_DELTA + 2MiB 起 -> 物理 2MiB 起 ====
+// 返回 rax = 0 成功
+mtvs.kernel.main.map_meta_pages:
+    movabs rax, mtvs.entry.pt_vmem
+    movabs rcx, HIGH_DELTA
+    add rax, rcx
+    mov rdx, META_PAGES_PHYS_BASE
+    or rdx, PTE_PRESENT
+    or rdx, PTE_WRITE
+    mov [rax], rdx
+    add rdx, PAGE_SIZE
+    mov [rax + 8], rdx
+    mov rax, cr3
+    mov cr3, rax
+    xor eax, eax
+    ret
+
+// ==== 映射起始内核栈：0 - 2MiB -> pmm 分配的 2MiB 物理空间 ====
+// rdi = 页表级数 -> rax = 0 成功 / -1 失败
+mtvs.kernel.main.map_stack:
+    push r12
+    mov r12, rdi
+    mov edi, STACK_ORDER
+    call mtvs.mm.pmm.allocate
+    test rax, rax
+    je mtvs.kernel.main.map_stack_fail
+    movabs rdi, STACK_VA
+    mov rsi, rax
+    mov edx, STACK_PAGES
+    mov rcx, r12
+    mov r8d, PTE_TABLE_FLAGS
+    call mtvs.mm.vmem.map_range
+    test rax, rax
+    js mtvs.kernel.main.map_stack_fail
+    xor eax, eax
+    pop r12
+    ret
+mtvs.kernel.main.map_stack_fail:
+    mov rax, -1
+    pop r12
+    ret

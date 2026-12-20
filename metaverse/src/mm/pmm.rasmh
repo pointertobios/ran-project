@@ -1,0 +1,3 @@
+// metaverse mm.pmm 对外符号声明
+    .extern mtvs.mm.pmm.init, mtvs.mm.pmm.order_for_pages
+    .extern mtvs.mm.pmm.allocate, mtvs.mm.pmm.deallocate

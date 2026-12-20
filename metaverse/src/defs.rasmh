@@ -1,4 +1,18 @@
 // metaverse 共享地址与 Multiboot2 信息常量
+//
+// 符号命名空间 mtvs：
+//   - mtvs.entry.*：入口、CPU 检测与页表。
+//   - mtvs.kernel.main.*：主流程编排。
+//   - mtvs.kernel.multiboot.*：Multiboot2 tag 查找。
+//   - mtvs.kernel.framebuffer.*：framebuffer 查找、映射与清屏。
+//   - mtvs.kernel.interrupt.*：IDT 与缺页处理。
+//   - mtvs.mm.vmem.* / mtvs.mm.pmm.*：虚拟地址空间 / 物理页框分配器。
+//
+// 常量说明：
+//   - 起始内核栈：STACK_SIZE = 0x200000、STACK_ORDER = 9、
+//     STACK_PAGES = 512、STACK_VA = 0xffffffffffe00000（虚拟地址 0 - 2MiB）。
+//   - PTE_FB_FLAGS = P|W|PWT|PCD（framebuffer 映射不可缓存）。
+//   - PTE_TABLE_FLAGS = P|W。
 
 alias IMAGE_BASE = 0x100000
 alias HIGH_DELTA = 0xffff800000000000
@@ -6,7 +20,9 @@ alias MB2_INFO_MAX = 32768
 
 alias MB2_TAG_END = 0
 alias MB2_TAG_FRAMEBUFFER = 8
+alias MB2_TAG_MMAP = 6
 alias MB2_TAG_HEADER_SIZE = 8
+alias MB2_MMAP_TYPE_AVAILABLE = 1
 
 alias MB2_FB_ADDR = 8
 alias MB2_FB_PITCH = 16
@@ -16,3 +32,22 @@ alias MB2_FB_BPP = 28
 alias MB2_FB_TYPE = 29
 alias MB2_FB_TYPE_RGB = 1
 alias MB2_FB_TAG_SIZE = 32
+
+alias PAGE_SIZE = 0x1000
+alias PTE_PRESENT = 0x1
+alias PTE_WRITE = 0x2
+alias PTE_PWT = 0x8
+alias PTE_PCD = 0x10
+alias PTE_TABLE_FLAGS = 0x3
+alias PTE_FB_FLAGS = 0x1b
+alias VMEM_4LEVEL_BASE = 0xffff800000000000
+alias VMEM_5LEVEL_BASE = 0xff00000000000000
+alias VMEM_DATA_PAGE = 0xffff800000200000
+alias PMM_DATA_PAGE = 0xffff800000201000
+alias META_PAGES_PHYS_BASE = 0x200000
+alias META_PAGES_PHYS_END = 0x202000
+// 起始内核栈：虚拟地址 0 - 2MiB
+alias STACK_SIZE = 0x200000
+alias STACK_ORDER = 9
+alias STACK_PAGES = 512
+alias STACK_VA = 0xffffffffffe00000

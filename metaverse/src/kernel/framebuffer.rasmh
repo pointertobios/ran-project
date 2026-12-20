@@ -1,0 +1,2 @@
+// metaverse kernel.framebuffer 对外符号声明
+    .extern mtvs.kernel.framebuffer.find, mtvs.kernel.framebuffer.map, mtvs.kernel.framebuffer.clear

@@ -1,0 +1,134 @@
+// metaverse 中断与缺页异常处理
+//
+// IDT 初始化 setup：
+//   - 通过 vmem.allocate(0) 分配一页可写虚拟页，并经 resolve_fault 映射物理页框。
+//   - 将该页作为 256 项 IDT，逐项填充 64 位中断门（选择子 0x08、类型 0x8e）。
+//   - 14 号缺页异常指向 page_fault，其余向量指向死循环 panic。
+//   - 在栈上构造 10 字节描述符执行 lidt，随后用 sti 开中断。
+//
+// 缺页处理 page_fault：
+//   - 保存全部通用寄存器。
+//   - 读取硬件压栈的缺页错误码（位于保存寄存器后的 rsp + 120）。
+//   - 错误码 P=1（保护性缺页）直接进入 panic。
+//   - 否则读取 CR2 并调用 vmem.resolve_fault。
+//   - 成功时恢复寄存器、跳过错误码并用 iretq 返回重试；失败进入 panic。
+//
+// 统一入口 panic：cli 后进入死循环。
+
+    .include "../defs.rasmh"
+    .include "../mm/vmem.rasmh"
+
+// ==== 初始化 256 项中断向量表并开中断 ====
+    .export mtvs.kernel.interrupt.setup
+mtvs.kernel.interrupt.setup:
+    push rbx
+    push r12
+    push r13
+    push r14
+    xor edi, edi
+    call mtvs.mm.vmem.allocate
+    test rax, rax
+    je mtvs.kernel.interrupt.panic
+    mov r12, rax
+    mov rdi, r12
+    xor esi, esi
+    call mtvs.mm.vmem.resolve_fault
+    test rax, rax
+    js mtvs.kernel.interrupt.panic
+    movabs r13, mtvs.kernel.interrupt.panic
+    movabs r14, mtvs.kernel.interrupt.page_fault
+    xor ebx, ebx
+mtvs.kernel.interrupt.idt_entry_loop:
+    cmp ebx, 256
+    jae mtvs.kernel.interrupt.idt_ready
+    mov rax, r13
+    cmp ebx, 14
+    jne mtvs.kernel.interrupt.idt_offset_ok
+    mov rax, r14
+mtvs.kernel.interrupt.idt_offset_ok:
+    mov rdi, rbx
+    shl rdi, 4
+    add rdi, r12
+    mov rcx, rax
+    and rcx, 0xffff
+    mov rdx, 0x8
+    shl rdx, 16
+    or rcx, rdx
+    movabs rdx, 0x8e0000000000
+    or rcx, rdx
+    mov rdx, rax
+    shr rdx, 16
+    and rdx, 0xffff
+    shl rdx, 48
+    or rcx, rdx
+    mov [rdi], rcx
+    mov rdx, rax
+    shr rdx, 32
+    mov [rdi + 8], rdx
+    inc ebx
+    jmp mtvs.kernel.interrupt.idt_entry_loop
+mtvs.kernel.interrupt.idt_ready:
+    {
+        alias IDT_DESC = rsp
+        alias IDT_DESC_BASE = rsp + 2
+        sub rsp, 16
+        mov word [IDT_DESC], 0xfff
+        mov [IDT_DESC_BASE], r12
+        lidt [IDT_DESC]
+        add rsp, 16
+    }
+    sti
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+// ==== 统一中断/异常入口 ====
+    .export mtvs.kernel.interrupt.panic
+mtvs.kernel.interrupt.panic:
+    cli
+    jmp short mtvs.kernel.interrupt.panic
+
+// ==== 缺页异常处理：vmem 已分配虚拟页与内核栈区按需映射，其余进入 panic ====
+    .export mtvs.kernel.interrupt.page_fault
+mtvs.kernel.interrupt.page_fault:
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rbp
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rsi, [rsp + 120]
+    test rsi, 1
+    jne mtvs.kernel.interrupt.panic
+    mov rdi, cr2
+    call mtvs.mm.vmem.resolve_fault
+    test rax, rax
+    js mtvs.kernel.interrupt.panic
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rbp
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+    add rsp, 8
+    iretq

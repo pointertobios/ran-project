@@ -7,9 +7,12 @@ GRUB_MODULES = part_gpt fat ext2 normal configfile search search_fs_file search_
 OVMF_CODE = /usr/share/edk2/x64/OVMF_CODE.4m.fd
 OVMF_VARS_SRC = /usr/share/edk2/x64/OVMF_VARS.4m.fd
 
+METAVERSE_OBJS = build/src/entry/entry.obj build/src/kernel/main.obj build/src/kernel/multiboot.obj build/src/kernel/framebuffer.obj build/src/kernel/interrupt.obj build/src/mm/allocator.obj build/src/mm/pmm.obj build/src/mm/vmem.obj
+METAVERSE_HEADERS = src/defs.rasmh src/entry/entry.rasmh src/kernel/multiboot.rasmh src/kernel/framebuffer.rasmh src/kernel/interrupt.rasmh src/mm/allocator.rasmh src/mm/pmm.rasmh src/mm/vmem.rasmh
+
 .PHONY: metaverse check-env init-check install run clean
 
-metaverse: build/entry.mb2
+metaverse: build/mtvs.mb2
 
 check-env:
     @for t in grub-mkimage parted mkfs.vfat mmd mcopy truncate qemu-system-x86_64; do command -v $$t >/dev/null 2>&1 || { echo "metaverse check-env: missing tool: $$t" >&2; exit 1; }; done
@@ -21,28 +24,24 @@ init-check: check-env build/grub.cfg build/OVMF_VARS.4m.fd build/disk.img
     @echo metaverse check environment ready
 
 install: metaverse init-check
-    mcopy -o -i build/disk.img@@1048576 build/entry.mb2 ::/boot/entry.mb2
+    mcopy -o -i build/disk.img@@1048576 build/mtvs.mb2 ::/boot/mtvs.mb2
 
 run: install
     qemu-system-x86_64 -name metaverse -machine q35 -cpu host -accel kvm -m 1G -smp 1 -net none -drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) -drive if=pflash,format=raw,file=build/OVMF_VARS.4m.fd -drive file=build/disk.img,format=raw,if=virtio -s
 
 clean:
-    rm -f build/entry.obj build/main.obj build/entry.mb2
+    rm -rf build/src build/mtvs.mb2
 
-build/entry.obj: src/entry.rasm src/defs.rasmh
-    @mkdir -p build
+build/src/%.obj: src/%.rasm $(METAVERSE_HEADERS)
+    @mkdir -p build/src/entry build/src/kernel build/src/mm
     $(RASM) --include-dir $(STD_INCLUDE_DIR) $< $@
 
-build/main.obj: src/main.rasm src/defs.rasmh
-    @mkdir -p build
-    $(RASM) --include-dir $(STD_INCLUDE_DIR) $< $@
-
-build/entry.mb2: build/entry.obj build/main.obj std-core
-    $(RLD) raw $@ build/entry.obj build/main.obj $(BUILD_DIR)/std/std.core.ranlib
+build/mtvs.mb2: $(METAVERSE_OBJS) std-core
+    $(RLD) raw $@ $(METAVERSE_OBJS) $(BUILD_DIR)/std/std.core.ranlib
 
 build/grub.cfg: Makefile
     @mkdir -p build
-    printf 'set timeout=0\nset default=0\n\ninsmod part_gpt\ninsmod fat\ninsmod all_video\ninsmod multiboot2\n\nmenuentry "metaverse" {\n    multiboot2 /boot/entry.mb2\n}\n' > $@
+    printf 'set timeout=0\nset default=0\n\ninsmod part_gpt\ninsmod fat\ninsmod all_video\ninsmod multiboot2\n\nmenuentry "metaverse" {\n    multiboot2 /boot/mtvs.mb2\n}\n' > $@
 
 build/OVMF_VARS.4m.fd: $(OVMF_VARS_SRC)
     @mkdir -p build

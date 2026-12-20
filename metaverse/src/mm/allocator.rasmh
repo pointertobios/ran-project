@@ -1,0 +1,4 @@
+// metaverse mm.allocator 对外符号声明
+    .extern mtvs.mm.allocator.init
+    .extern mtvs.mm.allocator.allocate, mtvs.mm.allocator.aligned_allocate
+    .extern mtvs.mm.allocator.deallocate

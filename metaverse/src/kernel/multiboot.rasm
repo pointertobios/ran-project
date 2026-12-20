@@ -1,0 +1,48 @@
+// metaverse Multiboot2 information tag 查找
+//
+// find_tag：
+//   - 按 information 表头 total_size（上限 MB2_INFO_MAX = 32768）遍历 tag。
+//   - tag 按 8 字节对齐，并校验 size 与边界。
+//   - 返回首个类型匹配的 tag 指针；遇到 end tag、越界或 size 不足返回 0。
+
+    .include "../defs.rasmh"
+
+// ==== 查找 Multiboot2 information tag ====
+// rdi = information 表指针，esi = tag 类型 -> rax = tag 指针或 0
+    .export mtvs.kernel.multiboot.find_tag
+mtvs.kernel.multiboot.find_tag:
+    mov r8, rdi
+    mov eax, dword [r8]
+    test eax, eax
+    je short mtvs.kernel.multiboot.find_tag_none
+    cmp eax, MB2_INFO_MAX
+    jbe short mtvs.kernel.multiboot.find_tag_size_ok
+    mov eax, MB2_INFO_MAX
+mtvs.kernel.multiboot.find_tag_size_ok:
+    lea r9, [r8 + rax]
+    lea r8, [r8 + MB2_TAG_HEADER_SIZE]
+mtvs.kernel.multiboot.find_tag_loop:
+    lea rax, [r8 + MB2_TAG_HEADER_SIZE]
+    cmp rax, r9
+    ja short mtvs.kernel.multiboot.find_tag_none
+    mov eax, dword [r8]
+    mov ecx, dword [r8 + 4]
+    cmp ecx, MB2_TAG_HEADER_SIZE
+    jb short mtvs.kernel.multiboot.find_tag_none
+    lea rdx, [r8 + rcx]
+    cmp rdx, r9
+    ja short mtvs.kernel.multiboot.find_tag_none
+    test eax, eax
+    je short mtvs.kernel.multiboot.find_tag_none
+    cmp eax, esi
+    je short mtvs.kernel.multiboot.find_tag_found
+    add rdx, 7
+    and rdx, -8
+    mov r8, rdx
+    jmp short mtvs.kernel.multiboot.find_tag_loop
+mtvs.kernel.multiboot.find_tag_found:
+    mov rax, r8
+    ret
+mtvs.kernel.multiboot.find_tag_none:
+    xor eax, eax
+    ret

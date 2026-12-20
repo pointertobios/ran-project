@@ -1,0 +1,422 @@
+// metaverse 内核入口（Multiboot2 原始镜像）
+// 32 位保护模式入口负责建立栈、GDT、5 级页表和长模式环境。
+//
+// 镜像布局（加载地址 0x100000）：
+//   0x00  Multiboot2 头，8 字节对齐
+//   0x10  Address tag：header_addr = load_addr = 0x100000
+//         load_end_addr = 0 表示加载整个镜像，无 BSS
+//   0x28  Entry address tag：entry_addr = 0x100080
+//   0x38  Framebuffer tag：1920x1080x32
+//         tag 只含分辨率与深度，不含像素格式字段
+//   0x50  Information request tag：请求 mbi tag 1、2、3、6、8、15、16
+//   0x78  End tag
+//   0x80  mtvs.entry.start
+//
+// 启动约定：
+//   - 入口处 EAX = 0x36d76289，EBX 指向 Multiboot2 启动信息结构。
+//   - Information request tag 只声明期望获取的 tag，bootloader 不保证全部提供。
+//   - QEMU/OVMF 下 GRUB 的 32bpp framebuffer 为红/绿/蓝字段位置 16/8/0，
+//     即小端内存中的 BGR8/BGRX。
+//
+// 入口流程：
+//   1. start：设置 esp = stack_top 并关中断（栈由 .u8 res(4096) 预留），
+//      将 EAX 的 magic 与 EBX 的信息表物理地址写入高地址 mb2_boot_info_*。
+//   2. setup_gdt：装入 GDT（0x08 平坦 64 位代码段 L=1，0x10 平坦数据段），
+//      重载数据段寄存器。
+//   3. copy_mb2_info：按表头 total_size 将整张信息表复制到高地址
+//      mb2_info_copy（上限 MB2_INFO_MAX = 32768）。
+//   4. detect_cpu_features：用 CPUID 检测特性；LA57（CPUID.07H:ECX[16]）
+//      决定是否启用 5 级页表；汇总 CR0 保护位、CR4 与 EFER 特性位。
+//      CR4：PAE、按需 LA57、DE、PSE、MCE、PGE、OSFXSR、OSXMMEXCPT、
+//      FSGSBASE、SMEP、SMAP、UMIP、PKE、PKS。
+//      EFER：LME、SCE、NXE、FFXSR。
+//   5. 页表：
+//      - 高地址路径：pml4[256] -> pdpt_high[0] -> pd_high[0] 将物理 0–2MiB
+//        映射到 0xffff800000000000 起始的 2MiB 区域。
+//      - pd_high[1] 指向静态 pt_vmem，为 HIGH_DELTA + 2MiB 与
+//        HIGH_DELTA + 2MiB + 4KiB 两个元数据页预留 4KiB 映射。
+//      - 低地址路径仅为 32 位切换代码所在首个 4KiB 页建立临时映射。
+//      - pml5[0] 与 pml5[511] 均指向 pml4，4 级/5 级模式共用 pml4 及以下页表。
+//   6. enter_long_mode：设置 CR0/CR4/EFER，按 LA57 选择 CR3 顶层页表
+//      （pml5 或 pml4），开启分页后远跳转到 GDT_CODE64:low_trampoline，
+//      再跳转到高地址 entry64。
+//   7. entry64：将 rsp 切到 stack_top + HIGH_DELTA，复用同一块 4096B 栈；
+//      用 gdt_desc64 将 GDTR 基址切到高地址；按 CR4.LA57 选择顶层页表，
+//      清除 pml5[0] 或 pml4[0] 并重载 CR3 刷新 TLB，仅保留高地址 2MiB 初始映射；
+//      随后 rdi = mb2_info_copy、esi = 页表级数（4 或 5），调用
+//      mtvs.kernel.main.kmain，返回后死循环。
+//
+// 32 位兼容模式开启分页后仍以低 32 位线性地址取指，切换前必须保留单页低地址映射，
+// 进入高地址入口后立即移除。
+
+    .include "../defs.rasmh"
+    .extern mtvs.kernel.main.kmain
+
+alias GDT_CODE64 = 0x08
+alias GDT_DATA = 0x10
+
+// 32 位代码
+    .i386
+
+// 符号地址基址即镜像加载地址
+    .address IMAGE_BASE
+
+// ==== Multiboot2 头（偏移 0x00，8 字节对齐） ====
+mtvs.entry.mb2_header:
+    .u32 0xe85250d6  // magic
+    .u32 0  // architecture = i386 32 位保护模式
+    .u32 mtvs.entry.mb2_header_end - mtvs.entry.mb2_header  // header_length
+    .u32 0x100000000 - (0xe85250d6 + (mtvs.entry.mb2_header_end - mtvs.entry.mb2_header))  // checksum
+
+    .u16 2  // address tag：type
+    .u16 0  // address tag：flags（必需）
+    .u32 24  // address tag：size
+    .u32 mtvs.entry.mb2_header  // header_addr
+    .u32 IMAGE_BASE  // load_addr
+    .u32 0  // load_end_addr（0 表示加载整个镜像文件）
+    .u32 0  // bss_end_addr
+
+    .u16 3  // entry address tag：type
+    .u16 0  // entry address tag：flags（必需）
+    .u32 12  // entry address tag：size
+    .u32 mtvs.entry.start  // entry_addr
+
+    .u32 0  // 填充至 8 字节对齐
+
+    .u16 5  // framebuffer tag：type
+    .u16 0  // framebuffer tag：flags（必需）
+    .u32 20  // framebuffer tag：size
+    .u32 1920  // width
+    .u32 1080  // height
+    .u32 32  // depth（32 位/像素，对应 BGR8）
+    .u32 0  // 填充至 8 字节对齐
+
+    .u16 1  // information request tag：type
+    .u16 0  // information request tag：flags（必需）
+    .u32 36  // information request tag：size
+    .u32 1  // mbi tag：boot command line
+    .u32 2  // mbi tag：bootloader name
+    .u32 3  // mbi tag：modules
+    .u32 6  // mbi tag：memory map
+    .u32 8  // mbi tag：framebuffer info
+    .u32 15  // mbi tag：ACPI new RSDP
+    .u32 16  // mbi tag：networking info
+    .u32 0  // 填充至 8 字节对齐
+
+    .u16 0  // end tag：type = 0
+    .u16 0  // end tag：flags = 0
+    .u32 8  // end tag：size = 8
+mtvs.entry.mb2_header_end:
+
+// ==== 32 位入口 ====
+mtvs.entry.start:
+    mov esp, mtvs.entry.stack_top
+    cli
+    call mtvs.entry.save_mb2_header
+    call mtvs.entry.setup_gdt
+    call mtvs.entry.copy_mb2_info
+    call mtvs.entry.detect_cpu_features
+    jmp mtvs.entry.enter_long_mode
+
+// ==== 保存 Multiboot2 启动信息头 ====
+mtvs.entry.save_mb2_header:
+    mov [mtvs.entry.mb2_boot_info_magic - HIGH_DELTA], eax
+    mov [mtvs.entry.mb2_boot_info_phys - HIGH_DELTA], ebx
+    ret
+
+// ==== 设置低地址 GDT ====
+mtvs.entry.setup_gdt:
+    lgdt [mtvs.entry.gdt_desc]
+    mov eax, GDT_DATA
+    mov es, ax
+    mov ds, ax
+    mov fs, ax
+    mov gs, ax
+    mov ss, ax
+    ret
+
+// ==== 复制 Multiboot2 information 表到高地址缓冲区 ====
+mtvs.entry.copy_mb2_info:
+    mov esi, [mtvs.entry.mb2_boot_info_phys - HIGH_DELTA]
+    mov ecx, [esi]
+    cmp ecx, MB2_INFO_MAX
+    jbe short mtvs.entry.mb2_size_ok
+    mov ecx, MB2_INFO_MAX
+mtvs.entry.mb2_size_ok:
+    mov [mtvs.entry.mb2_boot_info_size - HIGH_DELTA], ecx
+    mov edi, mtvs.entry.mb2_info_copy - HIGH_DELTA
+    test ecx, ecx
+    je short mtvs.entry.mb2_copy_done
+mtvs.entry.mb2_copy_loop:
+    mov al, [esi]
+    mov [edi], al
+    inc esi
+    inc edi
+    dec ecx
+    jne short mtvs.entry.mb2_copy_loop
+mtvs.entry.mb2_copy_done:
+    ret
+
+// ==== 检测 CPU 特性 ====
+// 输出：EDI = CR4 特性位，ESI = CPUID 扩展 EDX 特性位
+mtvs.entry.detect_cpu_features:
+    // CPUID leaf 0：取最大基础叶号
+    xor eax, eax
+    cpuid
+    mov esi, eax
+
+    // CPUID leaf 1：保存 EDX 特性位
+    mov eax, 1
+    xor ecx, ecx
+    cpuid
+    mov ebp, edx
+
+    // CPUID leaf 7：保存 EBX/ECX 特性位（不支持时置零）
+    xor ebx, ebx
+    xor ecx, ecx
+    cmp esi, 7
+    jb short mtvs.entry.cpuid_no_leaf7
+    mov eax, 7
+    xor ecx, ecx
+    cpuid
+mtvs.entry.cpuid_no_leaf7:
+    // 计算需要开启的 CR4 特性位（PAE 必需，LA57 按 CPUID 支持情况开启）
+    mov edi, 0x20
+    test ecx, 0x10000  // LA57
+    je short mtvs.entry.cr4_no_la57
+    or edi, 0x1000
+mtvs.entry.cr4_no_la57:
+    test ebp, 0x00000004  // DE
+    je short mtvs.entry.cr4_no_de
+    or edi, 0x00000008
+mtvs.entry.cr4_no_de:
+    test ebp, 0x00000008  // PSE
+    je short mtvs.entry.cr4_no_pse
+    or edi, 0x00000010
+mtvs.entry.cr4_no_pse:
+    test ebp, 0x00000080  // MCE
+    je short mtvs.entry.cr4_no_mce
+    or edi, 0x00000040
+mtvs.entry.cr4_no_mce:
+    test ebp, 0x00002000  // PGE
+    je short mtvs.entry.cr4_no_pge
+    or edi, 0x00000080
+mtvs.entry.cr4_no_pge:
+    test ebp, 0x01000000  // FXSR
+    je short mtvs.entry.cr4_no_fxsr
+    or edi, 0x00000200
+mtvs.entry.cr4_no_fxsr:
+    test ebp, 0x02000000  // SSE
+    je short mtvs.entry.cr4_no_sse
+    or edi, 0x00000400
+mtvs.entry.cr4_no_sse:
+    test ebx, 0x00000001  // FSGSBASE
+    je short mtvs.entry.cr4_no_fsgsbase
+    or edi, 0x00010000
+mtvs.entry.cr4_no_fsgsbase:
+    test ebx, 0x00000080  // SMEP
+    je short mtvs.entry.cr4_no_smep
+    or edi, 0x00100000
+mtvs.entry.cr4_no_smep:
+    test ebx, 0x00100000  // SMAP
+    je short mtvs.entry.cr4_no_smap
+    or edi, 0x00200000
+mtvs.entry.cr4_no_smap:
+    test ecx, 0x00000004  // UMIP
+    je short mtvs.entry.cr4_no_umip
+    or edi, 0x00000800
+mtvs.entry.cr4_no_umip:
+    test ecx, 0x00000008  // PKU
+    je short mtvs.entry.cr4_no_pke
+    or edi, 0x00400000
+mtvs.entry.cr4_no_pke:
+    test ecx, 0x80000000  // PKS
+    je short mtvs.entry.cr4_no_pks
+    or edi, 0x01000000
+mtvs.entry.cr4_no_pks:
+
+    // CPUID 扩展叶：保存 EDX 特性位
+    mov eax, 0x80000000
+    cpuid
+    xor esi, esi
+    cmp eax, 0x80000001
+    jb short mtvs.entry.cpuid_no_ext
+    mov eax, 0x80000001
+    xor ecx, ecx
+    cpuid
+    mov esi, edx
+mtvs.entry.cpuid_no_ext:
+    ret
+
+// ==== 进入长模式 ====
+// 输入：EDI = CR4 特性位，ESI = CPUID 扩展 EDX 特性位
+mtvs.entry.enter_long_mode:
+    // CR0：清除分页/缓存禁用/TS/EM，开启必需保护位
+    mov eax, cr0
+    and eax, 0x1ffffff3
+    or eax, 0x00050033
+    mov cr0, eax
+
+    // CR4：开启 PAE、LA57 及当前 CPU 支持的特性
+    mov eax, cr4
+    or eax, edi
+    mov cr4, eax
+
+    // 按 CPUID 支持情况选择顶层页表：支持 LA57 使用 mtvs.entry.pml5，否则使用 mtvs.entry.pml4
+    test edi, 0x1000
+    je short mtvs.entry.cr3_use_pml4
+    mov eax, mtvs.entry.pml5
+    jmp short mtvs.entry.cr3_set
+mtvs.entry.cr3_use_pml4:
+    mov eax, mtvs.entry.pml4
+mtvs.entry.cr3_set:
+    mov cr3, eax
+
+    // EFER：开启 LME 及当前 CPU 支持的长模式特性
+    mov ecx, 0xc0000080
+    rdmsr
+    or eax, 0x00000100  // LME
+    test esi, 0x00000800  // SYSCALL/SYSRET
+    je short mtvs.entry.efer_no_sce
+    or eax, 0x00000001  // SCE
+mtvs.entry.efer_no_sce:
+    test esi, 0x00100000  // NX
+    je short mtvs.entry.efer_no_nxe
+    or eax, 0x00000800  // NXE
+mtvs.entry.efer_no_nxe:
+    test esi, 0x02000000  // FFXSR
+    je short mtvs.entry.efer_no_ffxsr
+    or eax, 0x00004000  // FFXSR
+mtvs.entry.efer_no_ffxsr:
+    wrmsr
+
+    // 开启分页，进入兼容模式
+    mov eax, cr0
+    or eax, 0x80000000  // PG
+    mov cr0, eax
+
+    // 远跳转切换到 64 位代码段
+    jmp far GDT_CODE64:mtvs.entry.low_trampoline
+
+// 64 位代码
+    .amd64
+
+// ==== 64 位低地址跳板：跳转到高地址入口 ====
+mtvs.entry.low_trampoline:
+    movabs rax, mtvs.entry.entry64
+    jmp rax
+
+// ==== GDT：平坦模型 + 64 位代码段 ====
+    .align 8
+mtvs.entry.gdt:
+    .u64 0  // 0x00 null
+    .u64 0x00af9a000000ffff  // 0x08 64 位代码段（L=1）
+    .u64 0x00cf92000000ffff  // 0x10 平坦数据段
+mtvs.entry.gdt_end:
+mtvs.entry.gdt_desc:
+    .u16 mtvs.entry.gdt_end - mtvs.entry.gdt - 1
+    .u32 mtvs.entry.gdt
+
+// 高地址 GDT 描述符（64 位模式）
+mtvs.entry.gdt_desc64:
+    .u16 mtvs.entry.gdt_end - mtvs.entry.gdt - 1
+    .u64 mtvs.entry.gdt + HIGH_DELTA
+
+// ==== 低地址栈空间 ====
+    .align 16
+mtvs.entry.stack_bottom:
+    .u8 res(4096)
+mtvs.entry.stack_top:
+
+// ==== 5 级页表：高地址映射物理 0–2MiB，另含切换用低地址单页映射 ====
+    .align 4096
+    .export mtvs.entry.pml5
+mtvs.entry.pml5:
+    .u64 mtvs.entry.pml4 + 0x3  // PML5[0]：临时低地址路径
+    .u64 res(510)
+    .u64 mtvs.entry.pml4 + 0x3  // PML5[511]：高地址路径
+
+    .export mtvs.entry.pml4
+mtvs.entry.pml4:
+    .u64 mtvs.entry.pdpt_low + 0x3  // PML4[0]：临时低地址路径
+    .u64 res(255)
+    .u64 mtvs.entry.pdpt_high + 0x3  // PML4[256]：高地址路径
+    .u64 res(255)
+
+mtvs.entry.pdpt_low:
+    .u64 mtvs.entry.pd_low + 0x3  // PDPT[0]
+    .u64 res(511)
+
+mtvs.entry.pd_low:
+    .u64 mtvs.entry.pt_low + 0x3  // PD[0] -> PT
+    .u64 res(511)
+
+mtvs.entry.pt_low:
+    .u64 res(256)
+    .u64 0x100000 + 0x3  // 低地址首个 4KiB 页（虚拟 0x100000）
+    .u64 res(255)
+
+mtvs.entry.pdpt_high:
+    .u64 mtvs.entry.pd_high + 0x3  // PDPT[0]
+    .u64 res(511)
+
+mtvs.entry.pd_high:
+    .u64 0x83  // 2MiB 页，物理地址 0，P|RW|PS
+    .u64 mtvs.entry.pt_vmem + 0x3  // PD[1] -> vmem 元数据页页表
+    .u64 res(510)
+
+// vmem 元数据页页表
+    .align 4096
+    .export mtvs.entry.pt_vmem
+mtvs.entry.pt_vmem:
+    .u64 res(512)
+
+// 将后续符号地址平移到高 canonical 区域
+    .address + HIGH_DELTA
+
+// ==== 高地址 64 位入口 ====
+mtvs.entry.entry64:
+    movabs rax, mtvs.entry.stack_top + HIGH_DELTA
+    mov rsp, rax
+
+    // GDT 切换到高地址基址
+    movabs rbx, mtvs.entry.gdt_desc64 + HIGH_DELTA
+    lgdt [rbx]
+
+    // 根据 CR4.LA57 选择顶层页表，清除临时低地址映射并刷新 TLB
+    mov rax, cr4
+    test eax, 0x1000  // LA57
+    je short mtvs.entry.entry64_use_pml4
+    movabs rbx, mtvs.entry.pml5 + HIGH_DELTA
+    xor eax, eax
+    mov [rbx], rax
+    movabs rax, mtvs.entry.pml5
+    mov cr3, rax
+    mov esi, 5
+    jmp short mtvs.entry.entry64_call_main
+mtvs.entry.entry64_use_pml4:
+    movabs rbx, mtvs.entry.pml4 + HIGH_DELTA
+    xor eax, eax
+    mov [rbx], rax
+    movabs rax, mtvs.entry.pml4
+    mov cr3, rax
+    mov esi, 4
+mtvs.entry.entry64_call_main:
+    movabs rdi, mtvs.entry.mb2_info_copy
+    call mtvs.kernel.main.kmain
+mtvs.entry.entry64_halt:
+    jmp short mtvs.entry.entry64_halt
+
+// ==== 64 位启动信息保存区：32 位入口写入，64 位内核使用 ====
+    .align 16
+mtvs.entry.mb2_boot_info_magic:
+    .u32 0  // EAX：Multiboot2 bootloader magic
+mtvs.entry.mb2_boot_info_size:
+    .u32 0  // 复制的 information 表字节数
+mtvs.entry.mb2_boot_info_phys:
+    .u32 0  // EBX：information 表原物理地址
+    .u32 0  // 保留，保持 16 字节对齐
+mtvs.entry.mb2_boot_info_ptr:
+    .u64 mtvs.entry.mb2_info_copy  // 高地址副本指针
+mtvs.entry.mb2_info_copy:
+    .u8 res(MB2_INFO_MAX)
