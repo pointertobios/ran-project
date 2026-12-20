@@ -27,14 +27,18 @@ run: install
     qemu-system-x86_64 -name metaverse -machine q35 -cpu host -accel kvm -m 1G -smp 1 -net none -drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) -drive if=pflash,format=raw,file=build/OVMF_VARS.4m.fd -drive file=build/disk.img,format=raw,if=virtio -s
 
 clean:
-    rm -f build/entry.obj build/entry.mb2
+    rm -f build/entry.obj build/main.obj build/entry.mb2
 
-build/entry.obj: src/entry.rasm
+build/entry.obj: src/entry.rasm src/defs.rasmh
     @mkdir -p build
     $(RASM) --include-dir $(STD_INCLUDE_DIR) $< $@
 
-build/entry.mb2: build/entry.obj std-core
-    $(RLD) raw $@ $< $(BUILD_DIR)/std/std.core.ranlib
+build/main.obj: src/main.rasm src/defs.rasmh
+    @mkdir -p build
+    $(RASM) --include-dir $(STD_INCLUDE_DIR) $< $@
+
+build/entry.mb2: build/entry.obj build/main.obj std-core
+    $(RLD) raw $@ build/entry.obj build/main.obj $(BUILD_DIR)/std/std.core.ranlib
 
 build/grub.cfg: Makefile
     @mkdir -p build

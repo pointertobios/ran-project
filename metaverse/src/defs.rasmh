@@ -1,0 +1,18 @@
+// metaverse 共享地址与 Multiboot2 信息常量
+
+alias IMAGE_BASE = 0x100000
+alias HIGH_DELTA = 0xffff800000000000
+alias MB2_INFO_MAX = 32768
+
+alias MB2_TAG_END = 0
+alias MB2_TAG_FRAMEBUFFER = 8
+alias MB2_TAG_HEADER_SIZE = 8
+
+alias MB2_FB_ADDR = 8
+alias MB2_FB_PITCH = 16
+alias MB2_FB_WIDTH = 20
+alias MB2_FB_HEIGHT = 24
+alias MB2_FB_BPP = 28
+alias MB2_FB_TYPE = 29
+alias MB2_FB_TYPE_RGB = 1
+alias MB2_FB_TAG_SIZE = 32

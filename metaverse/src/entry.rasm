@@ -1,11 +1,12 @@
 // metaverse 内核入口（Multiboot2 原始镜像）
 // 32 位保护模式入口负责建立栈、GDT、5 级页表和长模式环境。
 
-alias IMAGE_BASE = 0x100000
-alias HIGH_DELTA = 0xffff800000000000
+    .include "defs.rasmh"
+
 alias GDT_CODE64 = 0x08
 alias GDT_DATA = 0x10
-alias MB2_INFO_MAX = 32768
+
+    .extern kmain
 
 // 32 位代码
     .i386
@@ -67,6 +68,7 @@ _start:
     call save_mb2_header
     call setup_gdt
     call copy_mb2_info
+    call init_page_tables
     call detect_cpu_features
     jmp enter_long_mode
 
@@ -107,6 +109,23 @@ mb2_copy_loop:
     dec ecx
     jne short mb2_copy_loop
 mb2_copy_done:
+    ret
+
+// ==== 初始化物理 0–4GiB 直接映射页表 ====
+init_page_tables:
+    mov edi, pd_high0
+    xor eax, eax
+    mov ecx, 2048
+init_pt_loop:
+    mov edx, eax
+    shl edx, 21
+    or edx, 0x83
+    mov [edi], edx
+    mov dword [edi + 4], 0
+    add edi, 8
+    inc eax
+    dec ecx
+    jne short init_pt_loop
     ret
 
 // ==== 检测 CPU 特性 ====
@@ -280,7 +299,7 @@ stack_bottom:
     .u8 res(4096)
 stack_top:
 
-// ==== 5 级页表：高地址映射物理 0–2MiB，另含切换用低地址单页映射 ====
+// ==== 5 级页表：高地址映射物理 0–4GiB，另含切换用低地址单页映射 ====
     .align 4096
 pml5:
     .u64 pml4 + 0x3  // PML5[0]：临时低地址路径
@@ -307,12 +326,23 @@ pt_low:
     .u64 res(255)
 
 pdpt_high:
-    .u64 pd_high + 0x3  // PDPT[0]
-    .u64 res(511)
+    .u64 pd_high0 + 0x3  // PDPT[0]
+    .u64 pd_high1 + 0x3  // PDPT[1]
+    .u64 pd_high2 + 0x3  // PDPT[2]
+    .u64 pd_high3 + 0x3  // PDPT[3]
+    .u64 res(508)
 
-pd_high:
-    .u64 0x83  // 2MiB 页，物理地址 0，P|RW|PS
-    .u64 res(511)
+pd_high0:
+    .u64 res(512)
+
+pd_high1:
+    .u64 res(512)
+
+pd_high2:
+    .u64 res(512)
+
+pd_high3:
+    .u64 res(512)
 
 // 将后续符号地址平移到高 canonical 区域
     .address + HIGH_DELTA
@@ -335,7 +365,7 @@ entry64:
     mov [rbx], rax
     movabs rax, pml5
     mov cr3, rax
-    jmp short long_mode_loop
+    jmp short entry64_call_main
 entry64_use_pml4:
     movabs rbx, pml4 + HIGH_DELTA
     xor eax, eax
@@ -343,8 +373,11 @@ entry64_use_pml4:
     movabs rax, pml4
     mov cr3, rax
 
-long_mode_loop:
-    jmp short long_mode_loop
+entry64_call_main:
+    movabs rdi, mb2_info_copy
+    call kmain
+entry64_halt:
+    jmp short entry64_halt
 
 // ==== 64 位启动信息保存区：32 位入口写入，64 位内核使用 ====
     .align 16
