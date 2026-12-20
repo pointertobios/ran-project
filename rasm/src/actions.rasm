@@ -801,7 +801,12 @@ alg_emit:
     call emit_byte
     mov rax, 0x1
     call emit_byte
-    mov qword [0x610040], 0x2
+    mov rax, 0x2
+    test r14, r14
+    je short alg_modrm
+    mov rax, 0x3
+alg_modrm:
+    mov [0x610040], rax
     mov qword [0x610048], 0x0
     mov rdi, 0x610180
     call emit_mem_operand
@@ -823,6 +828,16 @@ amsr_emit:
     je short amsr_out
     mov rax, 0x30
 amsr_out:
+    call emit_byte
+    ret
+
+    .export act_iret
+act_iret: // 编码 iretq（REX.W + CF）
+    cmp qword [0x610168], 0x0
+    jne die
+    mov rax, 0x48
+    call emit_byte
+    mov rax, 0xcf
     call emit_byte
     ret
 
