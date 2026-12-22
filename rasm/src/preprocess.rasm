@@ -6,7 +6,7 @@
     .include "std/mem/compare.rasmh"
     .include "std/text.rasmh"
 
-    .extern die, dyn_init, dyn_reserve
+    .extern die, dyn_init, dyn_reserve, sym_ident_start, sym_ident_scan
 
     .export preprocess
 preprocess: // 初始化预处理状态并展开主源码
@@ -145,6 +145,8 @@ pp_not_slash:
     mov r12, r15
     jmp pp_copy_line
 pp_not_digit:
+    mov rdi, r12
+    mov rsi, r13
     call pp_is_ident_start
     test rax, rax
     je pp_copy_char
@@ -365,55 +367,10 @@ pp_scope_leave:
     ret
 // 扫描标识符 [rdi,rsi)，返回结束指针 rax
 pp_scan_ident:
-    mov rax, rdi
-psi_loop:
-    cmp rax, rsi
-    jae short psi_done
-    movzx rcx, byte [rax]
-    cmp cl, 0x30
-    jb short psi_chk_letter
-    cmp cl, 0x39
-    jbe short psi_inc
-psi_chk_letter:
-    cmp cl, 0x41
-    jb short psi_chk_us
-    cmp cl, 0x5a
-    jbe short psi_inc
-    cmp cl, 0x61
-    jb short psi_chk_us
-    cmp cl, 0x7a
-    jbe short psi_inc
-psi_chk_us:
-    cmp cl, 0x5f
-    je short psi_inc
-    cmp cl, 0x2e
-    je short psi_inc
-    jmp short psi_done
-psi_inc:
-    inc rax
-    jmp short psi_loop
-psi_done:
-    ret
-// 判断 al 是否为标识符首字符（字母、下划线或点）
+    jmp sym_ident_scan
+// 判断 [rdi,rsi) 是否为标识符首字符
 pp_is_ident_start:
-    cmp al, 0x41
-    jb short ppis_chk_us
-    cmp al, 0x5a
-    jbe short ppis_yes
-    cmp al, 0x61
-    jb short ppis_chk_us
-    cmp al, 0x7a
-    jbe short ppis_yes
-ppis_chk_us:
-    cmp al, 0x5f
-    je short ppis_yes
-    cmp al, 0x2e
-    je short ppis_yes
-    xor rax, rax
-    ret
-ppis_yes:
-    mov rax, 0x1
-    ret
+    jmp sym_ident_start
 // 将从 rdi 开始的 rcx 字节复制到预处理输出末尾 r14，必要时扩容
 pp_copy_bytes:
 {
@@ -552,7 +509,8 @@ pta_ws2:
     jae die
 // 解析宏名标识符并记录起止范围
 pta_name:
-    movzx eax, byte [r12]
+    mov rdi, r12
+    mov rsi, r13
     call pp_is_ident_start
     test rax, rax
     je die

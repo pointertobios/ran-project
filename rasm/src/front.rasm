@@ -5,7 +5,7 @@
     .include "std/parse.rasmh"
     .include "std/text.rasmh"
 
-    .extern die, lookup_reg, char_class, lex_trans, punct_kind, digit_val
+    .extern die, lookup_reg, char_class, lex_trans, punct_kind, digit_val, u_invisible_tab, u_digit_tab
     .extern dyn_init, dyn_reserve
 
     .export lex_init
@@ -76,6 +76,10 @@ lex_have_class:
     je lex_act_string_start
     cmp r11, 0x10
     je lex_act_raw_start
+    cmp r11, 0x11
+    je lex_act_utf8_start
+    cmp r11, 0x12
+    je lex_act_utf8_cont
     jmp die
 // 普通字符：消费并保持当前状态
 lex_act_cont:
@@ -1127,3 +1131,277 @@ edp_pos:
 
 front_rstr_kw:
     .str ".rstr"
+
+    .export sym_utf8_decode
+sym_utf8_decode: // rdi=ptr, rsi=end -> rax=结束指针, rdx=码点；非法返回 rax=0
+    cmp rdi, rsi
+    jae sud_fail
+    movzx eax, byte [rdi]
+    cmp al, 0x80
+    jb sud_ascii
+    cmp al, 0xc2
+    jb sud_fail
+    cmp al, 0xdf
+    jbe sud_two
+    cmp al, 0xe0
+    jb sud_fail
+    cmp al, 0xef
+    jbe sud_three
+    cmp al, 0xf0
+    jb sud_fail
+    cmp al, 0xf4
+    jbe sud_four
+sud_fail:
+    xor eax, eax
+    xor edx, edx
+    ret
+sud_ascii:
+    movzx edx, byte [rdi]
+    lea rax, [rdi + 1]
+    ret
+sud_two:
+    lea rcx, [rdi + 2]
+    cmp rcx, rsi
+    ja sud_fail
+    movzx edx, byte [rdi + 1]
+    cmp dl, 0x80
+    jb sud_fail
+    cmp dl, 0xbf
+    ja sud_fail
+    and eax, 0x1f
+    shl eax, 6
+    and edx, 0x3f
+    or eax, edx
+    mov rdx, rax
+    mov rax, rcx
+    ret
+sud_three:
+    lea rcx, [rdi + 3]
+    cmp rcx, rsi
+    ja sud_fail
+    movzx edx, byte [rdi + 1]
+    cmp dl, 0x80
+    jb sud_fail
+    cmp dl, 0xbf
+    ja sud_fail
+    cmp al, 0xe0
+    jne sud_three_ed
+    cmp dl, 0xa0
+    jb sud_fail
+    jmp sud_three_b1ok
+sud_three_ed:
+    cmp al, 0xed
+    jne sud_three_b1ok
+    cmp dl, 0x9f
+    ja sud_fail
+sud_three_b1ok:
+    and eax, 0x0f
+    shl eax, 12
+    and edx, 0x3f
+    shl edx, 6
+    or eax, edx
+    movzx edx, byte [rdi + 2]
+    cmp dl, 0x80
+    jb sud_fail
+    cmp dl, 0xbf
+    ja sud_fail
+    and edx, 0x3f
+    or eax, edx
+    mov rdx, rax
+    mov rax, rcx
+    ret
+sud_four:
+    lea rcx, [rdi + 4]
+    cmp rcx, rsi
+    ja sud_fail
+    movzx edx, byte [rdi + 1]
+    cmp dl, 0x80
+    jb sud_fail
+    cmp dl, 0xbf
+    ja sud_fail
+    cmp al, 0xf0
+    jne sud_four_f4
+    cmp dl, 0x90
+    jb sud_fail
+    jmp sud_four_b1ok
+sud_four_f4:
+    cmp al, 0xf4
+    jne sud_four_b1ok
+    cmp dl, 0x8f
+    ja sud_fail
+sud_four_b1ok:
+    and eax, 0x07
+    shl eax, 18
+    and edx, 0x3f
+    shl edx, 12
+    or eax, edx
+    movzx edx, byte [rdi + 2]
+    cmp dl, 0x80
+    jb sud_fail
+    cmp dl, 0xbf
+    ja sud_fail
+    and edx, 0x3f
+    shl edx, 6
+    or eax, edx
+    movzx edx, byte [rdi + 3]
+    cmp dl, 0x80
+    jb sud_fail
+    cmp dl, 0xbf
+    ja sud_fail
+    and edx, 0x3f
+    or eax, edx
+    mov rdx, rax
+    mov rax, rcx
+    ret
+
+    .export sym_utf8_visible
+sym_utf8_visible: // rdi=码点 -> rax=1 可见 / 0 不可见
+    mov rax, rdi
+    and eax, 0xffff
+    cmp eax, 0xfffe
+    jae suv_no
+    lea rcx, [rel u_invisible_tab]
+suv_loop:
+    mov eax, [rcx]
+    cmp eax, 0xffffffff
+    je suv_yes
+    mov edx, [rcx + 4]
+    cmp rdi, rax
+    jb suv_next
+    cmp rdi, rdx
+    ja suv_next
+    jmp suv_no
+suv_next:
+    add rcx, 8
+    jmp suv_loop
+suv_yes:
+    mov eax, 1
+    ret
+suv_no:
+    xor eax, eax
+    ret
+
+    .export sym_utf8_digit
+sym_utf8_digit: // rdi=码点 -> rax=1 为 Unicode 十进制数字 / 0
+    lea rcx, [rel u_digit_tab]
+sudg_loop:
+    mov eax, [rcx]
+    cmp eax, 0xffffffff
+    je sudg_no
+    mov edx, [rcx + 4]
+    cmp rdi, rax
+    jb sudg_next
+    cmp rdi, rdx
+    ja sudg_next
+    mov eax, 1
+    ret
+sudg_next:
+    add rcx, 8
+    jmp sudg_loop
+sudg_no:
+    xor eax, eax
+    ret
+
+    .export sym_ident_start
+sym_ident_start: // rdi=ptr, rsi=end -> rax=1/0
+    cmp rdi, rsi
+    jae sis_no
+    movzx eax, byte [rdi]
+    cmp al, 0x80
+    jae sis_utf8
+    lea rcx, [rel char_class]
+    movzx eax, byte [rcx + rax]
+    cmp al, 0x04
+    je sis_yes
+    cmp al, 0x07
+    jb sis_no
+    cmp al, 0x0a
+    jbe sis_yes
+    jmp sis_no
+sis_utf8:
+    call sym_utf8_decode
+    test rax, rax
+    je sis_no
+    mov rdi, rdx
+    call sym_utf8_visible
+    test rax, rax
+    je sis_no
+    call sym_utf8_digit
+    test rax, rax
+    jne sis_no
+sis_yes:
+    mov eax, 1
+    ret
+sis_no:
+    xor eax, eax
+    ret
+
+    .export sym_ident_scan
+sym_ident_scan: // rdi=ptr, rsi=end -> rax=结束指针
+    mov r8, rdi
+    mov r9, rsi
+sisn_loop:
+    cmp r8, r9
+    jae sisn_done
+    movzx eax, byte [r8]
+    cmp al, 0x80
+    jae sisn_utf8
+    lea rcx, [rel char_class]
+    movzx eax, byte [rcx + rax]
+    cmp al, 0x04
+    jb sisn_done
+    cmp al, 0x0a
+    ja sisn_done
+    inc r8
+    jmp sisn_loop
+sisn_utf8:
+    mov rdi, r8
+    mov rsi, r9
+    call sym_utf8_decode
+    test rax, rax
+    je sisn_done
+    mov r10, rax
+    mov rdi, rdx
+    call sym_utf8_visible
+    test rax, rax
+    je sisn_done
+    mov r8, r10
+    jmp sisn_loop
+sisn_done:
+    mov rax, r8
+    ret
+
+// UTF-8 符号字符起始：校验可见且首字符非数字
+lex_act_utf8_start:
+    mov rdi, r9
+    mov rsi, r10
+    call sym_utf8_decode
+    test rax, rax
+    je die
+    mov [0x610360], rax
+    mov [0x610368], rdx
+    mov rdi, rdx
+    call sym_utf8_visible
+    test rax, rax
+    je die
+    mov rdi, [0x610368]
+    call sym_utf8_digit
+    test rax, rax
+    jne die
+    mov [0x610358], r9
+    mov r9, [0x610360]
+    jmp lex_loop
+// UTF-8 符号续字符：校验可见
+lex_act_utf8_cont:
+    mov rdi, r9
+    mov rsi, r10
+    call sym_utf8_decode
+    test rax, rax
+    je die
+    mov [0x610360], rax
+    mov rdi, rdx
+    call sym_utf8_visible
+    test rax, rax
+    je die
+    mov r9, [0x610360]
+    jmp lex_loop
