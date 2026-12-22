@@ -36,6 +36,7 @@ alias INPATH = 0x610170          // 输入源文件路径
 alias INPATH_LEN = 0x610178      // 输入源文件路径长度
 alias INCDIR_COUNT = 0x610440    // --include-dir 路径数量
 alias CUR_ARG_LEN = 0x610850     // 当前命令行参数长度
+alias LOCK_FLAG = 0x610390      // 当前语句的 lock 前缀标志
 
 
 // ==== token / 操作数结构字段 ====

@@ -936,6 +936,8 @@ act_alu: // 编码 add/or/adc/sbb/and/sub/xor
     je alu_op1_mem
     jmp die
 alu_op1_reg:
+    cmp qword [LOCK_FLAG], 0
+    jne die
     mov rax, [r13]
     cmp rax, 0x1
     je alu_reg_reg
@@ -1051,6 +1053,7 @@ alu_mem_reg:
     cmp rax, r14
     jne die
 alu_mr_szok:
+    call emit_lock_prefix
     mov rdi, r12
     call emit_mem_prefix
     mov rdi, r14
@@ -1256,6 +1259,7 @@ alu_mi_size_ok:
     call fits_s8
     test rax, rax
     je alu_mi_full
+    call emit_lock_prefix
     mov rdi, r12
     call emit_mem_prefix
     mov rdi, r14
@@ -1282,6 +1286,7 @@ alu_mi8_w0:
     call emit_imm_or_fix
     jmp alu_done
 alu_mi_byte:
+    call emit_lock_prefix
     mov rdi, r12
     call emit_mem_prefix
     xor rdi, rdi
@@ -1302,6 +1307,7 @@ alu_mi_byte:
     call emit_imm_or_fix
     jmp alu_done
 alu_mi_full:
+    call emit_lock_prefix
     mov rdi, r12
     call emit_mem_prefix
     mov rdi, r14
@@ -1358,6 +1364,11 @@ one_encode:
     je short one_dst_ok
     jmp die
 one_dst_ok:
+    cmp qword [r12], 0x1
+    jne short one_lock_mem_chk
+    cmp qword [LOCK_FLAG], 0
+    jne die
+one_lock_mem_chk:
     mov r14, [r12 + 0x8]
     cmp r14, 0x1
     je short one_size_ok
@@ -1394,6 +1405,7 @@ one_no_i386_short:
     mov rax, [r12]
     cmp rax, 0x3
     jne short one_no_mem_prefix
+    call emit_lock_prefix
     mov rdi, r12
     call emit_mem_prefix
 one_no_mem_prefix:
@@ -1850,6 +1862,293 @@ imul3_emit:
     jmp alu_done
 
 alu_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+emit_lock_prefix:
+    cmp qword [LOCK_FLAG], 0
+    je short elp_done
+    mov rax, 0xf0
+    call emit_byte
+elp_done:
+    ret
+
+    .export act_xchg
+act_xchg:
+    call parse_two_operands
+    cmp qword [0x610180], 0x1
+    je short ax_op1_reg
+    cmp qword [0x610180], 0x3
+    jne die
+    cmp qword [0x610200], 0x1
+    jne die
+    mov rdi, 0x610180
+    mov rsi, 0x610200
+    xor edx, edx
+    jmp encode_atomic_rm_reg
+ax_op1_reg:
+    cmp qword [0x610200], 0x1
+    je short ax_both_reg
+    cmp qword [0x610200], 0x3
+    jne die
+    mov rdi, 0x610200
+    mov rsi, 0x610180
+    xor edx, edx
+    jmp encode_atomic_rm_reg
+ax_both_reg:
+    mov rdi, 0x610180
+    mov rsi, 0x610200
+    xor edx, edx
+    jmp encode_atomic_rm_reg
+
+    .export act_xadd
+act_xadd:
+    call parse_two_operands
+    cmp qword [0x610200], 0x1
+    jne die
+    mov rax, [0x610180]
+    cmp rax, 0x1
+    je short axa_dst_ok
+    cmp rax, 0x3
+    jne die
+axa_dst_ok:
+    mov rdi, 0x610180
+    mov rsi, 0x610200
+    mov rdx, 1
+    jmp encode_atomic_rm_reg
+
+    .export act_cmpxchg
+act_cmpxchg:
+    call parse_two_operands
+    cmp qword [0x610200], 0x1
+    jne die
+    mov rax, [0x610180]
+    cmp rax, 0x1
+    je short axc_dst_ok
+    cmp rax, 0x3
+    jne die
+axc_dst_ok:
+    mov rdi, 0x610180
+    mov rsi, 0x610200
+    mov rdx, 2
+    jmp encode_atomic_rm_reg
+
+    .export act_cmpxchgxb
+act_cmpxchgxb:
+    push rbp
+    mov rdi, 0x610180
+    call parse_operand
+    cmp qword [0x610180], 0x3
+    jne die
+    mov rbp, [0x610180 + 0x8]
+    test r14, r14
+    jne cmpxb_16
+    test rbp, rbp
+    je short cmpxb_8_ok
+    cmp rbp, 0x8
+    jne die
+cmpxb_8_ok:
+    mov rdi, 0x610180
+    call emit_lock_prefix
+    mov rdi, 0x610180
+    call emit_mem_prefix
+    xor rdi, rdi
+    mov rsi, 0x1
+    mov rdx, 0x610180
+    xor rcx, rcx
+    call emit_rex_mem
+    mov rax, 0x0f
+    call emit_byte
+    mov rax, 0xc7
+    call emit_byte
+    mov qword [0x610040], 0x1
+    mov qword [0x610048], 0x0
+    mov rdi, 0x610180
+    call emit_mem_operand
+    pop rbp
+    ret
+cmpxb_16:
+    cmp qword [0x610168], 0x0
+    jne die
+    test rbp, rbp
+    jne die
+    mov rdi, 0x610180
+    call emit_lock_prefix
+    mov rdi, 0x610180
+    call emit_mem_prefix
+    mov rdi, 0x1
+    mov rsi, 0x1
+    mov rdx, 0x610180
+    xor rcx, rcx
+    call emit_rex_mem
+    mov rax, 0x0f
+    call emit_byte
+    mov rax, 0xc7
+    call emit_byte
+    mov qword [0x610040], 0x1
+    mov qword [0x610048], 0x0
+    mov rdi, 0x610180
+    call emit_mem_operand
+    pop rbp
+    ret
+
+    .export act_fence
+act_fence:
+    mov rax, [0x610300]
+    cmp rax, 0x1
+    je short afence_emit
+    cmp rax, 0x0
+    jne die
+afence_emit:
+    mov rax, 0x0f
+    call emit_byte
+    mov rax, 0xae
+    call emit_byte
+    mov rax, 0xf0
+    cmp r14, 0
+    je short afence_out
+    mov rax, 0xe8
+    cmp r14, 1
+    je short afence_out
+    mov rax, 0xf8
+afence_out:
+    call emit_byte
+    ret
+
+encode_atomic_rm_reg:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    cmp qword [r13], 0x1
+    jne die
+    mov rbx, [r13 + 0x8]
+    cmp rbx, 0x1
+    je short ear_size_ok
+    cmp rbx, 0x2
+    je short ear_size_ok
+    cmp rbx, 0x4
+    je short ear_size_ok
+    cmp rbx, 0x8
+    je short ear_size_ok
+    jmp die
+ear_size_ok:
+    mov rax, [r12]
+    cmp rax, 0x1
+    je short ear_rm_reg
+    cmp rax, 0x3
+    jne die
+    mov rax, [r12 + 0x8]
+    test rax, rax
+    je short ear_rm_ok
+    cmp rax, rbx
+    jne die
+    jmp short ear_rm_ok
+ear_rm_reg:
+    mov rax, [r12 + 0x8]
+    cmp rax, rbx
+    jne die
+ear_rm_ok:
+    cmp qword [LOCK_FLAG], 0
+    je short ear_nolock
+    cmp qword [r12], 0x3
+    jne die
+ear_nolock:
+    call emit_lock_prefix
+    cmp qword [r12], 0x3
+    jne short ear_no_memp
+    mov rdi, r12
+    call emit_mem_prefix
+ear_no_memp:
+    mov rdi, rbx
+    call emit_prefix66_if_word
+    xor r15, r15
+    cmp rbx, 0x1
+    jne short ear_force_done
+    mov rdi, [r13 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+    test r15, r15
+    jne short ear_force_done
+    cmp qword [r12], 0x1
+    jne short ear_force_done
+    mov rdi, [r12 + 0x10]
+    call reg_need_force8
+    mov r15, rax
+ear_force_done:
+    xor rdi, rdi
+    cmp rbx, 0x8
+    jne short ear_w0
+    mov rdi, 0x1
+ear_w0:
+    cmp qword [r12], 0x3
+    je short ear_mem_rex
+    mov rsi, [r13 + 0x10]
+    mov rdx, 0x10
+    mov rcx, [r12 + 0x10]
+    mov r8, r15
+    call emit_rex
+    jmp short ear_rex_done
+ear_mem_rex:
+    mov rsi, [r13 + 0x10]
+    mov rdx, r12
+    mov rcx, r15
+    call emit_rex_mem
+ear_rex_done:
+    cmp r14, 0
+    je short ear_xchg
+    cmp r14, 1
+    je short ear_xadd
+    mov rax, 0x0f
+    call emit_byte
+    mov rax, 0xb1
+    cmp rbx, 0x1
+    jne short ear_op_emit
+    mov rax, 0xb0
+    jmp short ear_op_emit
+ear_xadd:
+    mov rax, 0x0f
+    call emit_byte
+    mov rax, 0xc1
+    cmp rbx, 0x1
+    jne short ear_op_emit
+    mov rax, 0xc0
+    jmp short ear_op_emit
+ear_xchg:
+    mov rax, 0x87
+    cmp rbx, 0x1
+    jne short ear_op_emit
+    mov rax, 0x86
+ear_op_emit:
+    call emit_byte
+    mov rax, [r13 + 0x10]
+    mov [0x610040], rax
+    mov qword [0x610048], 0x0
+    cmp qword [r12], 0x3
+    je short ear_mem_modrm
+    mov rax, [r13 + 0x10]
+    and rax, 0x7
+    shl rax, 0x3
+    mov rcx, [r12 + 0x10]
+    and rcx, 0x7
+    or rax, rcx
+    or rax, 0xc0
+    call emit_byte
+    jmp short ear_done
+ear_mem_modrm:
+    mov rdi, r12
+    call emit_mem_operand
+ear_done:
     pop r15
     pop r14
     pop r13

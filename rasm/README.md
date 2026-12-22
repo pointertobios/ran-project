@@ -74,6 +74,7 @@
   - `rol`、`ror`、`rcl`、`rcr`、`shl`、`sal`、`shr`、`sar`
   - `jmp`（支持 `short` / `near` / `far` 与可选 `word` / `dword` / `qword` 大小前缀：直接相对近跳转、寄存器/内存近间接跳转、i386 `far selector:offset` 直接远跳转，以及 i386 `far [mem]` m16:16/m16:32 与 amd64 `far [mem]` m16:64 远间接跳转；`ljmp` 等价 `jmp far`）、全部 `jcc` 助记符（支持 `short` / `near`，i386 可用 `word` 选择 rel16）
   - `call`、`ret`、`syscall`、`sysret`、`cpuid`、`cli`、`sti`、`lgdt`/`lidt`（i386 `m16&32`、amd64 `m16&64`，支持 `word` / `dword` / `qword` 大小前缀与完整内存寻址）、`rdmsr`、`wrmsr`、`iretq`
+  - 原子与内存屏障：`xchg`（r/m 与 reg，8/16/32/64 位）、`xadd`、`cmpxchg`（r/m 与 reg，8/16/32/64 位）、`cmpxchg8b [mem]`、`cmpxchg16b [mem]`（仅 amd64）、`mfence`、`lfence`、`sfence`；支持 `lock` 前缀（仅对内存目标原子指令以及 `add/or/adc/sbb/and/sub/xor`、`inc/dec/not/neg` 的内存形式有效）
 - 操作数：
   - 寄存器：`rax..r15`、`eax..r15d`、`ax..r15w`、`al..r15b`（含 `spl/bpl/sil/dil`；不支持 `ah/ch/dh/bh`）；段寄存器 `cs` / `ds` / `es` / `fs` / `gs` / `ss`（支持 `mov` 与 `push` / `pop`）；控制寄存器 `cr0..cr8`（支持与 32/64 位 GPR 间的 `mov`）
   - 内存：完整 x86-64 寻址，支持 64/32 位基址与变址、scale、绝对 `disp32`、`[rip]`、`[rel expr]`、

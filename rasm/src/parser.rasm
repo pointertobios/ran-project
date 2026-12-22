@@ -1,11 +1,12 @@
 // ---- 语句、行与两趟主循环 ----
     .include "defs.rasmh"
+    .include "std/text.rasmh"
 
     .extern die, lex_init, tok_advance, lookup_cur_table, define_symbol_cur, dyn_init
     .extern seg_init
     .extern parse_directive_entry
     .extern act_twoop, act_branch, act_call, act_ret, act_syscall, act_sysret, act_cpuid, act_cli_sti, act_lgdt, act_msr, act_iret
-    .extern act_push, act_pop, act_cmp, act_test, act_alu, act_one, act_imul, act_shift
+    .extern act_push, act_pop, act_cmp, act_test, act_alu, act_one, act_imul, act_shift, act_xchg, act_xadd, act_cmpxchg, act_cmpxchgxb, act_fence
     .extern directive_table, instr_table
 
 parse_statement: // 按表分派数据指令与汇编指令
@@ -14,13 +15,49 @@ parse_statement: // 按表分派数据指令与汇编指令
     lea rdi, [rel directive_table]
     call lookup_cur_table
     test rax, rax
-    jne ps_directive
+    je short ps_not_directive
+    cmp qword [LOCK_FLAG], 0
+    jne die
+    jmp ps_directive
+ps_not_directive:
+    mov rdi, [0x610310]
+    mov rsi, [0x610318]
+    sub rsi, rdi
+    lea rdx, [rel parser_cmpxchg8b]
+    mov ecx, 0x9
+    call std.text.equals
+    test rax, rax
+    jne ps_long_cmpxchg8b
+    mov rdi, [0x610310]
+    mov rsi, [0x610318]
+    sub rsi, rdi
+    lea rdx, [rel parser_cmpxchg16b]
+    mov ecx, 0xa
+    call std.text.equals
+    test rax, rax
+    jne ps_long_cmpxchg16b
     lea rdi, [rel instr_table]
     call lookup_cur_table
     test rax, rax
     je die
     mov r14, [rax + 0x18]
     mov rax, [rax + 0x10]
+    cmp qword [LOCK_FLAG], 0
+    je short ps_dispatch_chk_done
+    cmp rax, 0xa
+    je short ps_dispatch_chk_done
+    cmp rax, 0xb
+    jne short ps_lock_chk_new
+    cmp r14, 0x3
+    jbe short ps_dispatch_chk_done
+    jmp die
+ps_lock_chk_new:
+    cmp rax, 0x14
+    jb die
+    cmp rax, 0x17
+    jbe short ps_dispatch_chk_done
+    jmp die
+ps_dispatch_chk_done:
     cmp rax, 0x0
     je ps_two
     cmp rax, 0x1
@@ -59,6 +96,18 @@ parse_statement: // 按表分派数据指令与汇编指令
     je ps_msr
     cmp rax, 0x12
     je ps_iret
+    cmp rax, 0x13
+    je ps_lock
+    cmp rax, 0x14
+    je ps_xchg
+    cmp rax, 0x15
+    je ps_xadd
+    cmp rax, 0x16
+    je ps_cmpxchg
+    cmp rax, 0x17
+    je ps_cmpxchgxb
+    cmp rax, 0x18
+    je ps_fence
     jmp die
 // 双操作数指令
 ps_two:
@@ -118,11 +167,39 @@ ps_imul:
 ps_shift:
     call tok_advance
     jmp act_shift
+ps_long_cmpxchg8b:
+    xor r14, r14
+    jmp ps_cmpxchgxb
+ps_long_cmpxchg16b:
+    mov r14, 1
+    jmp ps_cmpxchgxb
+ps_xchg:
+    call tok_advance
+    jmp act_xchg
+ps_xadd:
+    call tok_advance
+    jmp act_xadd
+ps_cmpxchg:
+    call tok_advance
+    jmp act_cmpxchg
+ps_cmpxchgxb:
+    call tok_advance
+    jmp act_cmpxchgxb
+ps_fence:
+    call tok_advance
+    jmp act_fence
+ps_lock:
+    cmp qword [LOCK_FLAG], 0
+    jne die
+    mov qword [LOCK_FLAG], 1
+    call tok_advance
+    jmp parse_statement
 ps_directive:
     mov r14, [rax + 0x18]
     call tok_advance
     jmp parse_directive_entry
 parse_line: // 解析一行（严格 . 开头走汇编器指令）
+    mov qword [LOCK_FLAG], 0
     cmp qword [0x610300], 0x2
     jne short pl_stmt
     mov rax, [0x610310]
@@ -144,6 +221,7 @@ parse_line: // 解析一行（严格 . 开头走汇编器指令）
 // 非点开头：标签定义或汇编语句
 pl_stmt:
     call parse_statement
+    mov qword [LOCK_FLAG], 0
     ret
 pl_directive:
     lea rdi, [rel directive_table]
@@ -222,3 +300,8 @@ sp_loop:
     jmp short sp_loop
 sp_done:
     ret
+
+parser_cmpxchg8b:
+    .str "cmpxchg8b"
+parser_cmpxchg16b:
+    .str "cmpxchg16b"
