@@ -1,0 +1,207 @@
+// libran token tree 构建：校验 {}[]() 嵌套
+    .include "../defs.rasmh"
+    .include "std/buf.rasmh"
+
+    .extern tok_ptr0, tt_ptr, tt_new_node, tt_append_child, tt_push, tt_pop, tt_top
+    .extern die_tok, die_tt, libran_error_simple
+
+    .export build_token_tree
+build_token_tree: // -> rax=0 成功，-1 失败
+    mov [GUARD_RSP], rsp
+    mov [GUARD_RBX], rbx
+    mov [GUARD_RBP], rbp
+    mov [GUARD_R12], r12
+    mov [GUARD_R13], r13
+    mov [GUARD_R14], r14
+    mov [GUARD_R15], r15
+    mov qword [ERR_HAS_POS], 0
+    call build_token_tree_internal
+    xor eax, eax
+    ret
+
+build_token_tree_internal:
+{
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rdi, TT_BUF
+    call std.buf.init
+    mov rdi, STACK_BUF
+    call std.buf.init
+    xor edi, edi
+    call tt_new_node
+    mov rdi, TTG_ROOT
+    call tt_new_node
+    mov [TT_ROOT], rax
+    mov rdi, rax
+    call tt_push
+    mov r12, [TOK_BUF + RB_LEN]
+    shr r12, 6
+    xor r13d, r13d
+build_tt_loop:
+    cmp r13, r12
+    jae build_tt_missing_eof
+    mov rdi, r13
+    call tok_ptr0
+    mov r14, rax
+    mov rax, [r14 + TK_KIND]
+    cmp rax, TK_EOF
+    je build_tt_eof
+    cmp rax, TK_PUNCT
+    jne build_tt_add_token
+    mov rcx, [r14 + TK_SUB]
+    cmp rcx, SU_PUNCT_OK
+    jne build_tt_add_token
+    mov rbx, [r14 + TK_PTR]
+    movzx eax, byte [rbx]
+    cmp eax, 0x28
+    je build_tt_open_paren
+    cmp eax, 0x5b
+    je build_tt_open_bracket
+    cmp eax, 0x7b
+    je build_tt_open_brace
+    cmp eax, 0x29
+    je build_tt_close_paren
+    cmp eax, 0x5d
+    je build_tt_close_bracket
+    cmp eax, 0x7d
+    je build_tt_close_brace
+    jmp build_tt_add_token
+build_tt_open_paren:
+    mov r15, TTG_PAREN
+    jmp build_tt_open_group
+build_tt_open_bracket:
+    mov r15, TTG_BRACKET
+    jmp build_tt_open_group
+build_tt_open_brace:
+    mov r15, TTG_BRACE
+build_tt_open_group:
+    mov rdi, r15
+    call tt_new_node
+    mov r15, rax
+    mov rdi, rax
+    call tt_ptr
+    mov rcx, r13
+    inc rcx
+    mov [rax + TT_TOKIDX], rcx
+    call tt_top
+    mov rdi, rax
+    mov rsi, r15
+    call tt_append_child
+    mov rdi, r15
+    call tt_push
+    inc r13
+    jmp build_tt_loop
+build_tt_close_paren:
+    mov r15, TTG_PAREN
+    jmp build_tt_close_group
+build_tt_close_bracket:
+    mov r15, TTG_BRACKET
+    jmp build_tt_close_group
+build_tt_close_brace:
+    mov r15, TTG_BRACE
+build_tt_close_group:
+    call tt_top
+    test rax, rax
+    je build_tt_unmatched_close
+    cmp rax, [TT_ROOT]
+    je build_tt_unmatched_close
+    mov rbx, rax
+    mov rdi, rbx
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, r15
+    jne build_tt_mismatch_close
+    mov rcx, r13
+    inc rcx
+    mov [rax + TT_CLOSEIDX], rcx
+    call tt_pop
+    inc r13
+    jmp build_tt_loop
+build_tt_unmatched_close:
+    mov rdi, r13
+    inc rdi
+    lea rsi, [rel msg_unmatched_close]
+    lea rdx, [rel msg_unmatched_close_end]
+    call die_tok
+build_tt_mismatch_close:
+    mov rdi, r13
+    inc rdi
+    lea rsi, [rel msg_mismatch_close]
+    lea rdx, [rel msg_mismatch_close_end]
+    call die_tok
+build_tt_add_token:
+    mov rdi, TTG_TOKEN
+    call tt_new_node
+    mov r15, rax
+    mov rdi, rax
+    call tt_ptr
+    mov rcx, [r14 + TK_KIND]
+    mov [rax + TT_TOKKIND], rcx
+    mov rcx, [r14 + TK_SUB]
+    mov [rax + TT_TOKSUB], rcx
+    mov rcx, r13
+    inc rcx
+    mov [rax + TT_TOKIDX], rcx
+    call tt_top
+    mov rdi, rax
+    mov rsi, r15
+    call tt_append_child
+    inc r13
+    jmp build_tt_loop
+build_tt_eof:
+    mov rax, [STACK_BUF + RB_LEN]
+    cmp rax, 0x8
+    je build_tt_eof_ok
+    call tt_top
+    mov rdi, rax
+    lea rsi, [rel msg_unclosed]
+    lea rdx, [rel msg_unclosed_end]
+    call die_tt
+build_tt_eof_ok:
+    mov rdi, TTG_TOKEN
+    call tt_new_node
+    mov r15, rax
+    mov rdi, rax
+    call tt_ptr
+    mov rcx, [r14 + TK_KIND]
+    mov [rax + TT_TOKKIND], rcx
+    mov rcx, [r14 + TK_SUB]
+    mov [rax + TT_TOKSUB], rcx
+    mov rcx, r13
+    inc rcx
+    mov [rax + TT_TOKIDX], rcx
+    mov rdi, [TT_ROOT]
+    mov rsi, r15
+    call tt_append_child
+    jmp build_tt_done
+build_tt_missing_eof:
+    lea rdi, [rel msg_missing_eof]
+    lea rsi, [rel msg_missing_eof_end]
+    call libran_error_simple
+build_tt_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+msg_unmatched_close:
+    .str "unmatched closing delimiter"
+msg_unmatched_close_end:
+
+msg_mismatch_close:
+    .str "mismatched closing delimiter"
+msg_mismatch_close_end:
+
+msg_unclosed:
+    .str "unclosed delimiter"
+msg_unclosed_end:
+
+msg_missing_eof:
+    .str "missing end of input"
+msg_missing_eof_end:

@@ -1,0 +1,72 @@
+pmsg_unterminated_comment:
+    .str "unterminated block comment"
+pmsg_unterminated_comment_end:
+pmsg_invalid_char:
+    .str "invalid character"
+pmsg_invalid_char_end:
+pmsg_invalid_literal:
+    .str "invalid literal"
+pmsg_invalid_literal_end:
+pmsg_expected_fn:
+    .str "expected 'fn' or 'type'"
+pmsg_expected_fn_end:
+pmsg_expected_alias_name:
+    .str "expected type alias name"
+pmsg_expected_alias_name_end:
+pmsg_expected_let_name:
+    .str "expected variable name"
+pmsg_expected_let_name_end:
+pmsg_expected_eq:
+    .str "expected '='"
+pmsg_expected_eq_end:
+pmsg_expected_semicolon:
+    .str "expected ';'"
+pmsg_expected_semicolon_end:
+pmsg_expected_expr:
+    .str "expected expression"
+pmsg_expected_expr_end:
+pmsg_chained_comparison:
+    .str "comparison operators cannot be chained"
+pmsg_chained_comparison_end:
+pmsg_expected_fn_name:
+    .str "expected function name"
+pmsg_expected_fn_name_end:
+pmsg_expected_lparen:
+    .str "expected '('"
+pmsg_expected_lparen_end:
+pmsg_expected_lbrace:
+    .str "expected '{'"
+pmsg_expected_lbrace_end:
+pmsg_unexpected_token:
+    .str "unexpected token in scope"
+pmsg_unexpected_token_end:
+pmsg_unexpected_delimiter:
+    .str "unexpected delimiter in scope"
+pmsg_unexpected_delimiter_end:
+pmsg_expected_param_name:
+    .str "expected parameter name"
+pmsg_expected_param_name_end:
+pmsg_expected_colon:
+    .str "expected ':'"
+pmsg_expected_colon_end:
+pmsg_expected_type:
+    .str "expected type name"
+pmsg_expected_type_end:
+pmsg_unexpected_type_token:
+    .str "unexpected token in type"
+pmsg_unexpected_type_token_end:
+pmsg_expected_comma:
+    .str "expected ','"
+pmsg_expected_comma_end:
+pmsg_unexpected_comma:
+    .str "unexpected ','"
+pmsg_unexpected_comma_end:
+pmsg_expected_comma_or_rparen:
+    .str "expected ',' or ')'"
+pmsg_expected_comma_or_rparen_end:
+pmsg_unexpected_param_token:
+    .str "unexpected token in parameters"
+pmsg_unexpected_param_token_end:
+pmsg_unexpected_param_delimiter:
+    .str "unexpected delimiter in parameters"
+pmsg_unexpected_param_delimiter_end:

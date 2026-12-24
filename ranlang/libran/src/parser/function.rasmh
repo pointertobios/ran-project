@@ -1,0 +1,204 @@
+parse_function: // rdi=父 AST, rsi=fn 所在 tt 节点 -> rax=函数之后的 tt 节点
+{
+    alias PF_FNTOK = rsp
+    alias PF_NAME = rsp + 0x8
+    alias PF_RET = rsp + 0x10
+    alias PF_PREV_END = rsp + 0x18
+    alias PF_NEXT = rsp + 0x20
+    alias PF_GT_TOK = rsp + 0x28
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x30
+    mov r12, rdi
+    mov r13, rsi
+    mov rdi, AN_FUNC
+    call ast_new_node
+    mov r14, rax
+    mov rdi, r12
+    mov rsi, r14
+    call ast_append_child
+    mov rdi, r13
+    call tt_ptr
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov [PF_FNTOK], r15
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je pf_missing_name
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne pf_bad_name_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_IDENT
+    jne pf_bad_name_tok
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne pf_bad_name_tok
+    mov [PF_NAME], r15
+    mov rdi, r14
+    call ast_ptr
+    mov [rax + AN_TOKIDX], r15
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je pf_missing_paren
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_PAREN
+    jne pf_missing_paren
+    mov rbx, [rax + TT_NEXT]
+    mov rdi, AN_PARAMS
+    call ast_new_node
+    mov r15, rax
+    mov rdi, r14
+    mov rsi, r15
+    call ast_append_child
+    mov rdi, r13
+    mov rsi, r15
+    call parse_params
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    mov rdi, AN_RETURNTYPE
+    call ast_new_node
+    mov r15, rax
+    mov [PF_RET], r15
+    mov rdi, r14
+    mov rsi, r15
+    call ast_append_child
+    test r13, r13
+    je pf_default_ret
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne pf_default_ret
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne pf_default_ret
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne pf_default_ret
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2d
+    jne pf_default_ret
+    mov rcx, [rax + TK_PTR]
+    add rcx, [rax + TK_LEN]
+    mov [PF_PREV_END], rcx
+    test rbx, rbx
+    je pf_default_ret
+    mov rdi, rbx
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne pf_default_ret
+    mov r15, [rax + TT_TOKIDX]
+    mov [PF_GT_TOK], r15
+    mov rcx, [rax + TT_NEXT]
+    mov [PF_NEXT], rcx
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne pf_default_ret
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne pf_default_ret
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3e
+    jne pf_default_ret
+    mov rcx, [rax + TK_PTR]
+    cmp rcx, [PF_PREV_END]
+    jne pf_default_ret
+    mov r13, [PF_NEXT]
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    mov rdi, [PF_RET]
+    mov rsi, r13
+    mov rdx, [PF_GT_TOK]
+    call parse_type
+    mov r13, rax
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    jmp pf_expect_brace
+pf_default_ret:
+    mov rdi, [PF_RET]
+    xor esi, esi
+    call type_append_node
+pf_expect_brace:
+    test r13, r13
+    je pf_missing_brace
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_BRACE
+    jne pf_missing_brace
+    mov rbx, [rax + TT_NEXT]
+    mov rdi, AN_BODY
+    call ast_new_node
+    mov r15, rax
+    mov rdi, r14
+    mov rsi, r15
+    call ast_append_child
+    mov rdi, r13
+    mov rsi, r15
+    call parse_body
+    mov r13, rbx
+    mov rax, r13
+    add rsp, 0x30
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+pf_missing_name:
+    mov rdi, [PF_FNTOK]
+    lea rsi, [rel pmsg_expected_fn_name]
+    lea rdx, [rel pmsg_expected_fn_name_end]
+    call die_tok
+pf_bad_name_group:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_fn_name]
+    lea rdx, [rel pmsg_expected_fn_name_end]
+    call die_tt
+pf_bad_name_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_fn_name]
+    lea rdx, [rel pmsg_expected_fn_name_end]
+    call die_tok
+pf_missing_paren:
+    mov rdi, [PF_NAME]
+    lea rsi, [rel pmsg_expected_lparen]
+    lea rdx, [rel pmsg_expected_lparen_end]
+    call die_tok
+pf_missing_brace:
+    mov rdi, [PF_NAME]
+    lea rsi, [rel pmsg_expected_lbrace]
+    lea rdx, [rel pmsg_expected_lbrace_end]
+    call die_tok
+}

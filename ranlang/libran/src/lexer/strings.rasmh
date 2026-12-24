@@ -1,0 +1,245 @@
+lex_scan_hash:
+    xor r15d, r15d
+lex_scan_hash_count:
+    mov rdi, r15
+    call lex_peek
+    cmp eax, 0x23
+    jne lex_scan_hash_counted
+    inc r15
+    jmp lex_scan_hash_count
+lex_scan_hash_counted:
+    mov rdi, r15
+    call lex_peek
+    cmp eax, 0x22
+    jne lex_scan_hash_punct
+    mov rbx, r15
+lex_scan_hash_open:
+    test rbx, rbx
+    je lex_scan_hash_open_quote
+    call lex_advance
+    dec rbx
+    jmp lex_scan_hash_open
+lex_scan_hash_open_quote:
+    call lex_advance
+lex_scan_raw_loop:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_raw_invalid
+    movzx eax, byte [rax]
+    cmp eax, 0x22
+    je lex_scan_raw_try_close
+    call lex_advance
+    jmp lex_scan_raw_loop
+lex_scan_raw_try_close:
+    mov rbx, 0x1
+lex_scan_raw_close_check:
+    cmp rbx, r15
+    ja lex_scan_raw_close_ok
+    mov rdi, rbx
+    call lex_peek
+    cmp eax, 0x23
+    jne lex_scan_raw_not_close
+    inc rbx
+    jmp lex_scan_raw_close_check
+lex_scan_raw_not_close:
+    call lex_advance
+    jmp lex_scan_raw_loop
+lex_scan_raw_close_ok:
+    call lex_advance
+    mov rbx, r15
+lex_scan_raw_close_consume:
+    test rbx, rbx
+    je lex_scan_raw_valid
+    call lex_advance
+    dec rbx
+    jmp lex_scan_raw_close_consume
+lex_scan_raw_valid:
+    mov edi, TK_LITERAL
+    mov esi, SU_LIT_RAWSTRING
+    jmp lex_emit_span
+lex_scan_raw_invalid:
+    mov edi, TK_LITERAL
+    mov esi, SU_LIT_INVALID
+    jmp lex_emit_span
+lex_scan_hash_punct:
+    call lex_advance
+    mov edi, TK_PUNCT
+    xor esi, esi
+    jmp lex_emit_span
+
+lex_scan_string:
+    call lex_advance
+    xor r15d, r15d
+lex_scan_string_loop:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_string_invalid
+    movzx eax, byte [rax]
+    cmp eax, 0x22
+    je lex_scan_string_close
+    cmp eax, 0x0a
+    je lex_scan_string_invalid
+    cmp eax, 0x5c
+    je lex_scan_string_escape
+    call lex_advance
+    jmp lex_scan_string_loop
+lex_scan_string_close:
+    call lex_advance
+    test r15d, r15d
+    jne lex_scan_string_invalid
+    mov edi, TK_LITERAL
+    mov esi, SU_LIT_STRING
+    jmp lex_emit_span
+lex_scan_string_invalid:
+    mov edi, TK_LITERAL
+    mov esi, SU_LIT_INVALID
+    jmp lex_emit_span
+lex_scan_string_escape:
+    call lex_advance
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_string_invalid
+    movzx eax, byte [rax]
+    cmp eax, 0x0a
+    je lex_scan_string_invalid
+    cmp eax, 0x78
+    je lex_scan_string_hex
+    cmp eax, 0x5c
+    je lex_scan_string_esc_ok
+    cmp eax, 0x22
+    je lex_scan_string_esc_ok
+    cmp eax, 0x27
+    je lex_scan_string_esc_ok
+    cmp eax, 0x6e
+    je lex_scan_string_esc_ok
+    cmp eax, 0x72
+    je lex_scan_string_esc_ok
+    cmp eax, 0x74
+    je lex_scan_string_esc_ok
+    cmp eax, 0x30
+    je lex_scan_string_esc_ok
+    mov r15d, 0x1
+lex_scan_string_esc_ok:
+    call lex_advance
+    jmp lex_scan_string_loop
+lex_scan_string_hex:
+    call lex_advance
+    xor edi, edi
+    call lex_peek
+    mov edi, eax
+    call lex_is_hex
+    test eax, eax
+    je lex_scan_string_hex_bad
+    mov edi, 0x1
+    call lex_peek
+    mov edi, eax
+    call lex_is_hex
+    test eax, eax
+    je lex_scan_string_hex_bad
+    call lex_advance
+    call lex_advance
+    jmp lex_scan_string_loop
+lex_scan_string_hex_bad:
+    mov r15d, 0x1
+    jmp lex_scan_string_loop
+
+lex_scan_char:
+    call lex_advance
+    xor r15d, r15d
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_char_invalid
+    movzx eax, byte [rax]
+    cmp eax, 0x27
+    je lex_scan_char_empty
+    cmp eax, 0x0a
+    je lex_scan_char_invalid
+    cmp eax, 0x5c
+    je lex_scan_char_escape
+    cmp eax, 0x80
+    jb lex_scan_char_normal_ok
+    mov r15d, 0x1
+lex_scan_char_normal_ok:
+    call lex_advance
+    jmp lex_scan_char_expect_close
+lex_scan_char_escape:
+    call lex_advance
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_char_invalid
+    movzx eax, byte [rax]
+    cmp eax, 0x0a
+    je lex_scan_char_invalid
+    cmp eax, 0x78
+    je lex_scan_char_hex
+    cmp eax, 0x5c
+    je lex_scan_char_esc_ok
+    cmp eax, 0x22
+    je lex_scan_char_esc_ok
+    cmp eax, 0x27
+    je lex_scan_char_esc_ok
+    cmp eax, 0x6e
+    je lex_scan_char_esc_ok
+    cmp eax, 0x72
+    je lex_scan_char_esc_ok
+    cmp eax, 0x74
+    je lex_scan_char_esc_ok
+    cmp eax, 0x30
+    je lex_scan_char_esc_ok
+    mov r15d, 0x1
+lex_scan_char_esc_ok:
+    call lex_advance
+    jmp lex_scan_char_expect_close
+lex_scan_char_hex:
+    call lex_advance
+    xor edi, edi
+    call lex_peek
+    mov edi, eax
+    call lex_is_hex
+    test eax, eax
+    je lex_scan_char_hex_bad
+    mov edi, 0x1
+    call lex_peek
+    mov edi, eax
+    call lex_is_hex
+    test eax, eax
+    je lex_scan_char_hex_bad
+    call lex_advance
+    call lex_advance
+    jmp lex_scan_char_expect_close
+lex_scan_char_hex_bad:
+    mov r15d, 0x1
+lex_scan_char_expect_close:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_char_invalid
+    movzx eax, byte [rax]
+    cmp eax, 0x27
+    je lex_scan_char_close
+    cmp eax, 0x0a
+    je lex_scan_char_invalid
+    mov r15d, 0x1
+lex_scan_char_skip_loop:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_char_invalid
+    movzx eax, byte [rax]
+    cmp eax, 0x27
+    je lex_scan_char_close
+    cmp eax, 0x0a
+    je lex_scan_char_invalid
+    call lex_advance
+    jmp lex_scan_char_skip_loop
+lex_scan_char_close:
+    call lex_advance
+    test r15d, r15d
+    jne lex_scan_char_invalid
+    mov edi, TK_LITERAL
+    mov esi, SU_LIT_CHAR
+    jmp lex_emit_span
+lex_scan_char_empty:
+    call lex_advance
+lex_scan_char_invalid:
+    mov edi, TK_LITERAL
+    mov esi, SU_LIT_INVALID
+    jmp lex_emit_span

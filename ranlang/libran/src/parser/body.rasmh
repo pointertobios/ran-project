@@ -1,0 +1,181 @@
+parse_body: // rdi=花括号组索引, rsi=Body AST 节点
+    jmp parse_body_contents
+
+parse_body_contents: // rdi=花括号组索引, rsi=父 AST 节点（Body 或 Expression scope）
+{
+    alias BC_PARENT = rsp
+    alias BC_ENDTOK = rsp + 0x8
+    alias BC_NODE = rsp + 0x10
+    alias BC_STMT = rsp + 0x18
+    alias BC_SEMI = rsp + 0x20
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x28
+    mov [BC_PARENT], rsi
+    call tt_ptr
+    mov rcx, [rax + TT_CLOSEIDX]
+    mov [BC_ENDTOK], rcx
+    mov r13, [rax + TT_FIRST]
+bc_loop:
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je bc_done
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne bc_expr
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_IDENT
+    jne bc_check_empty_stmt
+    mov rdx, [rax + TK_SUB]
+    test rdx, rdx
+    jne bc_check_empty_stmt
+    mov rbx, [rax + TK_LEN]
+    mov rbp, [rax + TK_PTR]
+    cmp rbx, 0x2
+    je bc_try_fn
+    cmp rbx, 0x4
+    je bc_try_type
+    cmp rbx, 0x3
+    je bc_try_let
+    jmp bc_expr
+bc_try_fn:
+    cmp byte [rbp], 0x66
+    jne bc_expr
+    cmp byte [rbp + 0x1], 0x6e
+    jne bc_expr
+    mov rdi, [BC_PARENT]
+    mov rsi, r13
+    call parse_function
+    mov r13, rax
+    jmp bc_loop
+bc_try_type:
+    cmp byte [rbp], 0x74
+    jne bc_expr
+    cmp byte [rbp + 0x1], 0x79
+    jne bc_expr
+    cmp byte [rbp + 0x2], 0x70
+    jne bc_expr
+    cmp byte [rbp + 0x3], 0x65
+    jne bc_expr
+    mov rdi, [BC_PARENT]
+    mov rsi, r13
+    call parse_type_alias
+    mov r13, rax
+    jmp bc_loop
+bc_try_let:
+    cmp byte [rbp], 0x6c
+    jne bc_expr
+    cmp byte [rbp + 0x1], 0x65
+    jne bc_expr
+    cmp byte [rbp + 0x2], 0x74
+    jne bc_expr
+    mov rdi, [BC_PARENT]
+    mov rsi, r13
+    mov rdx, [BC_ENDTOK]
+    call parse_let_decl
+    mov r13, rax
+    jmp bc_loop
+bc_check_empty_stmt:
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne bc_expr
+    mov rdx, [rax + TK_SUB]
+    test rdx, rdx
+    jne bc_expr
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3b
+    jne bc_expr
+    mov rdi, AN_STATEMENT
+    call ast_new_node
+    mov rdi, [BC_PARENT]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, r13
+    call tt_ptr
+    mov r13, [rax + TT_NEXT]
+    jmp bc_loop
+bc_expr:
+    mov [EXPR_CHILD], r13
+    mov rax, [BC_ENDTOK]
+    mov [EXPR_END_TOK], rax
+    mov rdi, 0x1
+    call parse_expr
+    mov [BC_NODE], rax
+    mov r13, [EXPR_CHILD]
+    mov rdi, rax
+    call ast_ptr
+    mov r14, [rax + AN_KIND]
+    mov qword [BC_SEMI], 0x0
+    test r13, r13
+    je bc_after_semi
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne bc_after_semi
+    mov rbx, [rax + TT_TOKIDX]
+    mov rdi, rbx
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne bc_after_semi
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne bc_after_semi
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3b
+    jne bc_after_semi
+    mov qword [BC_SEMI], 0x1
+    mov rdi, r13
+    call tt_ptr
+    mov r13, [rax + TT_NEXT]
+bc_after_semi:
+    cmp r14, AN_EXPR_SCOPE
+    je bc_expr_as_stmt
+    cmp qword [BC_SEMI], 0x0
+    jne bc_expr_as_stmt
+    test r13, r13
+    je bc_expr_trailing
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_semicolon]
+    lea rdx, [rel pmsg_expected_semicolon_end]
+    call die_tt
+bc_expr_as_stmt:
+    mov rdi, AN_STATEMENT
+    call ast_new_node
+    mov [BC_STMT], rax
+    mov rdi, [BC_PARENT]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [BC_STMT]
+    mov rsi, [BC_NODE]
+    call ast_append_child
+    jmp bc_loop
+bc_expr_trailing:
+    mov rdi, [BC_PARENT]
+    mov rsi, [BC_NODE]
+    call ast_append_child
+    jmp bc_done
+bc_done:
+    add rsp, 0x28
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+}

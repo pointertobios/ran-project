@@ -1,0 +1,32 @@
+Root
+  TypeAlias name=A
+    Type name=B
+  TypeAlias name=U
+    Type name=()
+  Let name=g
+    Expression +
+      Expression literal text="1"
+      Expression literal text="2"
+  FunctionDecl name=f
+    Params
+      Param name=x
+        Type name=A
+      Param name=u
+        Type name=()
+    ReturnType
+      Type name=i32
+    Body
+      TypeAlias name=C
+        Type name=D
+      Let name=v
+        Expression identifier name=g
+      FunctionDecl name=g
+        Params
+        ReturnType
+          Type name=()
+        Body
+  FunctionDecl name=h
+    Params
+    ReturnType
+      Type name=()
+    Body

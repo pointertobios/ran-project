@@ -1,0 +1,50 @@
+// libran 前端错误状态记录与库调用边界的错误返回
+    .include "defs.rasmh"
+
+    .extern tok1_ptr, tt_ptr
+
+    .export libran_error_simple
+libran_error_simple: // rdi=消息起始, rsi=消息长度
+    mov [ERR_MSG_PTR], rdi
+    mov [ERR_MSG_LEN], rsi
+    mov qword [ERR_HAS_POS], 0
+    jmp libran_abort
+
+    .export die_tok
+die_tok: // rdi=1-based token 索引, rsi=消息起始, rdx=消息长度
+    mov [ERR_MSG_PTR], rsi
+    mov [ERR_MSG_LEN], rdx
+    call tok1_ptr
+    mov rcx, [rax + TK_LINE]
+    mov [ERR_LINE], rcx
+    mov rcx, [rax + TK_COL]
+    mov [ERR_COL], rcx
+    mov qword [ERR_HAS_POS], 1
+    jmp libran_abort
+
+    .export die_tt
+die_tt: // rdi=token tree 节点索引, rsi=消息起始, rdx=消息长度
+    call tt_ptr
+    mov rdi, [rax + TT_TOKIDX]
+    jmp die_tok
+
+    .export fatal_oom
+fatal_oom:
+    lea rdi, [rel libran_oom_msg]
+    lea rsi, [rel libran_oom_msg_end]
+    jmp libran_error_simple
+
+libran_abort:
+    mov rbx, [GUARD_RBX]
+    mov rbp, [GUARD_RBP]
+    mov r12, [GUARD_R12]
+    mov r13, [GUARD_R13]
+    mov r14, [GUARD_R14]
+    mov r15, [GUARD_R15]
+    mov rsp, [GUARD_RSP]
+    mov rax, -1
+    ret
+
+libran_oom_msg:
+    .str "out of memory"
+libran_oom_msg_end:

@@ -1,0 +1,63 @@
+// ranc 编译器入口：解析命令行、读取源文件、调用 libran 前端并打印语法树
+    .include "../../libran/src/defs.rasmh"
+    .include "std/buf.rasmh"
+    .include "std/io/file.rasmh"
+    .include "std/process.rasmh"
+
+    .extern lex_source, build_token_tree, parse_program, print_tree, die_simple, report_error
+
+    .export _start
+_start:
+{
+    mov rbx, rsp
+    mov rax, [rbx]
+    cmp rax, 0x2
+    jne usage_error
+    mov r12, [rbx + 0x10]
+    xor r13d, r13d
+arg_len_loop:
+    cmp byte [r12 + r13], 0x0
+    je arg_len_done
+    inc r13
+    jmp arg_len_loop
+arg_len_done:
+    mov rdi, IN_BUF
+    call std.buf.init
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, IN_BUF
+    call std.io.file.read_all_buf
+    test rax, rax
+    js io_error
+    mov rdi, [IN_BUF + RB_PTR]
+    mov rsi, [IN_BUF + RB_LEN]
+    call lex_source
+    test rax, rax
+    js report_error
+    call build_token_tree
+    test rax, rax
+    js report_error
+    mov rdi, [TT_ROOT]
+    call parse_program
+    test rax, rax
+    js report_error
+    mov rdi, rax
+    call print_tree
+    xor edi, edi
+    jmp std.process.exit
+}
+usage_error:
+    lea rdi, [rel usage_msg]
+    lea rsi, [rel usage_msg_end]
+    call die_simple
+io_error:
+    lea rdi, [rel io_msg]
+    lea rsi, [rel io_msg_end]
+    call die_simple
+
+usage_msg:
+    .str "usage: ranc <file>"
+usage_msg_end:
+io_msg:
+    .str "cannot read file"
+io_msg_end:

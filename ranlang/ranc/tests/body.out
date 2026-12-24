@@ -1,0 +1,203 @@
+Root
+  FunctionDecl name=f
+    Params
+    ReturnType
+      Type name=()
+    Body
+      Let name=x
+        Expression +
+          Expression identifier name=a
+          Expression *
+            Expression identifier name=b
+            Expression identifier name=c
+      Statement
+        Expression +
+          Expression identifier name=a
+          Expression *
+            Expression identifier name=b
+            Expression identifier name=c
+      Statement
+        Expression -
+          Expression identifier name=a
+          Expression %
+            Expression /
+              Expression identifier name=b
+              Expression identifier name=c
+            Expression identifier name=d
+      Statement
+        Expression >>
+          Expression <<
+            Expression identifier name=a
+            Expression identifier name=b
+          Expression identifier name=c
+      Statement
+        Expression |
+          Expression ^
+            Expression &
+              Expression identifier name=a
+              Expression identifier name=b
+            Expression identifier name=c
+          Expression identifier name=d
+      Statement
+        Expression <
+          Expression identifier name=a
+          Expression identifier name=b
+      Statement
+        Expression >
+          Expression identifier name=a
+          Expression identifier name=b
+      Statement
+        Expression <=
+          Expression identifier name=a
+          Expression identifier name=b
+      Statement
+        Expression >=
+          Expression identifier name=a
+          Expression identifier name=b
+      Statement
+        Expression ||
+          Expression &&
+            Expression ==
+              Expression identifier name=a
+              Expression identifier name=b
+            Expression !=
+              Expression identifier name=c
+              Expression identifier name=d
+          Expression !
+            Expression identifier name=e
+      Statement
+        Expression =
+          Expression identifier name=a
+          Expression =
+            Expression identifier name=b
+            Expression identifier name=c
+      Statement
+        Expression +
+          Expression -
+            Expression identifier name=a
+          Expression *
+            Expression identifier name=p
+      Statement
+        Expression &
+          Expression ~
+            Expression identifier name=a
+          Expression identifier name=b
+      Statement
+        Expression *
+          Expression paren
+            Args
+              Expression +
+                Expression identifier name=a
+                Expression identifier name=b
+          Expression identifier name=c
+      Statement
+        Expression paren
+          Args
+      Statement
+        Expression call
+          Callee
+            Expression identifier name=f
+          Args
+      Statement
+        Expression call
+          Callee
+            Expression identifier name=g
+          Args
+            Expression identifier name=a
+            Expression identifier name=b
+      Statement
+        Expression call
+          Callee
+            Expression call
+              Callee
+                Expression identifier name=f
+              Args
+                Expression identifier name=a
+          Args
+            Expression identifier name=b
+      Statement
+        Expression call
+          Callee
+            Expression paren
+              Args
+                Expression identifier name=f
+          Args
+            Expression identifier name=a
+      Statement
+        Expression call
+          Callee
+            Expression scope
+              Statement
+                Expression call
+                  Callee
+                    Expression identifier name=g
+                  Args
+                    Expression literal text="1"
+          Args
+            Expression identifier name=x
+      Statement
+        Expression -
+          Expression call
+            Callee
+              Expression identifier name=f
+            Args
+              Expression identifier name=x
+      Statement
+        Expression paren
+          Args
+            Expression identifier name=a
+            Expression identifier name=b
+      Statement
+        Expression paren
+          Args
+            Expression identifier name=a
+            Expression identifier name=b
+      Statement
+        Expression +
+          Expression identifier name=a
+          Expression *
+            Expression call
+              Callee
+                Expression identifier name=b
+              Args
+                Expression identifier name=c
+            Expression identifier name=d
+      Statement
+        Expression call
+          Callee
+            Expression paren
+              Args
+                Expression +
+                  Expression identifier name=a
+                  Expression identifier name=b
+          Args
+            Expression identifier name=c
+      Statement
+      Statement
+        Expression scope
+          TypeAlias name=E
+            Type name=F
+          Let name=y
+            Expression identifier name=qux
+          Statement
+            Expression identifier name=qux
+          Statement
+            Expression scope
+              Statement
+                Expression identifier name=baz
+          Expression identifier name=last
+      Statement
+        Expression scope
+      Statement
+        Expression +
+          Expression +
+            Expression +
+              Expression +
+                Expression literal text="\"a\\\"b\\n\""
+                Expression literal text="0x1Fu8"
+              Expression literal text="##\"raw\"##"
+            Expression literal text="'c'"
+          Expression paren
+            Args
+              Expression identifier name=x
+      Expression identifier name=tail

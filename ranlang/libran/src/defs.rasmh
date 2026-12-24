@@ -1,0 +1,140 @@
+// libran 编译器前端共享定义
+
+// ==== 运行期状态（位于 ELF 映射工作区）====
+alias IN_BUF = 0x580000          // 源文件内容（std.buf 描述符）
+alias OUT_BUF = 0x580018         // 语法树输出缓冲（std.buf 描述符）
+alias TOK_BUF = 0x580030         // token 序列（每项 0x40 字节）
+alias TT_BUF = 0x580048          // token tree 节点（每项 0x40 字节）
+alias AST_BUF = 0x580060         // 语法树节点（每项 0x40 字节）
+alias STACK_BUF = 0x580078       // token tree 括号栈（每项 8 字节）
+alias FILE_PATH = 0x580090
+alias FILE_PATH_LEN = 0x580098
+alias LEX_PTR = 0x5800a0
+alias LEX_END = 0x5800a8
+alias LEX_LINE = 0x5800b0
+alias LEX_COL = 0x5800b8
+alias TT_ROOT = 0x5800c0
+alias AST_ROOT = 0x5800c8
+alias EXPR_CHILD = 0x5800d0
+alias EXPR_END_TOK = 0x5800d8
+
+// ==== 错误状态与库调用保护 ====
+alias ERR_HAS_POS = 0x5800e0
+alias ERR_LINE = 0x5800e8
+alias ERR_COL = 0x5800f0
+alias ERR_MSG_PTR = 0x5800f8
+alias ERR_MSG_LEN = 0x580100
+alias GUARD_RSP = 0x580108
+alias GUARD_RBX = 0x580110
+alias GUARD_RBP = 0x580118
+alias GUARD_R12 = 0x580120
+alias GUARD_R13 = 0x580128
+alias GUARD_R14 = 0x580130
+alias GUARD_R15 = 0x580138
+
+// std.buf 描述符字段（与标准库 ABI 一致）
+alias RB_PTR = 0x0
+alias RB_LEN = 0x8
+alias RB_CAP = 0x10
+alias RB_SIZE = 0x18
+
+// ==== token 记录：每项 0x40 字节，字段均为 8 字节 ====
+alias TK_SIZE = 0x40
+alias TK_KIND = 0x0
+alias TK_SUB = 0x8
+alias TK_PTR = 0x10
+alias TK_LEN = 0x18
+alias TK_LINE = 0x20
+alias TK_COL = 0x28
+
+// token 种类
+alias TK_EOF = 0
+alias TK_IDENT = 1
+alias TK_LITERAL = 2
+alias TK_PUNCT = 3
+alias TK_WS = 4
+alias TK_COMMENT = 5
+
+// token 子类
+alias SU_IDENT_OK = 0
+alias SU_PUNCT_OK = 0
+alias SU_PUNCT_INVALID = 1
+alias SU_LIT_DEC = 0
+alias SU_LIT_RADIX = 1
+alias SU_LIT_STRING = 2
+alias SU_LIT_RAWSTRING = 3
+alias SU_LIT_CHAR = 4
+alias SU_LIT_INVALID = 5
+alias SU_CM_LINE = 0
+alias SU_CM_BLOCK = 1
+alias SU_CM_INVALID = 2
+
+// ==== token tree 节点：每项 0x40 字节 ====
+alias TT_KIND = 0x0
+alias TT_TOKKIND = 0x8
+alias TT_TOKSUB = 0x10
+alias TT_TOKIDX = 0x18          // 1-based token 索引；组节点为开括号 token
+alias TT_CLOSEIDX = 0x20        // 1-based 闭括号 token 索引
+alias TT_FIRST = 0x28
+alias TT_LAST = 0x30
+alias TT_NEXT = 0x38
+
+alias TTG_TOKEN = 0
+alias TTG_ROOT = 1
+alias TTG_PAREN = 2
+alias TTG_BRACKET = 3
+alias TTG_BRACE = 4
+
+// ==== 语法树节点：每项 0x40 字节 ====
+alias AN_KIND = 0x0
+alias AN_TEXT_PTR = 0x8
+alias AN_TEXT_LEN = 0x10
+alias AN_TOKIDX = 0x18          // 1-based token 索引
+alias AN_OP_ID = 0x20
+alias AN_FIRST = 0x28
+alias AN_LAST = 0x30
+alias AN_NEXT = 0x38
+
+alias AN_ROOT = 0
+alias AN_FUNC = 1
+alias AN_PARAMS = 2
+alias AN_PARAM = 3
+alias AN_BODY = 4
+alias AN_TYPEALIAS = 5
+alias AN_TYPE = 6
+alias AN_STATEMENT = 7
+alias AN_EXPR_IDENT = 8
+alias AN_EXPR_LITERAL = 9
+alias AN_EXPR_SCOPE = 10
+alias AN_EXPR_PAREN = 11
+alias AN_EXPR_OP = 12
+alias AN_LET = 13
+alias AN_RETURNTYPE = 14
+alias AN_EXPR_CALL = 15
+alias AN_ARGS = 16
+alias AN_CALLEE = 17
+
+// 运算符变体编号
+alias OP_ADD = 1
+alias OP_SUB = 2
+alias OP_MUL = 3
+alias OP_DIV = 4
+alias OP_MOD = 5
+alias OP_EQ = 6
+alias OP_NE = 7
+alias OP_LT = 8
+alias OP_GT = 9
+alias OP_LE = 10
+alias OP_GE = 11
+alias OP_BAND = 12
+alias OP_BOR = 13
+alias OP_BXOR = 14
+alias OP_LAND = 15
+alias OP_LOR = 16
+alias OP_SHL = 17
+alias OP_SHR = 18
+alias OP_ASSIGN = 19
+alias OP_NEG = 20
+alias OP_LNOT = 21
+alias OP_BNOT = 22
+alias OP_DEREF = 23

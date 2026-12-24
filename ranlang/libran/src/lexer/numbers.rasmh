@@ -1,0 +1,107 @@
+lex_scan_number:
+    cmp byte [r12], 0x30
+    jne lex_scan_num_dec
+    mov edi, 0x1
+    call lex_peek
+    cmp eax, 0x78
+    je lex_scan_num_hex
+    cmp eax, 0x58
+    je lex_scan_num_hex
+    cmp eax, 0x62
+    je lex_scan_num_bin
+    cmp eax, 0x42
+    je lex_scan_num_bin
+    cmp eax, 0x6f
+    je lex_scan_num_oct
+    cmp eax, 0x4f
+    je lex_scan_num_oct
+    jmp lex_scan_num_dec
+lex_scan_num_hex:
+    mov r15, 0x10
+    jmp lex_scan_num_radix
+lex_scan_num_bin:
+    mov r15, 0x2
+    jmp lex_scan_num_radix
+lex_scan_num_oct:
+    mov r15, 0x8
+lex_scan_num_radix:
+    call lex_advance
+    call lex_advance
+    xor ebx, ebx
+lex_scan_num_radix_loop:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_num_radix_digits_done
+    movzx edi, byte [rax]
+    mov esi, r15d
+    call lex_is_digit_base
+    test eax, eax
+    je lex_scan_num_radix_digits_done
+    call lex_advance
+    inc rbx
+    jmp lex_scan_num_radix_loop
+lex_scan_num_radix_digits_done:
+    test rbx, rbx
+    je lex_scan_num_invalid
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_num_radix_ok
+    movzx edi, byte [rax]
+    call lex_is_digit
+    test eax, eax
+    jne lex_scan_num_radix_bad_digit
+    mov rax, [LEX_PTR]
+    movzx edi, byte [rax]
+    call lex_is_ident_start
+    test eax, eax
+    je lex_scan_num_radix_ok
+    call lex_scan_num_suffix
+    jmp lex_scan_num_radix_ok
+lex_scan_num_radix_bad_digit:
+    call lex_scan_num_suffix
+lex_scan_num_invalid:
+    mov edi, TK_LITERAL
+    mov esi, SU_LIT_INVALID
+    jmp lex_emit_span
+lex_scan_num_radix_ok:
+    mov edi, TK_LITERAL
+    mov esi, SU_LIT_RADIX
+    jmp lex_emit_span
+
+lex_scan_num_dec:
+lex_scan_num_dec_loop:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_num_dec_done
+    movzx edi, byte [rax]
+    call lex_is_digit
+    test eax, eax
+    je lex_scan_num_dec_done
+    call lex_advance
+    jmp lex_scan_num_dec_loop
+lex_scan_num_dec_done:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_num_dec_ok
+    movzx edi, byte [rax]
+    call lex_is_ident_start
+    test eax, eax
+    je lex_scan_num_dec_ok
+    call lex_scan_num_suffix
+lex_scan_num_dec_ok:
+    mov edi, TK_LITERAL
+    mov esi, SU_LIT_DEC
+    jmp lex_emit_span
+
+lex_scan_num_suffix:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_num_suffix_done
+    movzx edi, byte [rax]
+    call lex_is_ident_cont
+    test eax, eax
+    je lex_scan_num_suffix_done
+    call lex_advance
+    jmp lex_scan_num_suffix
+lex_scan_num_suffix_done:
+    ret

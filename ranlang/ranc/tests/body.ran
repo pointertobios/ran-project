@@ -1,0 +1,40 @@
+fn f() {
+    let x = a + b * c;
+    a + b * c;
+    a - b / c % d;
+    a << b >> c;
+    a & b ^ c | d;
+    a < b;
+    a > b;
+    a <= b;
+    a >= b;
+    a == b && c != d || !e;
+    a = b = c;
+    -a + *p;
+    ~a & b;
+    (a + b) * c;
+    ();
+    f();
+    g(a, b,);
+    f(a)(b);
+    (f)(a);
+    { g(1); }(x);
+    -f(x);
+    (a, b);
+    (a, b,);
+    a + b(c) * d;
+    (a + b)(c);
+    ;
+    {
+        type E = F;
+        let y = qux;
+        qux;
+        {
+            baz;
+        }
+        last
+    }
+    {};
+    "a\"b\n" + 0x1Fu8 + ##"raw"## + 'c' + (x);
+    tail
+}

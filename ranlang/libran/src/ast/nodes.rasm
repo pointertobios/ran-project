@@ -1,0 +1,181 @@
+// libran token / token tree / 语法树节点辅助函数
+    .include "../defs.rasmh"
+    .include "std/buf.rasmh"
+
+    .extern fatal_oom
+
+    .export tok_ptr0
+tok_ptr0: // rdi=0-based token 索引 -> rax=token 记录地址
+    shl rdi, 6
+    mov rax, [TOK_BUF + RB_PTR]
+    add rax, rdi
+    ret
+
+    .export tok1_ptr
+tok1_ptr: // rdi=1-based token 索引 -> rax=token 记录地址
+    dec rdi
+    jmp tok_ptr0
+
+    .export tt_ptr
+tt_ptr: // rdi=token tree 节点索引 -> rax=节点地址
+    shl rdi, 6
+    mov rax, [TT_BUF + RB_PTR]
+    add rax, rdi
+    ret
+
+    .export ast_ptr
+ast_ptr: // rdi=语法树节点索引 -> rax=节点地址
+    shl rdi, 6
+    mov rax, [AST_BUF + RB_PTR]
+    add rax, rdi
+    ret
+
+    .export tt_new_node
+tt_new_node: // rdi=节点种类 -> rax=新节点索引（追加零节点）
+{
+    alias TTN_KIND = rsp
+    alias TTN_IDX = rsp + 0x8
+    sub rsp, 0x10
+    mov [TTN_KIND], rdi
+    mov rax, [TT_BUF + RB_LEN]
+    shr rax, 6
+    mov [TTN_IDX], rax
+    mov rdi, TT_BUF
+    lea rsi, [rel zero_node]
+    mov edx, 0x40
+    call std.buf.append
+    test rax, rax
+    js tt_new_node_oom
+    mov rax, [TTN_IDX]
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [TT_BUF + RB_PTR]
+    mov rdx, [TTN_KIND]
+    mov [rcx + TT_KIND], rdx
+    add rsp, 0x10
+    ret
+}
+tt_new_node_oom:
+    call fatal_oom
+
+    .export tt_append_child
+tt_append_child: // rdi=父节点索引, rsi=子节点索引
+    mov rax, rdi
+    shl rax, 6
+    add rax, [TT_BUF + RB_PTR]
+    mov rcx, rsi
+    shl rcx, 6
+    add rcx, [TT_BUF + RB_PTR]
+    mov qword [rcx + TT_NEXT], 0x0
+    mov rdx, [rax + TT_FIRST]
+    test rdx, rdx
+    jne tt_append_child_has
+    mov [rax + TT_FIRST], rsi
+    mov [rax + TT_LAST], rsi
+    ret
+tt_append_child_has:
+    mov rdx, [rax + TT_LAST]
+    shl rdx, 6
+    add rdx, [TT_BUF + RB_PTR]
+    mov [rdx + TT_NEXT], rsi
+    mov [rax + TT_LAST], rsi
+    ret
+
+    .export tt_push
+tt_push: // rdi=节点索引，压入括号栈
+{
+    alias TTP_IDX = rsp
+    sub rsp, 0x8
+    mov [TTP_IDX], rdi
+    mov rdi, STACK_BUF
+    mov rsi, rsp
+    mov edx, 0x8
+    call std.buf.append
+    test rax, rax
+    js tt_push_oom
+    add rsp, 0x8
+    ret
+}
+tt_push_oom:
+    call fatal_oom
+
+    .export tt_pop
+tt_pop: // -> rax=弹出节点索引；栈空返回 0
+    mov rcx, [STACK_BUF + RB_LEN]
+    cmp rcx, 0x8
+    jb tt_pop_empty
+    sub rcx, 0x8
+    mov [STACK_BUF + RB_LEN], rcx
+    add rcx, [STACK_BUF + RB_PTR]
+    mov rax, [rcx]
+    ret
+tt_pop_empty:
+    xor eax, eax
+    ret
+
+    .export tt_top
+tt_top: // -> rax=栈顶节点索引；栈空返回 0
+    mov rcx, [STACK_BUF + RB_LEN]
+    cmp rcx, 0x8
+    jb tt_top_empty
+    sub rcx, 0x8
+    add rcx, [STACK_BUF + RB_PTR]
+    mov rax, [rcx]
+    ret
+tt_top_empty:
+    xor eax, eax
+    ret
+
+    .export ast_new_node
+ast_new_node: // rdi=节点种类 -> rax=新节点索引（追加零节点）
+{
+    alias ANA_KIND = rsp
+    alias ANA_IDX = rsp + 0x8
+    sub rsp, 0x10
+    mov [ANA_KIND], rdi
+    mov rax, [AST_BUF + RB_LEN]
+    shr rax, 6
+    mov [ANA_IDX], rax
+    mov rdi, AST_BUF
+    lea rsi, [rel zero_node]
+    mov edx, 0x40
+    call std.buf.append
+    test rax, rax
+    js ast_new_node_oom
+    mov rax, [ANA_IDX]
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rdx, [ANA_KIND]
+    mov [rcx + AN_KIND], rdx
+    add rsp, 0x10
+    ret
+}
+ast_new_node_oom:
+    call fatal_oom
+
+    .export ast_append_child
+ast_append_child: // rdi=父节点索引, rsi=子节点索引
+    mov rax, rdi
+    shl rax, 6
+    add rax, [AST_BUF + RB_PTR]
+    mov rcx, rsi
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov qword [rcx + AN_NEXT], 0x0
+    mov rdx, [rax + AN_FIRST]
+    test rdx, rdx
+    jne ast_append_child_has
+    mov [rax + AN_FIRST], rsi
+    mov [rax + AN_LAST], rsi
+    ret
+ast_append_child_has:
+    mov rdx, [rax + AN_LAST]
+    shl rdx, 6
+    add rdx, [AST_BUF + RB_PTR]
+    mov [rdx + AN_NEXT], rsi
+    mov [rax + AN_LAST], rsi
+    ret
+
+zero_node:
+    .u64 0, 0, 0, 0, 0, 0, 0, 0

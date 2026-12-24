@@ -1,0 +1,279 @@
+expr_skip_trivia: // 跳过当前表达式位置的空白与注释
+    mov rdi, [EXPR_CHILD]
+    call parse_skip_trivia
+    mov [EXPR_CHILD], rax
+    ret
+
+op_is_comparison: // rdi=运算符编号 -> eax=1/0
+    cmp rdi, OP_EQ
+    jb op_is_comparison_no
+    cmp rdi, OP_GE
+    ja op_is_comparison_no
+    mov eax, 0x1
+    ret
+op_is_comparison_no:
+    xor eax, eax
+    ret
+
+expr_match_binary: // rdi=最低优先级, rsi=运算符信息区 -> rax=运算符编号或 0
+{
+    alias OI_OPID = 0x0
+    alias OI_PREC = 0x8
+    alias OI_TOKCNT = 0x10
+    alias OI_FLAGS = 0x18
+    alias OI_PTR = 0x20
+    alias OI_LEN = 0x28
+    alias OI_TOK = 0x30
+    alias OI_NEXT = 0x38
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rsi
+    mov rbp, rdi
+    call expr_skip_trivia
+    mov rax, [EXPR_CHILD]
+    test rax, rax
+    je emb_none
+    mov rdi, rax
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne emb_none
+    mov r14, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov r13, rax
+    mov rcx, [r13 + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne emb_none
+    mov rcx, [r13 + TK_SUB]
+    test rcx, rcx
+    jne emb_none
+    mov rbx, r14
+    mov ecx, -1
+    test r14, r14
+    je emb_second_done
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne emb_second_clear
+    mov rdi, [rax + TT_TOKIDX]
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne emb_second_clear
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne emb_second_clear
+    mov rcx, [r13 + TK_PTR]
+    add rcx, [r13 + TK_LEN]
+    mov rdx, [rax + TK_PTR]
+    cmp rdx, rcx
+    jne emb_second_clear
+    movzx ecx, byte [rdx]
+    mov rdi, r14
+    call tt_ptr
+    mov rbx, [rax + TT_NEXT]
+    jmp emb_second_done
+emb_second_clear:
+    mov ecx, -1
+emb_second_done:
+    mov rdx, [r13 + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x26
+    je emb_amp
+    cmp edx, 0x7c
+    je emb_pipe
+    cmp edx, 0x3d
+    je emb_eqsign
+    cmp edx, 0x21
+    je emb_bang
+    cmp edx, 0x3c
+    je emb_lt
+    cmp edx, 0x3e
+    je emb_gt
+    cmp edx, 0x2b
+    je emb_add
+    cmp edx, 0x2d
+    je emb_sub
+    cmp edx, 0x2a
+    je emb_mul
+    cmp edx, 0x2f
+    je emb_div
+    cmp edx, 0x25
+    je emb_mod
+    cmp edx, 0x5e
+    je emb_xor
+    jmp emb_none
+emb_amp:
+    cmp ecx, 0x26
+    jne emb_band
+    mov eax, OP_LAND
+    mov edi, 0x3
+    xor esi, esi
+    mov edx, 0x2
+    jmp emb_finish
+emb_band:
+    mov eax, OP_BAND
+    mov edi, 0x7
+    xor esi, esi
+    mov edx, 0x1
+    jmp emb_finish
+emb_pipe:
+    cmp ecx, 0x7c
+    jne emb_bor
+    mov eax, OP_LOR
+    mov edi, 0x2
+    xor esi, esi
+    mov edx, 0x2
+    jmp emb_finish
+emb_bor:
+    mov eax, OP_BOR
+    mov edi, 0x5
+    xor esi, esi
+    mov edx, 0x1
+    jmp emb_finish
+emb_eqsign:
+    cmp ecx, 0x3d
+    jne emb_assign
+    mov eax, OP_EQ
+    mov edi, 0x4
+    mov esi, 0x2
+    mov edx, 0x2
+    jmp emb_finish
+emb_assign:
+    mov eax, OP_ASSIGN
+    mov edi, 0x1
+    mov esi, 0x1
+    mov edx, 0x1
+    jmp emb_finish
+emb_bang:
+    cmp ecx, 0x3d
+    jne emb_none
+    mov eax, OP_NE
+    mov edi, 0x4
+    mov esi, 0x2
+    mov edx, 0x2
+    jmp emb_finish
+emb_lt:
+    cmp ecx, 0x3c
+    je emb_shl
+    cmp ecx, 0x3d
+    je emb_le
+    mov eax, OP_LT
+    mov edi, 0x4
+    mov esi, 0x2
+    mov edx, 0x1
+    jmp emb_finish
+emb_shl:
+    mov eax, OP_SHL
+    mov edi, 0x8
+    xor esi, esi
+    mov edx, 0x2
+    jmp emb_finish
+emb_le:
+    mov eax, OP_LE
+    mov edi, 0x4
+    mov esi, 0x2
+    mov edx, 0x2
+    jmp emb_finish
+emb_gt:
+    cmp ecx, 0x3e
+    je emb_shr
+    cmp ecx, 0x3d
+    je emb_ge
+    mov eax, OP_GT
+    mov edi, 0x4
+    mov esi, 0x2
+    mov edx, 0x1
+    jmp emb_finish
+emb_shr:
+    mov eax, OP_SHR
+    mov edi, 0x8
+    xor esi, esi
+    mov edx, 0x2
+    jmp emb_finish
+emb_ge:
+    mov eax, OP_GE
+    mov edi, 0x4
+    mov esi, 0x2
+    mov edx, 0x2
+    jmp emb_finish
+emb_add:
+    mov eax, OP_ADD
+    mov edi, 0x9
+    xor esi, esi
+    mov edx, 0x1
+    jmp emb_finish
+emb_sub:
+    mov eax, OP_SUB
+    mov edi, 0x9
+    xor esi, esi
+    mov edx, 0x1
+    jmp emb_finish
+emb_mul:
+    mov eax, OP_MUL
+    mov edi, 0xa
+    xor esi, esi
+    mov edx, 0x1
+    jmp emb_finish
+emb_div:
+    mov eax, OP_DIV
+    mov edi, 0xa
+    xor esi, esi
+    mov edx, 0x1
+    jmp emb_finish
+emb_mod:
+    mov eax, OP_MOD
+    mov edi, 0xa
+    xor esi, esi
+    mov edx, 0x1
+    jmp emb_finish
+emb_xor:
+    mov eax, OP_BXOR
+    mov edi, 0x6
+    xor esi, esi
+    mov edx, 0x1
+emb_finish:
+    cmp edi, ebp
+    jb emb_none
+    mov [r12 + OI_OPID], rax
+    mov rcx, rdi
+    mov [r12 + OI_PREC], rcx
+    mov [r12 + OI_FLAGS], rsi
+    mov [r12 + OI_TOKCNT], rdx
+    mov rcx, r15
+    mov [r12 + OI_TOK], rcx
+    mov rcx, [r13 + TK_PTR]
+    mov [r12 + OI_PTR], rcx
+    mov [r12 + OI_LEN], rdx
+    cmp rdx, 0x1
+    jne emb_two_next
+    mov rcx, r14
+    jmp emb_store_next
+emb_two_next:
+    mov rcx, rbx
+emb_store_next:
+    mov [r12 + OI_NEXT], rcx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+emb_none:
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+}

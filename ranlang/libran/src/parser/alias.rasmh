@@ -1,0 +1,162 @@
+parse_type_alias: // rdi=父 AST, rsi=type 关键字所在 tt 节点 -> rax=声明之后的 tt 节点
+{
+    alias PTA_LAST = rsp
+    alias PTA_NEXT = rsp + 0x8
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x10
+    mov r12, rdi
+    mov r13, rsi
+    mov rdi, AN_TYPEALIAS
+    call ast_new_node
+    mov r14, rax
+    mov rdi, r12
+    mov rsi, r14
+    call ast_append_child
+    mov rdi, r13
+    call tt_ptr
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov [PTA_LAST], r15
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je pta_missing_name
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne pta_bad_name_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_IDENT
+    jne pta_bad_name_tok
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne pta_bad_name_tok
+    mov [PTA_LAST], r15
+    mov rdi, r14
+    call ast_ptr
+    mov [rax + AN_TOKIDX], r15
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je pta_missing_eq
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne pta_eq_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne pta_eq_tok
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne pta_eq_tok
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3d
+    jne pta_eq_tok
+    mov [PTA_LAST], r15
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    mov rdi, r14
+    mov rsi, r13
+    mov rdx, [PTA_LAST]
+    call parse_type
+    mov r13, rax
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je pta_missing_semicolon
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne pta_semi_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne pta_semi_tok
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne pta_semi_tok
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3b
+    jne pta_semi_tok
+    mov r13, rbx
+    mov rax, r13
+    add rsp, 0x10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+pta_missing_name:
+    mov rdi, [PTA_LAST]
+    lea rsi, [rel pmsg_expected_alias_name]
+    lea rdx, [rel pmsg_expected_alias_name_end]
+    call die_tok
+pta_bad_name_group:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_alias_name]
+    lea rdx, [rel pmsg_expected_alias_name_end]
+    call die_tt
+pta_bad_name_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_alias_name]
+    lea rdx, [rel pmsg_expected_alias_name_end]
+    call die_tok
+pta_missing_eq:
+    mov rdi, [PTA_LAST]
+    lea rsi, [rel pmsg_expected_eq]
+    lea rdx, [rel pmsg_expected_eq_end]
+    call die_tok
+pta_eq_group:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_eq]
+    lea rdx, [rel pmsg_expected_eq_end]
+    call die_tt
+pta_eq_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_eq]
+    lea rdx, [rel pmsg_expected_eq_end]
+    call die_tok
+pta_missing_semicolon:
+    mov rdi, [PTA_LAST]
+    lea rsi, [rel pmsg_expected_semicolon]
+    lea rdx, [rel pmsg_expected_semicolon_end]
+    call die_tok
+pta_semi_group:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_semicolon]
+    lea rdx, [rel pmsg_expected_semicolon_end]
+    call die_tt
+pta_semi_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_semicolon]
+    lea rdx, [rel pmsg_expected_semicolon_end]
+    call die_tok
+}

@@ -1,0 +1,91 @@
+lex_scan_ws:
+lex_scan_ws_loop:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_ws_done
+    movzx edi, byte [rax]
+    call lex_is_ws
+    test eax, eax
+    je lex_scan_ws_done
+    call lex_advance
+    jmp lex_scan_ws_loop
+lex_scan_ws_done:
+    mov edi, TK_WS
+    xor esi, esi
+    jmp lex_emit_span
+
+lex_scan_slash:
+    mov edi, 0x1
+    call lex_peek
+    cmp eax, 0x2f
+    je lex_scan_line_comment
+    cmp eax, 0x2a
+    je lex_scan_block_comment
+    call lex_advance
+    mov edi, TK_PUNCT
+    xor esi, esi
+    jmp lex_emit_span
+
+lex_scan_line_comment:
+    call lex_advance
+    call lex_advance
+lex_scan_line_comment_loop:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_line_comment_done
+    movzx eax, byte [rax]
+    cmp eax, 0x0a
+    je lex_scan_line_comment_done
+    call lex_advance
+    jmp lex_scan_line_comment_loop
+lex_scan_line_comment_done:
+    mov edi, TK_COMMENT
+    mov esi, SU_CM_LINE
+    jmp lex_emit_span
+
+lex_scan_block_comment:
+    call lex_advance
+    call lex_advance
+    mov r15, 0x1
+lex_scan_block_comment_loop:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_block_comment_invalid
+    movzx eax, byte [rax]
+    cmp eax, 0x2f
+    je lex_scan_block_comment_open
+    cmp eax, 0x2a
+    je lex_scan_block_comment_close
+    call lex_advance
+    jmp lex_scan_block_comment_loop
+lex_scan_block_comment_open:
+    mov edi, 0x1
+    call lex_peek
+    cmp eax, 0x2a
+    jne lex_scan_block_comment_adv
+    call lex_advance
+    call lex_advance
+    inc r15
+    jmp lex_scan_block_comment_loop
+lex_scan_block_comment_close:
+    mov edi, 0x1
+    call lex_peek
+    cmp eax, 0x2f
+    jne lex_scan_block_comment_adv
+    call lex_advance
+    call lex_advance
+    dec r15
+    test r15, r15
+    je lex_scan_block_comment_done
+    jmp lex_scan_block_comment_loop
+lex_scan_block_comment_adv:
+    call lex_advance
+    jmp lex_scan_block_comment_loop
+lex_scan_block_comment_done:
+    mov edi, TK_COMMENT
+    mov esi, SU_CM_BLOCK
+    jmp lex_emit_span
+lex_scan_block_comment_invalid:
+    mov edi, TK_COMMENT
+    mov esi, SU_CM_INVALID
+    jmp lex_emit_span

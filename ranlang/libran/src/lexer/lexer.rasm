@@ -1,0 +1,326 @@
+// libran 词法分析：产出 token 序列，不区分关键字
+    .include "../defs.rasmh"
+    .include "std/buf.rasmh"
+
+    .extern fatal_oom
+
+    .export lex_source
+lex_source: // rdi=源码起始, rsi=长度 -> rax=0 成功，-1 失败
+    mov [GUARD_RSP], rsp
+    mov [GUARD_RBX], rbx
+    mov [GUARD_RBP], rbp
+    mov [GUARD_R12], r12
+    mov [GUARD_R13], r13
+    mov [GUARD_R14], r14
+    mov [GUARD_R15], r15
+    mov qword [ERR_HAS_POS], 0
+    call lex_source_internal
+    xor eax, eax
+    ret
+
+lex_source_internal: // rdi=源码起始, rsi=长度
+{
+    push r12
+    push r13
+    push r14
+    push r15
+    push rbx
+    mov [LEX_PTR], rdi
+    lea rax, [rdi + rsi]
+    mov [LEX_END], rax
+    mov qword [LEX_LINE], 0x1
+    mov qword [LEX_COL], 0x1
+    mov rdi, TOK_BUF
+    call std.buf.init
+lex_main_loop:
+    mov r12, [LEX_PTR]
+    cmp r12, [LEX_END]
+    jae lex_main_eof
+    mov r13, [LEX_LINE]
+    mov r14, [LEX_COL]
+    movzx r15d, byte [r12]
+    mov edi, r15d
+    call lex_is_ws
+    test eax, eax
+    jne lex_branch_ws
+    cmp r15d, 0x2f
+    je lex_branch_slash
+    cmp r15d, 0x23
+    je lex_branch_hash
+    cmp r15d, 0x22
+    je lex_branch_string
+    cmp r15d, 0x27
+    je lex_branch_char
+    mov edi, r15d
+    call lex_is_digit
+    test eax, eax
+    jne lex_branch_number
+    mov edi, r15d
+    call lex_is_ident_start
+    test eax, eax
+    jne lex_branch_ident
+    mov edi, r15d
+    call lex_is_punct
+    test eax, eax
+    jne lex_branch_punct
+    jmp lex_branch_invalid
+lex_branch_ws:
+    call lex_scan_ws
+    jmp lex_main_loop
+lex_branch_slash:
+    call lex_scan_slash
+    jmp lex_main_loop
+lex_branch_hash:
+    call lex_scan_hash
+    jmp lex_main_loop
+lex_branch_string:
+    call lex_scan_string
+    jmp lex_main_loop
+lex_branch_char:
+    call lex_scan_char
+    jmp lex_main_loop
+lex_branch_number:
+    call lex_scan_number
+    jmp lex_main_loop
+lex_branch_ident:
+    call lex_scan_ident
+    jmp lex_main_loop
+lex_branch_punct:
+    call lex_advance
+    mov edi, TK_PUNCT
+    xor esi, esi
+    call lex_emit_span
+    jmp lex_main_loop
+lex_branch_invalid:
+    call lex_advance
+    mov edi, TK_PUNCT
+    mov esi, SU_PUNCT_INVALID
+    call lex_emit_span
+    jmp lex_main_loop
+lex_main_eof:
+    mov rdi, TK_EOF
+    xor esi, esi
+    mov rdx, [LEX_PTR]
+    xor ecx, ecx
+    mov r8, [LEX_LINE]
+    mov r9, [LEX_COL]
+    call lex_emit
+    pop rbx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+}
+
+lex_emit: // rdi=kind, rsi=sub, rdx=ptr, rcx=len, r8=line, r9=col
+{
+    alias LE_KIND = rsp
+    alias LE_SUB = rsp + 0x8
+    alias LE_PTR = rsp + 0x10
+    alias LE_LEN = rsp + 0x18
+    alias LE_LINE = rsp + 0x20
+    alias LE_COL = rsp + 0x28
+    alias LE_PAD0 = rsp + 0x30
+    alias LE_PAD1 = rsp + 0x38
+    sub rsp, 0x40
+    mov [LE_KIND], rdi
+    mov [LE_SUB], rsi
+    mov [LE_PTR], rdx
+    mov [LE_LEN], rcx
+    mov [LE_LINE], r8
+    mov [LE_COL], r9
+    mov qword [LE_PAD0], 0x0
+    mov qword [LE_PAD1], 0x0
+    mov rdi, TOK_BUF
+    mov rsi, rsp
+    mov edx, 0x40
+    call std.buf.append
+    test rax, rax
+    js lex_emit_oom
+    add rsp, 0x40
+    ret
+}
+lex_emit_oom:
+    call fatal_oom
+
+lex_emit_span: // rdi=kind, rsi=sub；使用 r12/r13/r14 的起点信息
+    mov rdx, r12
+    mov rcx, [LEX_PTR]
+    sub rcx, rdx
+    mov r8, r13
+    mov r9, r14
+    jmp lex_emit
+
+lex_advance:
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_advance_done
+    movzx ecx, byte [rax]
+    inc rax
+    mov [LEX_PTR], rax
+    cmp ecx, 0x0a
+    je lex_advance_nl
+    inc qword [LEX_COL]
+lex_advance_done:
+    ret
+lex_advance_nl:
+    inc qword [LEX_LINE]
+    mov qword [LEX_COL], 0x1
+    ret
+
+lex_peek: // rdi=向前偏移 -> eax=字节或 -1
+    mov rax, [LEX_PTR]
+    add rax, rdi
+    cmp rax, [LEX_END]
+    jae lex_peek_eof
+    movzx eax, byte [rax]
+    ret
+lex_peek_eof:
+    mov eax, -1
+    ret
+
+lex_is_ws: // edi=字节 -> eax=1/0
+    cmp edi, 0x20
+    je lex_is_ws_yes
+    cmp edi, 0x09
+    jb lex_is_ws_no
+    cmp edi, 0x0d
+    ja lex_is_ws_no
+lex_is_ws_yes:
+    mov eax, 0x1
+    ret
+lex_is_ws_no:
+    xor eax, eax
+    ret
+
+lex_is_digit: // edi=字节 -> eax=1/0
+    cmp edi, 0x30
+    jb lex_is_digit_no
+    cmp edi, 0x39
+    ja lex_is_digit_no
+    mov eax, 0x1
+    ret
+lex_is_digit_no:
+    xor eax, eax
+    ret
+
+lex_is_hex: // edi=字节 -> eax=1/0
+    cmp edi, 0x30
+    jb lex_is_hex_no
+    cmp edi, 0x39
+    jbe lex_is_hex_yes
+    cmp edi, 0x41
+    jb lex_is_hex_no
+    cmp edi, 0x46
+    jbe lex_is_hex_yes
+    cmp edi, 0x61
+    jb lex_is_hex_no
+    cmp edi, 0x66
+    jbe lex_is_hex_yes
+lex_is_hex_no:
+    xor eax, eax
+    ret
+lex_is_hex_yes:
+    mov eax, 0x1
+    ret
+
+lex_is_digit_base: // edi=字节, esi=进制 -> eax=1/0
+    cmp esi, 0x2
+    je lex_is_digit_base_bin
+    cmp esi, 0x8
+    je lex_is_digit_base_oct
+    cmp esi, 0x10
+    je lex_is_hex
+    jmp lex_is_digit
+lex_is_digit_base_bin:
+    cmp edi, 0x30
+    je lex_is_digit_base_yes
+    cmp edi, 0x31
+    je lex_is_digit_base_yes
+    xor eax, eax
+    ret
+lex_is_digit_base_oct:
+    cmp edi, 0x30
+    jb lex_is_digit_base_no
+    cmp edi, 0x37
+    ja lex_is_digit_base_no
+lex_is_digit_base_yes:
+    mov eax, 0x1
+    ret
+lex_is_digit_base_no:
+    xor eax, eax
+    ret
+
+lex_is_ident_start: // edi=字节 -> eax=1/0
+    cmp edi, 0x5f
+    je lex_is_ident_start_yes
+    cmp edi, 0x41
+    jb lex_is_ident_start_no
+    cmp edi, 0x5a
+    jbe lex_is_ident_start_yes
+    cmp edi, 0x61
+    jb lex_is_ident_start_no
+    cmp edi, 0x7a
+    jbe lex_is_ident_start_yes
+lex_is_ident_start_no:
+    xor eax, eax
+    ret
+lex_is_ident_start_yes:
+    mov eax, 0x1
+    ret
+
+lex_is_ident_cont: // edi=字节 -> eax=1/0
+    cmp edi, 0x30
+    jb lex_is_ident_cont_start
+    cmp edi, 0x39
+    ja lex_is_ident_cont_start
+    mov eax, 0x1
+    ret
+lex_is_ident_cont_start:
+    jmp lex_is_ident_start
+
+lex_is_punct: // edi=字节 -> eax=1/0
+    lea rax, [rel lex_punct_chars]
+    lea rcx, [rel lex_punct_chars_end]
+    sub rcx, rax
+lex_is_punct_loop:
+    test rcx, rcx
+    je lex_is_punct_no
+    movzx edx, byte [rax]
+    cmp edx, edi
+    je lex_is_punct_yes
+    inc rax
+    dec rcx
+    jmp lex_is_punct_loop
+lex_is_punct_yes:
+    mov eax, 0x1
+    ret
+lex_is_punct_no:
+    xor eax, eax
+    ret
+
+    .include "comments.rasmh"
+
+    .include "strings.rasmh"
+
+    .include "numbers.rasmh"
+
+lex_scan_ident:
+lex_scan_ident_loop:
+    call lex_advance
+    mov rax, [LEX_PTR]
+    cmp rax, [LEX_END]
+    jae lex_scan_ident_done
+    movzx edi, byte [rax]
+    call lex_is_ident_cont
+    test eax, eax
+    jne lex_scan_ident_loop
+lex_scan_ident_done:
+    mov edi, TK_IDENT
+    xor esi, esi
+    jmp lex_emit_span
+
+lex_punct_chars:
+    .str "{}()[],:;.+-*/%=<>!&|^~?@#$"
+lex_punct_chars_end:

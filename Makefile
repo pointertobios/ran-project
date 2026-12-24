@@ -7,6 +7,7 @@ subproject rasm: rasm
 subproject rld: rld
 subproject texted: texted
 subproject rmake: rmake
+subproject ranlang: ranlang
 subproject metaverse: metaverse
 
 .PHONY: all install test clean
@@ -17,6 +18,7 @@ all:
     $(RMAKE) rld
     $(RMAKE) texted
     $(RMAKE) rmake
+    $(RMAKE) ranlang
 
 install:
     $(RMAKE) std install
@@ -24,9 +26,11 @@ install:
     $(RMAKE) rld install
     $(RMAKE) texted install
     $(RMAKE) rmake install
+    $(RMAKE) ranlang install
 
 test: install
     $(RMAKE) rld test
+    $(RMAKE) ranlang test
 
 clean:
     $(RMAKE) std clean
@@ -34,4 +38,5 @@ clean:
     $(RMAKE) rld clean
     $(RMAKE) texted clean
     $(RMAKE) rmake clean
+    $(RMAKE) ranlang clean
     $(RMAKE) metaverse clean

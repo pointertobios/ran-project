@@ -1,0 +1,201 @@
+// ranc 输出缓冲与诊断输出辅助
+    .include "../../libran/src/defs.rasmh"
+    .include "std/buf.rasmh"
+    .include "std/io/stdio.rasmh"
+    .include "std/process.rasmh"
+    .include "std/core/parse.rasmh"
+
+    .export out_init
+out_init: // 初始化语法树输出缓冲
+    mov rdi, OUT_BUF
+    jmp std.buf.init
+
+    .export out_append
+out_append: // rdi=ptr, rsi=len
+    mov rdx, rsi
+    mov rsi, rdi
+    mov rdi, OUT_BUF
+    call std.buf.append
+    test rax, rax
+    js out_append_oom
+    ret
+out_append_oom:
+    lea rdi, [rel oom_msg]
+    lea rsi, [rel oom_msg_end]
+    jmp die_simple
+
+    .export out_static
+out_static: // rdi=起始标签地址, rsi=结束标签地址
+    sub rsi, rdi
+    jmp out_append
+
+    .export out_byte
+out_byte: // rdi=低 8 位字节
+{
+    alias OB_BYTE = rsp
+    sub rsp, 0x8
+    mov [OB_BYTE], dil
+    mov rdi, rsp
+    mov esi, 0x1
+    call out_append
+    add rsp, 0x8
+    ret
+}
+
+    .export out_indent
+out_indent: // rdi=缩进层级（每层两个空格）
+{
+    alias OI_DEPTH = rsp
+    sub rsp, 0x8
+    mov [OI_DEPTH], rdi
+out_indent_loop:
+    cmp qword [OI_DEPTH], 0x0
+    je out_indent_done
+    lea rdi, [rel out_two_spaces]
+    lea rsi, [rel out_two_spaces_end]
+    call out_static
+    dec qword [OI_DEPTH]
+    jmp out_indent_loop
+out_indent_done:
+    add rsp, 0x8
+    ret
+}
+
+    .export out_dec
+out_dec: // rdi=无符号十进制数
+{
+    alias OD_VALUE = rsp + 0x20
+    sub rsp, 0x28
+    mov [OD_VALUE], rdi
+    mov rdi, [OD_VALUE]
+    mov rsi, rsp
+    mov edx, 0x20
+    call std.core.parse.u64_to_dec
+    test rax, rax
+    js out_dec_done
+    mov rdi, rsp
+    mov rsi, rax
+    call out_append
+out_dec_done:
+    add rsp, 0x28
+    ret
+}
+
+err_static: // rdi=起始标签地址, rsi=结束标签地址
+    sub rsi, rdi
+    jmp std.io.write_stderr
+
+    .export die_simple
+die_simple: // rdi=消息起始, rsi=消息结束
+{
+    alias DS_START = rsp
+    alias DS_END = rsp + 0x8
+    sub rsp, 0x10
+    mov [DS_START], rdi
+    mov [DS_END], rsi
+    lea rdi, [rel err_prefix]
+    lea rsi, [rel err_prefix_end]
+    call err_static
+    mov rdi, [DS_START]
+    mov rsi, [DS_END]
+    call err_static
+    lea rdi, [rel err_nl]
+    lea rsi, [rel err_nl_end]
+    call err_static
+    mov edi, 0x1
+    jmp std.process.exit
+}
+
+    .export die_range
+die_range: // rdi=行, rsi=列, rdx=消息起始, rcx=消息结束
+{
+    alias DR_NUM = rsp
+    alias DR_LINE = rsp + 0x20
+    alias DR_COL = rsp + 0x28
+    alias DR_START = rsp + 0x30
+    alias DR_END = rsp + 0x38
+    sub rsp, 0x40
+    mov [DR_LINE], rdi
+    mov [DR_COL], rsi
+    mov [DR_START], rdx
+    mov [DR_END], rcx
+    lea rdi, [rel err_prefix]
+    lea rsi, [rel err_prefix_end]
+    call err_static
+    mov rdi, [DR_START]
+    mov rsi, [DR_END]
+    call err_static
+    lea rdi, [rel err_at]
+    lea rsi, [rel err_at_end]
+    call err_static
+    mov rdi, [DR_LINE]
+    mov rsi, rsp
+    mov edx, 0x20
+    call std.core.parse.u64_to_dec
+    test rax, rax
+    jns die_range_line_ok
+    xor eax, eax
+die_range_line_ok:
+    mov rdi, rsp
+    mov rsi, rsp
+    add rsi, rax
+    call err_static
+    lea rdi, [rel err_colon]
+    lea rsi, [rel err_colon_end]
+    call err_static
+    mov rdi, [DR_COL]
+    mov rsi, rsp
+    mov edx, 0x20
+    call std.core.parse.u64_to_dec
+    test rax, rax
+    jns die_range_col_ok
+    xor eax, eax
+die_range_col_ok:
+    mov rdi, rsp
+    mov rsi, rsp
+    add rsi, rax
+    call err_static
+    lea rdi, [rel err_nl]
+    lea rsi, [rel err_nl_end]
+    call err_static
+    mov edi, 0x1
+    jmp std.process.exit
+}
+
+    .export report_error
+report_error: // 打印 libran 记录的错误状态并退出
+    cmp qword [ERR_HAS_POS], 0
+    je report_error_simple
+    mov rdi, [ERR_LINE]
+    mov rsi, [ERR_COL]
+    mov rdx, [ERR_MSG_PTR]
+    mov rcx, [ERR_MSG_LEN]
+    jmp die_range
+report_error_simple:
+    mov rdi, [ERR_MSG_PTR]
+    mov rsi, [ERR_MSG_LEN]
+    jmp die_simple
+
+out_two_spaces:
+    .str "  "
+out_two_spaces_end:
+
+err_prefix:
+    .str "ranc: error: "
+err_prefix_end:
+
+err_at:
+    .str " at "
+err_at_end:
+
+err_colon:
+    .str ":"
+err_colon_end:
+
+err_nl:
+    .u8 0x0a
+err_nl_end:
+
+oom_msg:
+    .str "out of memory"
+oom_msg_end:

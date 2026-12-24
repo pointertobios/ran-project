@@ -1,0 +1,232 @@
+parse_params: // rdi=圆括号组索引, rsi=Params AST 节点
+{
+    alias PP_TOK = rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x8
+    mov r12, rdi
+    mov r13, rsi
+    mov rdi, r12
+    call tt_ptr
+    mov r14, [rax + TT_FIRST]
+    xor r15d, r15d
+params_loop:
+    test r14, r14
+    je params_done
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne params_unexpected_group
+    mov rbx, [rax + TT_NEXT]
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PP_TOK], rcx
+    mov rdi, rcx
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_WS
+    je params_trivia
+    cmp rcx, TK_COMMENT
+    je params_comment
+    cmp rcx, TK_IDENT
+    je params_ident
+    cmp rcx, TK_PUNCT
+    je params_punct
+    cmp rcx, TK_LITERAL
+    je params_literal
+    jmp params_unexpected_token
+params_trivia:
+    mov r14, rbx
+    jmp params_loop
+params_comment:
+    mov rcx, [rax + TK_SUB]
+    cmp rcx, SU_CM_INVALID
+    je params_invalid_comment
+    jmp params_trivia
+params_invalid_comment:
+    mov rdi, [PP_TOK]
+    lea rsi, [rel pmsg_unterminated_comment]
+    lea rdx, [rel pmsg_unterminated_comment_end]
+    call die_tok
+params_ident:
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne params_unexpected_token
+    test r15, r15
+    jne params_expected_comma
+    mov rdi, r13
+    mov rsi, r14
+    call parse_param
+    mov r14, rax
+    mov r15, 0x1
+    jmp params_loop
+params_expected_comma:
+    mov rdi, [PP_TOK]
+    lea rsi, [rel pmsg_expected_comma]
+    lea rdx, [rel pmsg_expected_comma_end]
+    call die_tok
+params_punct:
+    mov rcx, [rax + TK_SUB]
+    cmp rcx, SU_PUNCT_INVALID
+    je params_invalid_char
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2c
+    jne params_expected_comma_or_end
+    test r15, r15
+    je params_unexpected_comma
+    mov r15, 0x0
+    mov r14, rbx
+    jmp params_loop
+params_invalid_char:
+    mov rdi, [PP_TOK]
+    lea rsi, [rel pmsg_invalid_char]
+    lea rdx, [rel pmsg_invalid_char_end]
+    call die_tok
+params_unexpected_comma:
+    mov rdi, [PP_TOK]
+    lea rsi, [rel pmsg_unexpected_comma]
+    lea rdx, [rel pmsg_unexpected_comma_end]
+    call die_tok
+params_expected_comma_or_end:
+    mov rdi, [PP_TOK]
+    lea rsi, [rel pmsg_expected_comma_or_rparen]
+    lea rdx, [rel pmsg_expected_comma_or_rparen_end]
+    call die_tok
+params_literal:
+    mov rcx, [rax + TK_SUB]
+    cmp rcx, SU_LIT_INVALID
+    je params_invalid_literal
+    jmp params_unexpected_token
+params_invalid_literal:
+    mov rdi, [PP_TOK]
+    lea rsi, [rel pmsg_invalid_literal]
+    lea rdx, [rel pmsg_invalid_literal_end]
+    call die_tok
+params_unexpected_token:
+    mov rdi, [PP_TOK]
+    lea rsi, [rel pmsg_unexpected_param_token]
+    lea rdx, [rel pmsg_unexpected_param_token_end]
+    call die_tok
+params_unexpected_group:
+    mov rdi, r14
+    lea rsi, [rel pmsg_unexpected_param_delimiter]
+    lea rdx, [rel pmsg_unexpected_param_delimiter_end]
+    call die_tt
+params_done:
+    add rsp, 0x8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+parse_param: // rdi=Params AST, rsi=参数名 tt 节点 -> rax=参数之后 tt 节点
+{
+    alias PN_NAME = rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x8
+    mov r12, rdi
+    mov r13, rsi
+    mov rdi, AN_PARAM
+    call ast_new_node
+    mov r14, rax
+    mov rdi, r12
+    mov rsi, r14
+    call ast_append_child
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne param_bad_name_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_IDENT
+    jne param_bad_name_tok
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne param_bad_name_tok
+    mov [PN_NAME], r15
+    mov rdi, r14
+    call ast_ptr
+    mov [rax + AN_TOKIDX], r15
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je param_missing_colon
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne param_colon_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne param_colon_tok
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne param_colon_tok
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3a
+    jne param_colon_tok
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    mov rdi, r14
+    mov rsi, r13
+    mov rdx, [PN_NAME]
+    call parse_type
+    mov r13, rax
+    mov rax, r13
+    add rsp, 0x8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+param_bad_name_group:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_param_name]
+    lea rdx, [rel pmsg_expected_param_name_end]
+    call die_tt
+param_bad_name_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_param_name]
+    lea rdx, [rel pmsg_expected_param_name_end]
+    call die_tok
+param_missing_colon:
+    mov rdi, [PN_NAME]
+    lea rsi, [rel pmsg_expected_colon]
+    lea rdx, [rel pmsg_expected_colon_end]
+    call die_tok
+param_colon_group:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_colon]
+    lea rdx, [rel pmsg_expected_colon_end]
+    call die_tt
+param_colon_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_colon]
+    lea rdx, [rel pmsg_expected_colon_end]
+    call die_tok
+}

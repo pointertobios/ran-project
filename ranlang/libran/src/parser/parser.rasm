@@ -1,0 +1,237 @@
+// libran 语法分析：解析函数声明并构建语法树
+    .include "../defs.rasmh"
+    .include "std/buf.rasmh"
+
+    .extern tok1_ptr, tt_ptr, ast_ptr
+    .extern ast_new_node, ast_append_child
+    .extern die_tok, die_tt
+
+    .export parse_program
+parse_program: // rdi=token tree 根节点索引 -> rax=语法树根节点索引或 -1
+    mov [GUARD_RSP], rsp
+    mov [GUARD_RBX], rbx
+    mov [GUARD_RBP], rbp
+    mov [GUARD_R12], r12
+    mov [GUARD_R13], r13
+    mov [GUARD_R14], r14
+    mov [GUARD_R15], r15
+    mov qword [ERR_HAS_POS], 0
+    call parse_program_internal
+    ret
+
+parse_program_internal: // rdi=token tree 根节点索引 -> rax=语法树根节点索引
+{
+    alias PR_ROOT = rsp
+    sub rsp, 0x8
+    mov [PR_ROOT], rdi
+    mov rdi, AST_BUF
+    call std.buf.init
+    xor edi, edi
+    call ast_new_node
+    mov rdi, AN_ROOT
+    call ast_new_node
+    mov [AST_ROOT], rax
+    mov rdi, [PR_ROOT]
+    mov rsi, rax
+    call parse_scope
+    mov rax, [AST_ROOT]
+    add rsp, 0x8
+    ret
+}
+
+parse_scope: // rdi=token tree 组索引, rsi=父 AST 节点索引
+{
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r13, rsi
+    call tt_ptr
+    mov r14, [rax + TT_FIRST]
+scope_loop:
+    test r14, r14
+    je scope_done
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne scope_unexpected_group
+    mov rbx, [rax + TT_NEXT]
+    mov r12, [rax + TT_TOKIDX]
+    mov rdi, r12
+    call tok1_ptr
+    mov r15, rax
+    mov rax, [r15 + TK_KIND]
+    cmp rax, TK_WS
+    je scope_trivia
+    cmp rax, TK_COMMENT
+    je scope_comment
+    cmp rax, TK_EOF
+    je scope_trivia
+    cmp rax, TK_IDENT
+    je scope_ident
+    cmp rax, TK_PUNCT
+    je scope_punct
+    cmp rax, TK_LITERAL
+    je scope_literal
+    jmp scope_unexpected_token
+scope_trivia:
+    mov r14, rbx
+    jmp scope_loop
+scope_comment:
+    mov rax, [r15 + TK_SUB]
+    cmp rax, SU_CM_INVALID
+    je scope_invalid_comment
+    jmp scope_trivia
+scope_invalid_comment:
+    mov rdi, r12
+    lea rsi, [rel pmsg_unterminated_comment]
+    lea rdx, [rel pmsg_unterminated_comment_end]
+    call die_tok
+scope_ident:
+    mov rax, [r15 + TK_SUB]
+    test rax, rax
+    jne scope_unexpected_token
+    mov rcx, [r15 + TK_LEN]
+    mov rdx, [r15 + TK_PTR]
+    cmp rcx, 0x2
+    je scope_try_fn
+    cmp rcx, 0x4
+    je scope_try_type
+    cmp rcx, 0x3
+    je scope_try_let
+    jmp scope_not_decl
+scope_try_fn:
+    cmp byte [rdx], 0x66
+    jne scope_not_decl
+    cmp byte [rdx + 0x1], 0x6e
+    jne scope_not_decl
+    mov rdi, r13
+    mov rsi, r14
+    call parse_function
+    mov r14, rax
+    jmp scope_loop
+scope_try_type:
+    cmp byte [rdx], 0x74
+    jne scope_not_decl
+    cmp byte [rdx + 0x1], 0x79
+    jne scope_not_decl
+    cmp byte [rdx + 0x2], 0x70
+    jne scope_not_decl
+    cmp byte [rdx + 0x3], 0x65
+    jne scope_not_decl
+    mov rdi, r13
+    mov rsi, r14
+    call parse_type_alias
+    mov r14, rax
+    jmp scope_loop
+scope_try_let:
+    cmp byte [rdx], 0x6c
+    jne scope_not_decl
+    cmp byte [rdx + 0x1], 0x65
+    jne scope_not_decl
+    cmp byte [rdx + 0x2], 0x74
+    jne scope_not_decl
+    mov rdi, r13
+    mov rsi, r14
+    mov rdx, [TOK_BUF + RB_LEN]
+    shr rdx, 6
+    call parse_let_decl
+    mov r14, rax
+    jmp scope_loop
+scope_not_decl:
+    mov rdi, r12
+    lea rsi, [rel pmsg_expected_fn]
+    lea rdx, [rel pmsg_expected_fn_end]
+    call die_tok
+scope_punct:
+    mov rax, [r15 + TK_SUB]
+    cmp rax, SU_PUNCT_INVALID
+    je scope_invalid_char
+    jmp scope_unexpected_token
+scope_invalid_char:
+    mov rdi, r12
+    lea rsi, [rel pmsg_invalid_char]
+    lea rdx, [rel pmsg_invalid_char_end]
+    call die_tok
+scope_literal:
+    mov rax, [r15 + TK_SUB]
+    cmp rax, SU_LIT_INVALID
+    je scope_invalid_literal
+    jmp scope_unexpected_token
+scope_invalid_literal:
+    mov rdi, r12
+    lea rsi, [rel pmsg_invalid_literal]
+    lea rdx, [rel pmsg_invalid_literal_end]
+    call die_tok
+scope_unexpected_token:
+    mov rdi, r12
+    lea rsi, [rel pmsg_unexpected_token]
+    lea rdx, [rel pmsg_unexpected_token_end]
+    call die_tok
+scope_unexpected_group:
+    mov rdi, r14
+    lea rsi, [rel pmsg_unexpected_delimiter]
+    lea rdx, [rel pmsg_unexpected_delimiter_end]
+    call die_tt
+scope_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+parse_skip_trivia: // rdi=当前 tt 节点 -> rax=首个非 trivia 节点
+{
+    push rbx
+    push r13
+    push r14
+    mov r13, rdi
+skip_loop:
+    test r13, r13
+    je skip_done
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne skip_done
+    mov rbx, [rax + TT_NEXT]
+    mov r14, [rax + TT_TOKIDX]
+    mov rdi, r14
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_WS
+    je skip_next
+    cmp rcx, TK_COMMENT
+    jne skip_done
+    mov rcx, [rax + TK_SUB]
+    cmp rcx, SU_CM_INVALID
+    je skip_invalid_comment
+skip_next:
+    mov r13, rbx
+    jmp skip_loop
+skip_invalid_comment:
+    mov rdi, r14
+    lea rsi, [rel pmsg_unterminated_comment]
+    lea rdx, [rel pmsg_unterminated_comment_end]
+    call die_tok
+skip_done:
+    mov rax, r13
+    pop r14
+    pop r13
+    pop rbx
+    ret
+}
+
+    .include "function.rasmh"
+    .include "alias.rasmh"
+    .include "let.rasmh"
+    .include "type.rasmh"
+    .include "params.rasmh"
+    .include "body.rasmh"
+    .include "expr_ops.rasmh"
+    .include "expr.rasmh"
+    .include "messages.rasmh"

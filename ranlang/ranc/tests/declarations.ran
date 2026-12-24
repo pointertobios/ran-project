@@ -1,0 +1,10 @@
+// lead
+type A = B;
+type U = ();
+let g = 1 + 2;
+fn f( /* nested /* c */ */ x: A, u: (), ) -> i32 {
+    type C = D;
+    let v = g;
+    fn g() -> () {}
+}
+fn h() {}

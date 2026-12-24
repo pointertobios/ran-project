@@ -1,0 +1,422 @@
+// ranc 语法树打印
+    .include "../../libran/src/defs.rasmh"
+    .include "std/io/stdio.rasmh"
+
+    .extern tok1_ptr, ast_ptr
+    .extern out_init, out_append, out_static, out_byte, out_indent, die_simple
+
+    .export print_tree
+print_tree: // rdi=语法树根节点索引
+{
+    alias PT_ROOT = rsp
+    sub rsp, 0x8
+    mov [PT_ROOT], rdi
+    call out_init
+    mov rdi, [PT_ROOT]
+    xor esi, esi
+    call print_node
+    mov rdi, [OUT_BUF + RB_PTR]
+    mov rsi, [OUT_BUF + RB_LEN]
+    call std.io.write_stdout
+    test rax, rax
+    js print_tree_write_fail
+    add rsp, 0x8
+    ret
+}
+print_tree_write_fail:
+    lea rdi, [rel prmsg_write_fail]
+    lea rsi, [rel prmsg_write_fail_end]
+    call die_simple
+
+print_node: // rdi=节点索引, rsi=缩进深度
+{
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    mov r13, rsi
+    call ast_ptr
+    mov r14, rax
+    mov rdi, r13
+    call out_indent
+    mov rax, [r14 + AN_KIND]
+    cmp rax, AN_ROOT
+    je pn_root
+    cmp rax, AN_FUNC
+    je pn_func
+    cmp rax, AN_PARAMS
+    je pn_params
+    cmp rax, AN_ARGS
+    je pn_args
+    cmp rax, AN_CALLEE
+    je pn_callee
+    cmp rax, AN_PARAM
+    je pn_param
+    cmp rax, AN_BODY
+    je pn_body
+    cmp rax, AN_TYPEALIAS
+    je pn_typealias
+    cmp rax, AN_TYPE
+    je pn_type
+    cmp rax, AN_RETURNTYPE
+    je pn_returntype
+    cmp rax, AN_LET
+    je pn_let
+    cmp rax, AN_STATEMENT
+    je pn_statement
+    cmp rax, AN_EXPR_IDENT
+    je pn_expr_ident
+    cmp rax, AN_EXPR_LITERAL
+    je pn_expr_literal
+    cmp rax, AN_EXPR_SCOPE
+    je pn_expr_scope
+    cmp rax, AN_EXPR_PAREN
+    je pn_expr_paren
+    cmp rax, AN_EXPR_CALL
+    je pn_expr_call
+    cmp rax, AN_EXPR_OP
+    je pn_expr_op
+    jmp pn_done
+pn_root:
+    lea rdi, [rel prs_root]
+    lea rsi, [rel prs_root_end]
+    call out_static
+    jmp pn_newline
+pn_func:
+    lea rdi, [rel prs_func]
+    lea rsi, [rel prs_func_end]
+    call out_static
+    mov rdi, [r14 + AN_TOKIDX]
+    test rdi, rdi
+    je pn_newline
+    lea rdi, [rel prs_name]
+    lea rsi, [rel prs_name_end]
+    call out_static
+    mov rdi, [r14 + AN_TOKIDX]
+    call print_raw_tok
+    jmp pn_newline
+pn_params:
+    lea rdi, [rel prs_params]
+    lea rsi, [rel prs_params_end]
+    call out_static
+    jmp pn_newline
+pn_args:
+    lea rdi, [rel prs_args]
+    lea rsi, [rel prs_args_end]
+    call out_static
+    jmp pn_newline
+pn_callee:
+    lea rdi, [rel prs_callee]
+    lea rsi, [rel prs_callee_end]
+    call out_static
+    jmp pn_newline
+pn_param:
+    lea rdi, [rel prs_param]
+    lea rsi, [rel prs_param_end]
+    call out_static
+    jmp pn_named_attr
+pn_body:
+    lea rdi, [rel prs_body]
+    lea rsi, [rel prs_body_end]
+    call out_static
+    jmp pn_newline
+pn_typealias:
+    lea rdi, [rel prs_typealias]
+    lea rsi, [rel prs_typealias_end]
+    call out_static
+    jmp pn_named_attr
+pn_type:
+    lea rdi, [rel prs_type_node]
+    lea rsi, [rel prs_type_node_end]
+    call out_static
+    mov rdi, [r14 + AN_TOKIDX]
+    test rdi, rdi
+    jne pn_type_ident
+    lea rdi, [rel prs_unit_type]
+    lea rsi, [rel prs_unit_type_end]
+    call out_static
+    jmp pn_newline
+pn_type_ident:
+    lea rdi, [rel prs_name]
+    lea rsi, [rel prs_name_end]
+    call out_static
+    mov rdi, [r14 + AN_TOKIDX]
+    call print_raw_tok
+    jmp pn_newline
+pn_returntype:
+    lea rdi, [rel prs_returntype]
+    lea rsi, [rel prs_returntype_end]
+    call out_static
+    jmp pn_newline
+pn_let:
+    lea rdi, [rel prs_let]
+    lea rsi, [rel prs_let_end]
+    call out_static
+pn_named_attr:
+    mov rdi, [r14 + AN_TOKIDX]
+    test rdi, rdi
+    je pn_newline
+    lea rdi, [rel prs_name]
+    lea rsi, [rel prs_name_end]
+    call out_static
+    mov rdi, [r14 + AN_TOKIDX]
+    call print_raw_tok
+    jmp pn_newline
+pn_statement:
+    lea rdi, [rel prs_statement]
+    lea rsi, [rel prs_statement_end]
+    call out_static
+    jmp pn_newline
+pn_expr_ident:
+    lea rdi, [rel prs_expr]
+    lea rsi, [rel prs_expr_end]
+    call out_static
+    lea rdi, [rel prs_expr_ident]
+    lea rsi, [rel prs_expr_ident_end]
+    call out_static
+    mov rdi, [r14 + AN_TEXT_PTR]
+    mov rsi, [r14 + AN_TEXT_LEN]
+    call out_append
+    jmp pn_newline
+pn_expr_literal:
+    lea rdi, [rel prs_expr]
+    lea rsi, [rel prs_expr_end]
+    call out_static
+    lea rdi, [rel prs_expr_literal]
+    lea rsi, [rel prs_expr_literal_end]
+    call out_static
+    mov rdi, [r14 + AN_TEXT_PTR]
+    mov rsi, [r14 + AN_TEXT_LEN]
+    call print_escaped
+    mov edi, 0x22
+    call out_byte
+    jmp pn_newline
+pn_expr_scope:
+    lea rdi, [rel prs_expr]
+    lea rsi, [rel prs_expr_end]
+    call out_static
+    lea rdi, [rel prs_expr_scope]
+    lea rsi, [rel prs_expr_scope_end]
+    call out_static
+    jmp pn_newline
+pn_expr_paren:
+    lea rdi, [rel prs_expr]
+    lea rsi, [rel prs_expr_end]
+    call out_static
+    lea rdi, [rel prs_expr_paren]
+    lea rsi, [rel prs_expr_paren_end]
+    call out_static
+    jmp pn_newline
+pn_expr_call:
+    lea rdi, [rel prs_expr]
+    lea rsi, [rel prs_expr_end]
+    call out_static
+    lea rdi, [rel prs_expr_call]
+    lea rsi, [rel prs_expr_call_end]
+    call out_static
+    jmp pn_newline
+pn_expr_op:
+    lea rdi, [rel prs_expr]
+    lea rsi, [rel prs_expr_end]
+    call out_static
+    mov edi, 0x20
+    call out_byte
+    mov rdi, [r14 + AN_TEXT_PTR]
+    mov rsi, [r14 + AN_TEXT_LEN]
+    call out_append
+    jmp pn_newline
+pn_newline:
+    mov edi, 0xa
+    call out_byte
+    mov rbx, [r14 + AN_FIRST]
+pn_child_loop:
+    test rbx, rbx
+    je pn_done
+    mov rdi, rbx
+    mov rsi, r13
+    inc rsi
+    call print_node
+    mov rdi, rbx
+    call ast_ptr
+    mov rbx, [rax + AN_NEXT]
+    jmp pn_child_loop
+pn_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+print_raw_tok: // rdi=1-based token 索引，直接输出原文
+    call tok1_ptr
+    mov rdi, [rax + TK_PTR]
+    mov rsi, [rax + TK_LEN]
+    jmp out_append
+
+print_hex_digit: // edi=0..15
+    lea rax, [rel prs_hex]
+    add rax, rdi
+    movzx edi, byte [rax]
+    jmp out_byte
+
+print_escaped: // rdi=ptr, rsi=len，输出转义后的文本
+{
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    lea r13, [rdi + rsi]
+pe_loop:
+    cmp r12, r13
+    jae pe_done
+    movzx r14d, byte [r12]
+    inc r12
+    cmp r14d, 0x22
+    je pe_quote
+    cmp r14d, 0x5c
+    je pe_bs
+    cmp r14d, 0x0a
+    je pe_nl
+    cmp r14d, 0x0d
+    je pe_cr
+    cmp r14d, 0x09
+    je pe_tab
+    cmp r14d, 0x20
+    jb pe_hex
+    cmp r14d, 0x7e
+    ja pe_hex
+    mov edi, r14d
+    call out_byte
+    jmp pe_loop
+pe_quote:
+    lea rdi, [rel prs_esc_quote]
+    lea rsi, [rel prs_esc_quote_end]
+    call out_static
+    jmp pe_loop
+pe_bs:
+    lea rdi, [rel prs_esc_bs]
+    lea rsi, [rel prs_esc_bs_end]
+    call out_static
+    jmp pe_loop
+pe_nl:
+    lea rdi, [rel prs_esc_nl]
+    lea rsi, [rel prs_esc_nl_end]
+    call out_static
+    jmp pe_loop
+pe_cr:
+    lea rdi, [rel prs_esc_cr]
+    lea rsi, [rel prs_esc_cr_end]
+    call out_static
+    jmp pe_loop
+pe_tab:
+    lea rdi, [rel prs_esc_tab]
+    lea rsi, [rel prs_esc_tab_end]
+    call out_static
+    jmp pe_loop
+pe_hex:
+    lea rdi, [rel prs_esc_x]
+    lea rsi, [rel prs_esc_x_end]
+    call out_static
+    mov edi, r14d
+    shr edi, 4
+    call print_hex_digit
+    mov edi, r14d
+    and edi, 0xf
+    call print_hex_digit
+    jmp pe_loop
+pe_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+prmsg_write_fail:
+    .str "cannot write output"
+prmsg_write_fail_end:
+
+prs_root:
+    .str "Root"
+prs_root_end:
+prs_func:
+    .str "FunctionDecl"
+prs_func_end:
+prs_params:
+    .str "Params"
+prs_params_end:
+prs_args:
+    .str "Args"
+prs_args_end:
+prs_callee:
+    .str "Callee"
+prs_callee_end:
+prs_param:
+    .str "Param"
+prs_param_end:
+prs_body:
+    .str "Body"
+prs_body_end:
+prs_typealias:
+    .str "TypeAlias"
+prs_typealias_end:
+prs_type_node:
+    .str "Type"
+prs_type_node_end:
+prs_unit_type:
+    .str " name=()"
+prs_unit_type_end:
+prs_returntype:
+    .str "ReturnType"
+prs_returntype_end:
+prs_let:
+    .str "Let"
+prs_let_end:
+prs_name:
+    .str " name="
+prs_name_end:
+prs_statement:
+    .str "Statement"
+prs_statement_end:
+prs_expr:
+    .str "Expression"
+prs_expr_end:
+prs_expr_ident:
+    .str " identifier name="
+prs_expr_ident_end:
+prs_expr_literal:
+    .str " literal text=\""
+prs_expr_literal_end:
+prs_expr_scope:
+    .str " scope"
+prs_expr_scope_end:
+prs_expr_paren:
+    .str " paren"
+prs_expr_paren_end:
+prs_expr_call:
+    .str " call"
+prs_expr_call_end:
+prs_esc_quote:
+    .u8 0x5c, 0x22
+prs_esc_quote_end:
+prs_esc_bs:
+    .u8 0x5c, 0x5c
+prs_esc_bs_end:
+prs_esc_nl:
+    .u8 0x5c, 0x6e
+prs_esc_nl_end:
+prs_esc_cr:
+    .u8 0x5c, 0x72
+prs_esc_cr_end:
+prs_esc_tab:
+    .u8 0x5c, 0x74
+prs_esc_tab_end:
+prs_esc_x:
+    .u8 0x5c, 0x78
+prs_esc_x_end:
+prs_hex:
+    .str "0123456789abcdef"
+
