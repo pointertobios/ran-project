@@ -15,17 +15,6 @@ build_token_tree: // -> rax=0 成功，-1 失败
     mov [GUARD_R14], r14
     mov [GUARD_R15], r15
     mov qword [ERR_HAS_POS], 0
-    call build_token_tree_internal
-    xor eax, eax
-    ret
-
-build_token_tree_internal:
-{
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
     mov rdi, TT_BUF
     call std.buf.init
     mov rdi, STACK_BUF
@@ -35,11 +24,49 @@ build_token_tree_internal:
     mov rdi, TTG_ROOT
     call tt_new_node
     mov [TT_ROOT], rax
-    mov rdi, rax
+    mov rdx, rax
+    xor edi, edi
+    mov rsi, [TOK_BUF + RB_LEN]
+    shr rsi, 6
+    call build_token_tree_internal
+    xor eax, eax
+    ret
+
+    .export build_token_tree_append
+build_token_tree_append: // rdi=起始 token(1-based), rsi=结束 token 数 -> rax=新根 tt 索引
+    mov [GUARD_RSP], rsp
+    mov [GUARD_RBX], rbx
+    mov [GUARD_RBP], rbp
+    mov [GUARD_R12], r12
+    mov [GUARD_R13], r13
+    mov [GUARD_R14], r14
+    mov [GUARD_R15], r15
+    mov qword [ERR_HAS_POS], 0
+    mov qword [STACK_BUF + RB_LEN], 0
+    push rdi
+    push rsi
+    mov rdi, TTG_ROOT
+    call tt_new_node
+    mov rdx, rax
+    pop rsi
+    pop rdi
+    dec rdi
+    call build_token_tree_internal
+    ret
+
+build_token_tree_internal: // rdi=起始 0-based token, rsi=结束 token 数, rdx=根 tt 索引 -> rax=根 tt 索引
+{
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbp, rdx
+    mov r12, rsi
+    mov r13, rdi
+    mov rdi, rbp
     call tt_push
-    mov r12, [TOK_BUF + RB_LEN]
-    shr r12, 6
-    xor r13d, r13d
 build_tt_loop:
     cmp r13, r12
     jae build_tt_missing_eof
@@ -106,7 +133,7 @@ build_tt_close_group:
     call tt_top
     test rax, rax
     je build_tt_unmatched_close
-    cmp rax, [TT_ROOT]
+    cmp rax, rbp
     je build_tt_unmatched_close
     mov rbx, rax
     mov rdi, rbx
@@ -173,9 +200,10 @@ build_tt_eof_ok:
     mov rcx, r13
     inc rcx
     mov [rax + TT_TOKIDX], rcx
-    mov rdi, [TT_ROOT]
+    mov rdi, rbp
     mov rsi, r15
     call tt_append_child
+    mov rax, rbp
     jmp build_tt_done
 build_tt_missing_eof:
     lea rdi, [rel msg_missing_eof]
@@ -186,6 +214,7 @@ build_tt_done:
     pop r14
     pop r13
     pop r12
+    pop rbp
     pop rbx
     ret
 }

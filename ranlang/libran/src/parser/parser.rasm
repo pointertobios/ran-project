@@ -1,10 +1,12 @@
 // libran 语法分析：解析函数声明并构建语法树
     .include "../defs.rasmh"
     .include "std/buf.rasmh"
+    .include "std/io/file.rasmh"
 
     .extern tok1_ptr, tt_ptr, ast_ptr
     .extern ast_new_node, ast_append_child
     .extern die_tok, die_tt
+    .extern lex_source_append, build_token_tree_append
 
     .export parse_program
 parse_program: // rdi=token tree 根节点索引 -> rax=语法树根节点索引或 -1
@@ -28,6 +30,7 @@ parse_program_internal: // rdi=token tree 根节点索引 -> rax=语法树根节
     mov rdi, AST_BUF
     call std.buf.init
     mov qword [PATH_ARENA_NEXT], PATH_ARENA_BASE
+    call init_root_dir
     xor edi, edi
     call ast_new_node
     mov rdi, AN_ROOT
@@ -102,7 +105,7 @@ scope_ident:
     cmp rcx, 0x4
     je scope_try_type
     cmp rcx, 0x3
-    je scope_try_let
+    je scope_try_len3
     cmp rcx, 0x6
     je scope_try_len6
     jmp scope_not_decl
@@ -131,9 +134,53 @@ scope_try_type:
     call parse_type_alias
     mov r14, rax
     jmp scope_loop
-scope_try_let:
+scope_try_len3:
     cmp byte [rdx], 0x6c
+    je scope_try_let
+    cmp byte [rdx], 0x70
+    je scope_try_pub
+    cmp byte [rdx], 0x6d
+    je scope_try_mod
+    cmp byte [rdx], 0x75
+    je scope_try_use
+    jmp scope_not_decl
+scope_try_pub:
+    cmp byte [rdx + 0x1], 0x75
     jne scope_not_decl
+    cmp byte [rdx + 0x2], 0x62
+    jne scope_not_decl
+    mov rdi, r13
+    mov rsi, r14
+    call parse_pub_decl
+    mov r14, rax
+    jmp scope_loop
+scope_try_mod:
+    cmp byte [rdx + 0x1], 0x6f
+    jne scope_not_decl
+    cmp byte [rdx + 0x2], 0x64
+    jne scope_not_decl
+    mov rdi, r13
+    mov rsi, r14
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    call parse_module_item
+    mov r14, rax
+    jmp scope_loop
+scope_try_use:
+    cmp byte [rdx + 0x1], 0x73
+    jne scope_not_decl
+    cmp byte [rdx + 0x2], 0x65
+    jne scope_not_decl
+    mov rdi, r13
+    mov rsi, r14
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    call parse_module_item
+    mov r14, rax
+    jmp scope_loop
+scope_try_let:
     cmp byte [rdx + 0x1], 0x65
     jne scope_not_decl
     cmp byte [rdx + 0x2], 0x74
@@ -272,6 +319,7 @@ skip_done:
 }
 
     .include "path.rasmh"
+    .include "module.rasmh"
     .include "function.rasmh"
     .include "alias.rasmh"
     .include "let.rasmh"

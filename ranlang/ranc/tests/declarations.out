@@ -53,9 +53,9 @@ AstRoot
         Type builtin=i32
       Expression literal text="2"
         Type builtin=i32
-  Let extern name=::e
+  Let extern name=e
     Type builtin=i32
-  FunctionDecl extern conv=ranlang abi=C name=::ext
+  FunctionDecl extern conv=ranlang abi=C name=ext
     Params
       Param name=a
         Type alias=A
@@ -64,7 +64,7 @@ AstRoot
           Types
     ReturnType
       Type builtin=i32
-  FunctionDecl extern conv=ranlang abi=C name=::ext2
+  FunctionDecl extern conv=ranlang abi=C name=ext2
     Params
     ReturnType
       Type tuple
@@ -85,9 +85,9 @@ AstRoot
         Type alias=C
         Expression literal text="'c'"
           Type builtin=char
-      Let extern name=::p
+      Let extern name=p
         Type alias=A
-      FunctionDecl extern conv=ranlang abi=C name=::q
+      FunctionDecl extern conv=ranlang abi=C name=q
         Params
         ReturnType
           Type tuple

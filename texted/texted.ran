@@ -2,26 +2,45 @@
 
 type Buf = (*u8, usize, usize);
 
-extern fn ::std::buf::init(buf: *mut Buf) -> i32;
-extern fn ::std::buf::free(buf: *mut Buf) -> i32;
-extern fn ::std::buf::reserve(buf: *mut Buf, capacity: usize) -> i32;
-extern fn ::std::buf::resize(buf: *mut Buf, new_len: usize) -> i32;
-extern fn ::std::buf::insert(buf: *mut Buf, offset: usize, src: *u8, len: usize) -> i32;
-extern fn ::std::buf::delete(buf: *mut Buf, offset: usize, count: usize) -> i32;
-extern fn ::std::buf::swap(a: *mut Buf, b: *mut Buf) -> i32;
-extern fn ::std::mem::allocate(size: usize) -> *u8;
-extern fn ::std::mem::deallocate(ptr: *u8) -> i32;
-extern fn ::std::io::file::read_all_buf(path: *u8, path_len: usize, buf: *mut Buf) -> isize;
-extern fn ::std::io::file::write_file(path: *u8, path_len: usize, buf: *u8, len: usize) -> i32;
-extern fn ::std::io::file::read_line_fd(fd: i32, buf: *u8, len: usize) -> isize;
-extern fn ::std::io::write_stdout(buf: *u8, len: usize) -> i32;
-extern fn ::std::io::write_stderr(buf: *u8, len: usize) -> i32;
-extern fn ::std::parse::u32(ptr: *u8, len: usize) -> (usize, usize);
-extern fn ::std::parse::u64_to_dec(value: usize, buf: *u8, len: usize) -> isize;
-extern fn ::std::text::count_lines(ptr: *u8, len: usize) -> usize;
-extern fn ::std::text::find_line(ptr: *u8, len: usize, line: usize) -> (*u8, usize);
-extern fn ::std::text::trim(ptr: *u8, len: usize) -> (*u8, usize);
-extern fn ::std::text::skip_ws(ptr: *u8, len: usize) -> (*u8, usize);
+mod std {
+    pub mod buf {
+        pub extern fn init(buf: *mut ::Buf) -> i32;
+        pub extern fn free(buf: *mut ::Buf) -> i32;
+        pub extern fn reserve(buf: *mut ::Buf, capacity: usize) -> i32;
+        pub extern fn resize(buf: *mut ::Buf, new_len: usize) -> i32;
+        pub extern fn insert(buf: *mut ::Buf, offset: usize, src: *u8, len: usize) -> i32;
+        pub extern fn delete(buf: *mut ::Buf, offset: usize, count: usize) -> i32;
+        pub extern fn swap(a: *mut ::Buf, b: *mut ::Buf) -> i32;
+    }
+
+    pub mod mem {
+        pub extern fn allocate(size: usize) -> *u8;
+        pub extern fn deallocate(ptr: *u8) -> i32;
+    }
+
+    pub mod io {
+        pub mod file {
+            pub extern fn read_all_buf(path: *u8, path_len: usize, buf: *mut ::Buf) -> isize;
+            pub extern fn write_file(path: *u8, path_len: usize, buf: *u8, len: usize) -> i32;
+            pub extern fn read_line_fd(fd: i32, buf: *u8, len: usize) -> isize;
+        }
+
+        pub extern fn write_stdout(buf: *u8, len: usize) -> i32;
+        pub extern fn write_stderr(buf: *u8, len: usize) -> i32;
+    }
+
+    pub mod parse {
+        pub extern fn u32(ptr: *u8, len: usize) -> (usize, usize);
+        pub extern fn u64_to_dec(value: usize, buf: *u8, len: usize) -> isize;
+    }
+
+    pub mod text {
+        pub extern fn count_lines(ptr: *u8, len: usize) -> usize;
+        pub extern fn find_line(ptr: *u8, len: usize, line: usize) -> (*u8, usize);
+        pub extern fn trim(ptr: *u8, len: usize) -> (*u8, usize);
+        pub extern fn skip_ws(ptr: *u8, len: usize) -> (*u8, usize);
+    }
+}
 
 let doc: mut = (nullptr as *u8, 0, 0);
 let line_buf: mut = nullptr as *u8;

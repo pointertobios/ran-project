@@ -83,6 +83,8 @@ bc_try_type:
 bc_try_let:
     cmp byte [rbp], 0x66
     je bc_try_for
+    cmp byte [rbp], 0x75
+    je bc_try_use
     cmp byte [rbp], 0x6c
     jne bc_expr
     cmp byte [rbp + 0x1], 0x65
@@ -93,6 +95,19 @@ bc_try_let:
     mov rsi, r13
     mov rdx, [BC_ENDTOK]
     call parse_let_decl
+    mov r13, rax
+    jmp bc_loop
+bc_try_use:
+    cmp byte [rbp + 0x1], 0x73
+    jne bc_expr
+    cmp byte [rbp + 0x2], 0x65
+    jne bc_expr
+    mov rdi, [BC_PARENT]
+    mov rsi, r13
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    call parse_use_decl
     mov r13, rax
     jmp bc_loop
 bc_try_for:

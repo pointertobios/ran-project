@@ -1,0 +1,3338 @@
+// libran 模块系统：模块树、use 解析、可见性与 RST 重写
+md_entry_alloc: // rdi=buf 描述符, rsi=条目大小 -> rax=零初始化条目地址
+{
+    alias MAE_BUF = rsp
+    alias MAE_SIZE = rsp + 0x8
+    alias MAE_OFF = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x20
+    mov [MAE_BUF], rdi
+    mov [MAE_SIZE], rsi
+    mov rax, [rdi + RB_LEN]
+    mov [MAE_OFF], rax
+    add rsi, rax
+    mov rdi, [MAE_BUF]
+    call std.buf.reserve
+    test rax, rax
+    js md_alloc_oom
+    mov rdi, [MAE_BUF]
+    mov rsi, [MAE_OFF]
+    add rsi, [MAE_SIZE]
+    call std.buf.resize
+    test rax, rax
+    js md_alloc_oom
+    mov rax, [MAE_BUF]
+    mov rax, [rax + RB_PTR]
+    add rax, [MAE_OFF]
+    mov r12, rax
+    xor rcx, rcx
+md_alloc_zero_loop:
+    cmp rcx, [MAE_SIZE]
+    jae md_alloc_zero_done
+    mov byte [r12 + rcx], 0
+    inc rcx
+    jmp md_alloc_zero_loop
+md_alloc_zero_done:
+    mov rax, r12
+    add rsp, 0x20
+    pop r12
+    pop rbx
+    ret
+}
+md_alloc_oom:
+    call fatal_oom
+
+md_arena_put: // rdi=src, rsi=len -> rax=起始地址, rdx=长度
+{
+    push rbx
+    mov rbx, [PATH_ARENA_NEXT]
+    mov r8, rdi
+    mov r9, rsi
+    xor rcx, rcx
+md_arena_copy_loop:
+    cmp rcx, r9
+    jae md_arena_copy_done
+    mov r10b, [r8 + rcx]
+    mov [rbx + rcx], r10b
+    inc rcx
+    jmp md_arena_copy_loop
+md_arena_copy_done:
+    add rbx, r9
+    mov [PATH_ARENA_NEXT], rbx
+    mov rax, r8
+    mov rax, rbx
+    sub rax, r9
+    mov rdx, r9
+    pop rbx
+    ret
+}
+
+md_build_path: // rdi=父路径 ptr, rsi=父路径 len, rdx=名称 ptr, rcx=名称 len -> rax=路径 ptr, rdx=len
+{
+    alias MBP_PP = rsp
+    alias MBP_PL = rsp + 0x8
+    alias MBP_NP = rsp + 0x10
+    alias MBP_NL = rsp + 0x18
+    alias MBP_START = rsp + 0x20
+    push rbx
+    sub rsp, 0x28
+    mov [MBP_PP], rdi
+    mov [MBP_PL], rsi
+    mov [MBP_NP], rdx
+    mov [MBP_NL], rcx
+    mov rax, [PATH_ARENA_NEXT]
+    mov [MBP_START], rax
+    cmp qword [MBP_PL], 0
+    je mbp_name
+    mov rdi, [MBP_PP]
+    mov rsi, [MBP_PL]
+    call md_arena_put
+    lea rdi, [rel md_sep_str]
+    mov esi, 2
+    call md_arena_put
+mbp_name:
+    mov rdi, [MBP_NP]
+    mov rsi, [MBP_NL]
+    call md_arena_put
+    mov rax, [MBP_START]
+    mov rdx, [PATH_ARENA_NEXT]
+    sub rdx, rax
+    add rsp, 0x28
+    pop rbx
+    ret
+}
+
+md_find_mod_by_path: // rdi=路径 ptr, rsi=len -> rax=模块 id 或 -1
+{
+    alias MFP_PTR = rsp
+    alias MFP_LEN = rsp + 0x8
+    alias MFP_OFF = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov [MFP_PTR], rdi
+    mov [MFP_LEN], rsi
+    xor rbx, rbx
+mfp_loop:
+    cmp rbx, [MOD_TABLE_BUF + RB_LEN]
+    jae mfp_none
+    mov r12, [MOD_TABLE_BUF + RB_PTR]
+    add r12, rbx
+    mov rdi, [r12 + ME_PATH_PTR]
+    mov rsi, [r12 + ME_PATH_LEN]
+    mov rdx, [MFP_PTR]
+    mov rcx, [MFP_LEN]
+    call sem_names_equal
+    test rax, rax
+    jne mfp_found
+    add rbx, ME_SIZE
+    jmp mfp_loop
+mfp_found:
+    mov rax, rbx
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+mfp_none:
+    mov rax, -1
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+md_resolve_local_path: // rdi=名称 ptr, rsi=len, rdx=ns, rcx=当前模块 id, r8=tok -> rax=kind, rdx=目标 ptr, rcx=len, r8=目标模块 id
+{
+    alias MRLP_NAME = rsp
+    alias MRLP_LEN = rsp + 0x8
+    alias MRLP_NS = rsp + 0x10
+    alias MRLP_MOD = rsp + 0x18
+    alias MRLP_TOK = rsp + 0x20
+    alias MRLP_SEG = rsp + 0x28
+    alias MRLP_SLEN = rsp + 0x30
+    alias MRLP_NEXT = rsp + 0x38
+    alias MRLP_NLEN = rsp + 0x40
+    alias MRLP_TMOD = rsp + 0x48
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x50
+    mov [MRLP_NAME], rdi
+    mov [MRLP_LEN], rsi
+    mov [MRLP_NS], rdx
+    mov [MRLP_MOD], rcx
+    mov [MRLP_TOK], r8
+    mov rbx, rdi
+    mov r12, rsi
+    xor ecx, ecx
+mrlp_scan:
+    cmp rcx, r12
+    jae mrlp_none
+    mov rax, r12
+    sub rax, 1
+    cmp rcx, rax
+    jae mrlp_next
+    cmp byte [rbx + rcx], 0x3a
+    jne mrlp_next
+    cmp byte [rbx + rcx + 1], 0x3a
+    je mrlp_found_sep
+mrlp_next:
+    inc rcx
+    jmp mrlp_scan
+mrlp_found_sep:
+    cmp rcx, 0
+    je mrlp_none
+    mov [MRLP_SEG], rbx
+    mov [MRLP_SLEN], rcx
+    lea rax, [rbx + rcx + 2]
+    mov [MRLP_NEXT], rax
+    mov rdx, r12
+    sub rdx, rcx
+    sub rdx, 2
+    mov [MRLP_NLEN], rdx
+    test rdx, rdx
+    je mrlp_none
+    mov rdi, [MRLP_SEG]
+    mov rsi, [MRLP_SLEN]
+    xor edx, edx
+    call md_local_resolve
+    cmp rax, 2
+    jne mrlp_none
+    cmp r8, 1
+    jne mrlp_none
+    // rdx/rcx 为模块路径
+    mov rdi, rdx
+    mov rsi, rcx
+    call md_find_mod_by_path
+    test rax, rax
+    js mrlp_none
+    mov [MRLP_TMOD], rax
+    mov rdi, rax
+    mov rsi, [MRLP_NEXT]
+    mov rdx, [MRLP_NLEN]
+    mov rcx, [MRLP_NS]
+    mov r8, [MRLP_MOD]
+    mov r9, [MRLP_TOK]
+    call md_resolve_path
+    jmp mrlp_done
+mrlp_none:
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+    mov r8, -1
+mrlp_done:
+    add rsp, 0x50
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+md_make_abs: // rdi=目标路径 ptr, rsi=len -> rax=规范路径 ptr, rdx=len
+{
+    alias MMA_PTR = rsp
+    alias MMA_LEN = rsp + 0x8
+    alias MMA_START = rsp + 0x10
+    sub rsp, 0x18
+    mov [MMA_PTR], rdi
+    mov [MMA_LEN], rsi
+    mov rax, [PATH_ARENA_NEXT]
+    mov [MMA_START], rax
+    mov rdi, [MMA_PTR]
+    mov rsi, [MMA_LEN]
+    call md_arena_put
+    mov rax, [MMA_START]
+    mov rdx, [PATH_ARENA_NEXT]
+    sub rdx, rax
+    add rsp, 0x18
+    ret
+}
+
+md_mod_ptr: // rdi=模块 id(表偏移) -> rax=模块条目地址
+    mov rax, [MOD_TABLE_BUF + RB_PTR]
+    add rax, rdi
+    ret
+
+md_append_module: // rdi=父模块 id, rsi=名称 ptr, rdx=名称 len, rcx=可见性种类, r8=路径 ptr, r9=路径 len, r10=RST 节点 -> rax=新模块 id
+{
+    alias MAM_PARENT = rsp
+    alias MAM_NAME = rsp + 0x8
+    alias MAM_NLEN = rsp + 0x10
+    alias MAM_VKIND = rsp + 0x18
+    alias MAM_VPTR = rsp + 0x20
+    alias MAM_VLEN = rsp + 0x28
+    alias MAM_RST = rsp + 0x30
+    alias MAM_PATH = rsp + 0x38
+    alias MAM_PLEN = rsp + 0x40
+    alias MAM_ID = rsp + 0x48
+    alias MAM_PENTRY = rsp + 0x50
+    push rbx
+    push r12
+    sub rsp, 0x58
+    mov [MAM_PARENT], rdi
+    mov [MAM_NAME], rsi
+    mov [MAM_NLEN], rdx
+    mov [MAM_VKIND], rcx
+    mov [MAM_VPTR], r8
+    mov [MAM_VLEN], r9
+    mov [MAM_RST], r10
+    mov rdi, [MAM_PARENT]
+    call md_mod_ptr
+    mov [MAM_PENTRY], rax
+    mov rdi, [rax + ME_PATH_PTR]
+    mov rsi, [rax + ME_PATH_LEN]
+    mov rdx, [MAM_NAME]
+    mov rcx, [MAM_NLEN]
+    call md_build_path
+    mov [MAM_PATH], rax
+    mov [MAM_PLEN], rdx
+    mov rdi, MOD_TABLE_BUF
+    mov esi, ME_SIZE
+    call md_entry_alloc
+    mov rbx, rax
+    mov rax, [MOD_TABLE_BUF + RB_PTR]
+    sub rbx, rax
+    mov [MAM_ID], rbx
+    mov rax, [MOD_TABLE_BUF + RB_PTR]
+    add rax, rbx
+    mov rdx, [MAM_NAME]
+    mov [rax + ME_NAME_PTR], rdx
+    mov rdx, [MAM_NLEN]
+    mov [rax + ME_NAME_LEN], rdx
+    mov rdx, [MAM_PATH]
+    mov [rax + ME_PATH_PTR], rdx
+    mov rdx, [MAM_PLEN]
+    mov [rax + ME_PATH_LEN], rdx
+    mov rdx, [MAM_PARENT]
+    mov [rax + ME_PARENT], rdx
+    mov rdx, [MAM_VKIND]
+    mov [rax + ME_VIS_KIND], rdx
+    mov qword [rax + ME_VIS_TARGET], -1
+    mov rdx, [MAM_RST]
+    mov [rax + ME_RST], rdx
+    mov rdx, [MAM_VPTR]
+    mov [rax + ME_VIS_PATH_PTR], rdx
+    mov rdx, [MAM_VLEN]
+    mov [rax + ME_VIS_PATH_LEN], rdx
+    mov rax, [MAM_ID]
+    add rsp, 0x58
+    pop r12
+    pop rbx
+    ret
+}
+
+md_find_mod_by_rst: // rdi=RST 节点 -> rax=模块 id 或 -1
+{
+    push rbx
+    push r12
+    mov r12, rdi
+    xor rbx, rbx
+md_fmbr_loop:
+    cmp rbx, [MOD_TABLE_BUF + RB_LEN]
+    jae md_fmbr_none
+    mov rax, [MOD_TABLE_BUF + RB_PTR]
+    add rax, rbx
+    cmp [rax + ME_RST], r12
+    je md_fmbr_found
+    add rbx, ME_SIZE
+    jmp md_fmbr_loop
+md_fmbr_found:
+    mov rax, rbx
+    pop r12
+    pop rbx
+    ret
+md_fmbr_none:
+    mov rax, -1
+    pop r12
+    pop rbx
+    ret
+}
+
+md_build_tree: // rdi=RST 模块节点, rsi=模块 id
+{
+    alias MBT_NODE = rsp
+    alias MBT_MOD = rsp + 0x8
+    alias MBT_CUR = rsp + 0x10
+    alias MBT_NEXT = rsp + 0x18
+    alias MBT_VKIND = rsp + 0x20
+    alias MBT_VPTR = rsp + 0x28
+    alias MBT_VLEN = rsp + 0x30
+    alias MBT_NAME = rsp + 0x38
+    alias MBT_NLEN = rsp + 0x40
+    alias MBT_NEW = rsp + 0x48
+    push rbx
+    push r12
+    sub rsp, 0x50
+    mov [MBT_NODE], rdi
+    mov [MBT_MOD], rsi
+    mov rdi, [MBT_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [MBT_CUR], rcx
+mbt_loop:
+    mov rcx, [MBT_CUR]
+    test rcx, rcx
+    je mbt_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MBT_NEXT], rdx
+    cmp qword [rax + AN_KIND], AN_MOD
+    jne mbt_next
+    mov r12, rcx
+    mov rdi, r12
+    call sem_node_name
+    mov [MBT_NAME], rax
+    mov [MBT_NLEN], rdx
+    mov rdi, r12
+    call ast_ptr
+    mov rcx, [rax + AN_DECL_FLAGS]
+    shr rcx, AN_VIS_SHIFT
+    and ecx, 7
+    mov [MBT_VKIND], rcx
+    mov rbx, r12
+    shl rbx, 4
+    add rbx, VIS_PATH_BASE
+    mov rcx, [rbx]
+    mov [MBT_VPTR], rcx
+    mov rcx, [rbx + 0x8]
+    mov [MBT_VLEN], rcx
+    mov rdi, [MBT_MOD]
+    mov rsi, [MBT_NAME]
+    mov rdx, [MBT_NLEN]
+    mov rcx, [MBT_VKIND]
+    mov r8, [MBT_VPTR]
+    mov r9, [MBT_VLEN]
+    mov r10, r12
+    call md_append_module
+    mov [MBT_NEW], rax
+    mov rdi, r12
+    mov rsi, rax
+    call md_build_tree
+mbt_next:
+    mov rcx, [MBT_NEXT]
+    mov [MBT_CUR], rcx
+    jmp mbt_loop
+mbt_done:
+    add rsp, 0x50
+    pop r12
+    pop rbx
+    ret
+}
+
+md_find_item_dup: // rdi=模块 id, rsi=名称 ptr, rdx=名称 len, rcx=种类 -> rax=条目地址或 0
+{
+    alias MFD_MOD = rsp
+    alias MFD_NAME = rsp + 0x8
+    alias MFD_LEN = rsp + 0x10
+    alias MFD_KIND = rsp + 0x18
+    alias MFD_OFF = rsp + 0x20
+    push rbx
+    push r12
+    sub rsp, 0x28
+    mov [MFD_MOD], rdi
+    mov [MFD_NAME], rsi
+    mov [MFD_LEN], rdx
+    mov [MFD_KIND], rcx
+    mov qword [MFD_OFF], 0
+mfd_loop:
+    mov rax, [MFD_OFF]
+    cmp rax, [MOD_ITEM_BUF + RB_LEN]
+    jae mfd_none
+    mov rbx, [MOD_ITEM_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [MFD_MOD]
+    cmp [rbx + MI_MOD], rcx
+    jne mfd_next
+    mov rcx, [MFD_KIND]
+    cmp [rbx + MI_KIND], rcx
+    jne mfd_next
+    mov rdi, [rbx + MI_NAME_PTR]
+    mov rsi, [rbx + MI_NAME_LEN]
+    mov rdx, [MFD_NAME]
+    mov rcx, [MFD_LEN]
+    call sem_names_equal
+    test rax, rax
+    jne mfd_found
+mfd_next:
+    add qword [MFD_OFF], MI_SIZE
+    jmp mfd_loop
+mfd_found:
+    mov rax, rbx
+    add rsp, 0x28
+    pop r12
+    pop rbx
+    ret
+mfd_none:
+    xor eax, eax
+    add rsp, 0x28
+    pop r12
+    pop rbx
+    ret
+}
+
+md_collect_items: // rdi=RST 模块节点, rsi=模块 id
+{
+    alias MCI_NODE = rsp
+    alias MCI_MOD = rsp + 0x8
+    alias MCI_CUR = rsp + 0x10
+    alias MCI_NEXT = rsp + 0x18
+    alias MCI_NAME = rsp + 0x20
+    alias MCI_NLEN = rsp + 0x28
+    alias MCI_TOK = rsp + 0x30
+    alias MCI_KIND = rsp + 0x38
+    alias MCI_CANON = rsp + 0x40
+    alias MCI_CLEN = rsp + 0x48
+    alias MCI_ENTRY = rsp + 0x50
+    alias MCI_VKIND = rsp + 0x58
+    alias MCI_VPTR = rsp + 0x60
+    alias MCI_VLEN = rsp + 0x68
+    alias MCI_MENTRY = rsp + 0x70
+    alias MCI_SUBMOD = rsp + 0x78
+    push rbx
+    push r12
+    sub rsp, 0x80
+    mov [MCI_NODE], rdi
+    mov [MCI_MOD], rsi
+    mov rdi, [MCI_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [MCI_CUR], rcx
+mci_loop:
+    mov rcx, [MCI_CUR]
+    test rcx, rcx
+    je mci_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MCI_NEXT], rdx
+    mov r12, [rax + AN_KIND]
+    cmp r12, AN_MOD
+    je mci_submod
+    cmp r12, AN_TYPEALIAS
+    je mci_item
+    cmp r12, AN_FUNC
+    je mci_item
+    cmp r12, AN_LET
+    je mci_item
+    jmp mci_next
+mci_submod:
+    mov rdi, [MCI_CUR]
+    call md_find_mod_by_rst
+    test rax, rax
+    js mci_next
+    mov [MCI_SUBMOD], rax
+    mov rdi, [MCI_CUR]
+    mov rsi, rax
+    call md_collect_items
+    jmp mci_next
+mci_item:
+    cmp r12, AN_TYPEALIAS
+    jne mci_kind_value
+    mov qword [MCI_KIND], MIK_TYPE
+    jmp mci_name
+mci_kind_value:
+    mov qword [MCI_KIND], MIK_VALUE
+mci_name:
+    mov rbx, [MCI_CUR]
+    mov rdi, rbx
+    call sem_node_name
+    mov [MCI_NAME], rax
+    mov [MCI_NLEN], rdx
+    mov [MCI_TOK], rcx
+    mov rdi, [MCI_MOD]
+    mov rsi, rax
+    mov rdx, [MCI_NLEN]
+    mov rcx, [MCI_KIND]
+    call md_find_item_dup
+    test rax, rax
+    jne mci_dup
+    mov rdi, [MCI_MOD]
+    call md_mod_ptr
+    mov [MCI_MENTRY], rax
+    mov rdi, [rax + ME_PATH_PTR]
+    mov rsi, [rax + ME_PATH_LEN]
+    mov rdx, [MCI_NAME]
+    mov rcx, [MCI_NLEN]
+    call md_build_path
+    mov [MCI_CANON], rax
+    mov [MCI_CLEN], rdx
+    mov rdi, MOD_ITEM_BUF
+    mov esi, MI_SIZE
+    call md_entry_alloc
+    mov [MCI_ENTRY], rax
+    mov rcx, [MCI_MOD]
+    mov [rax + MI_MOD], rcx
+    mov rcx, [MCI_NAME]
+    mov [rax + MI_NAME_PTR], rcx
+    mov rcx, [MCI_NLEN]
+    mov [rax + MI_NAME_LEN], rcx
+    mov rcx, [MCI_CANON]
+    mov [rax + MI_CANON_PTR], rcx
+    mov rcx, [MCI_CLEN]
+    mov [rax + MI_CANON_LEN], rcx
+    mov rcx, [MCI_KIND]
+    mov [rax + MI_KIND], rcx
+    mov rdi, [MCI_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_DECL_FLAGS]
+    shr rcx, AN_VIS_SHIFT
+    and ecx, 7
+    mov [MCI_VKIND], rcx
+    mov rcx, [MCI_ENTRY]
+    mov rdx, [MCI_VKIND]
+    mov [rcx + MI_VIS_KIND], rdx
+    mov qword [rcx + MI_VIS_TARGET], -1
+    mov rdi, [MCI_CUR]
+    call ast_ptr
+    mov rdx, [MCI_TOK]
+    mov [rax + AN_TOKIDX], rdx
+    mov rdx, [MCI_CANON]
+    mov [rax + AN_TEXT_PTR], rdx
+    mov rdx, [MCI_CLEN]
+    mov [rax + AN_TEXT_LEN], rdx
+    mov rbx, [MCI_CUR]
+    shl rbx, 4
+    add rbx, VIS_PATH_BASE
+    mov rdx, [rbx]
+    mov rcx, [MCI_ENTRY]
+    mov [rcx + MI_VIS_PATH_PTR], rdx
+    mov rdx, [rbx + 0x8]
+    mov [rcx + MI_VIS_PATH_LEN], rdx
+    mov rdx, [MCI_CUR]
+    mov [rcx + MI_RST], rdx
+    jmp mci_next
+mci_dup:
+    mov rdi, [MCI_TOK]
+    cmp qword [MCI_KIND], MIK_TYPE
+    je mci_dup_type
+    lea rsi, [rel sem_msg_dup_name]
+    lea rdx, [rel sem_msg_dup_name_end]
+    jmp mci_dup_call
+mci_dup_type:
+    lea rsi, [rel sem_msg_dup_type]
+    lea rdx, [rel sem_msg_dup_type_end]
+mci_dup_call:
+    call die_tok
+mci_next:
+    mov rcx, [MCI_NEXT]
+    mov [MCI_CUR], rcx
+    jmp mci_loop
+mci_done:
+    add rsp, 0x80
+    pop r12
+    pop rbx
+    ret
+}
+
+md_vis_allowed: // rdi=目标可见模块 id, rsi=访问模块 id -> eax=1/0
+{
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+md_va_loop:
+    cmp rbx, r12
+    je md_va_yes
+    test r12, r12
+    js md_van_no
+    mov rdi, r12
+    call md_mod_ptr
+    mov r12, [rax + ME_PARENT]
+    test r12, r12
+    js md_van_no
+    jmp md_va_loop
+md_va_yes:
+    mov eax, 1
+    pop r12
+    pop rbx
+    ret
+md_van_no:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+}
+
+md_is_builtin: // rdi=名称 ptr, rsi=名称 len -> eax=1/0
+{
+    alias MIB_PTR = rsp
+    alias MIB_LEN = rsp + 0x8
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov [MIB_PTR], rdi
+    mov [MIB_LEN], rsi
+    lea rdx, [rel sem_b_char]
+    mov ecx, 4
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_str]
+    mov ecx, 3
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_bool]
+    mov ecx, 4
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_nullptr]
+    mov ecx, 7
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_i8]
+    mov ecx, 2
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_i16]
+    mov ecx, 3
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_i32]
+    mov ecx, 3
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_i64]
+    mov ecx, 3
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_i128]
+    mov ecx, 4
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_isize]
+    mov ecx, 5
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_u8]
+    mov ecx, 2
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_u16]
+    mov ecx, 3
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_u32]
+    mov ecx, 3
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_u64]
+    mov ecx, 3
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_u128]
+    mov ecx, 4
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    lea rdx, [rel sem_b_usize]
+    mov ecx, 5
+    call mib_cmp
+    test eax, eax
+    jne mib_yes
+    xor eax, eax
+    jmp mib_done
+mib_yes:
+    mov eax, 1
+mib_done:
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+mib_cmp: // rdi=名称 ptr, rsi=len, rdx=lit ptr, rcx=lit len；MIB_PTR/MIB_LEN 位于调用方栈槽
+    mov rdi, [rsp + 0x8]
+    mov rsi, [rsp + 0x10]
+    jmp sem_names_equal
+
+md_lookup_seg: // rdi=查找模块 id, rsi=段 ptr, rdx=段 len, rcx=ns, r8=访问模块 id -> rax=kind, rdx=目标 ptr, rcx=目标 len, r8=目标模块 id
+{
+    alias MLS_MOD = rsp
+    alias MLS_PTR = rsp + 0x8
+    alias MLS_LEN = rsp + 0x10
+    alias MLS_NS = rsp + 0x18
+    alias MLS_ACCESS = rsp + 0x20
+    alias MLS_OFF = rsp + 0x28
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x30
+    mov [MLS_MOD], rdi
+    mov [MLS_PTR], rsi
+    mov [MLS_LEN], rdx
+    mov [MLS_NS], rcx
+    mov [MLS_ACCESS], r8
+    mov qword [MLS_OFF], 0
+mls_mod_loop:
+    mov rax, [MLS_OFF]
+    cmp rax, [MOD_TABLE_BUF + RB_LEN]
+    jae mls_item_start
+    mov rbx, [MOD_TABLE_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [MLS_MOD]
+    cmp [rbx + ME_PARENT], rcx
+    jne mls_mod_next
+    mov rdi, [rbx + ME_NAME_PTR]
+    mov rsi, [rbx + ME_NAME_LEN]
+    mov rdx, [MLS_PTR]
+    mov rcx, [MLS_LEN]
+    call sem_names_equal
+    test rax, rax
+    je mls_mod_next
+    mov rdi, [rbx + ME_VIS_TARGET]
+    mov rsi, [MLS_ACCESS]
+    call md_vis_allowed
+    test eax, eax
+    je mls_mod_next
+    mov rax, 1
+    mov rdx, [rbx + ME_PATH_PTR]
+    mov rcx, [rbx + ME_PATH_LEN]
+    mov r8, [MLS_OFF]
+    jmp mls_done
+mls_mod_next:
+    add qword [MLS_OFF], ME_SIZE
+    jmp mls_mod_loop
+mls_item_start:
+    mov qword [MLS_OFF], 0
+mls_item_loop:
+    mov rax, [MLS_OFF]
+    cmp rax, [MOD_ITEM_BUF + RB_LEN]
+    jae mls_use_start
+    mov rbx, [MOD_ITEM_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [MLS_MOD]
+    cmp [rbx + MI_MOD], rcx
+    jne mls_item_next
+    mov rcx, [MLS_NS]
+    test rcx, rcx
+    je mls_item_kind_ok
+    mov rdx, [rbx + MI_KIND]
+    cmp rdx, MIK_TYPE
+    jne mls_item_val
+    cmp rcx, 1
+    jne mls_item_next
+    jmp mls_item_kind_ok
+mls_item_val:
+    cmp rcx, 2
+    jne mls_item_next
+mls_item_kind_ok:
+    mov rdi, [rbx + MI_NAME_PTR]
+    mov rsi, [rbx + MI_NAME_LEN]
+    mov rdx, [MLS_PTR]
+    mov rcx, [MLS_LEN]
+    call sem_names_equal
+    test rax, rax
+    je mls_item_next
+    mov rdi, [rbx + MI_VIS_TARGET]
+    mov rsi, [MLS_ACCESS]
+    call md_vis_allowed
+    test eax, eax
+    je mls_item_next
+    mov rax, [rbx + MI_KIND]
+    cmp rax, MIK_TYPE
+    je mls_item_type
+    mov rax, 3
+    jmp mls_item_kind_done
+mls_item_type:
+    mov rax, 2
+mls_item_kind_done:
+    mov rdx, [rbx + MI_CANON_PTR]
+    mov rcx, [rbx + MI_CANON_LEN]
+    mov r8, -1
+    jmp mls_done
+mls_item_next:
+    add qword [MLS_OFF], MI_SIZE
+    jmp mls_item_loop
+mls_use_start:
+    mov qword [MLS_OFF], 0
+mls_use_loop:
+    mov rax, [MLS_OFF]
+    cmp rax, [MOD_USE_BUF + RB_LEN]
+    jae mls_builtin
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [MLS_MOD]
+    cmp [rbx + UE_MOD], rcx
+    jne mls_use_next
+    cmp qword [rbx + UE_ALIAS_LEN], 0
+    je mls_use_next
+    test qword [rbx + UE_FLAGS], UEF_RESOLVED
+    je mls_use_next
+    test qword [rbx + UE_FLAGS], UEF_IGNORE
+    jne mls_use_next
+    test qword [rbx + UE_FLAGS], UEF_GLOB
+    jne mls_use_next
+    mov rcx, [MLS_NS]
+    test rcx, rcx
+    je mls_use_kind_ok
+    mov rdx, [rbx + UE_KIND]
+    cmp rdx, UEK_MODULE
+    je mls_use_next
+    cmp rdx, UEK_TYPE
+    jne mls_use_val
+    cmp rcx, 1
+    jne mls_use_next
+    jmp mls_use_kind_ok
+mls_use_val:
+    cmp rcx, 2
+    jne mls_use_next
+mls_use_kind_ok:
+    mov rdi, [rbx + UE_ALIAS_PTR]
+    mov rsi, [rbx + UE_ALIAS_LEN]
+    mov rdx, [MLS_PTR]
+    mov rcx, [MLS_LEN]
+    call sem_names_equal
+    test rax, rax
+    je mls_use_next
+    mov rdi, [rbx + UE_VIS_TARGET]
+    mov rsi, [MLS_ACCESS]
+    call md_vis_allowed
+    test eax, eax
+    je mls_use_next
+    mov rax, [rbx + UE_KIND]
+    mov rdx, [rbx + UE_TARGET_PTR]
+    mov rcx, [rbx + UE_TARGET_LEN]
+    mov r8, [rbx + UE_TARGET_MOD]
+    cmp rax, UEK_MODULE
+    je mls_use_kind_done
+    mov r8, -1
+mls_use_kind_done:
+    jmp mls_done
+mls_use_next:
+    add qword [MLS_OFF], UE_SIZE
+    jmp mls_use_loop
+mls_builtin:
+    mov rcx, [MLS_NS]
+    test rcx, rcx
+    je mls_builtin_check
+    cmp rcx, 1
+    jne mls_none
+mls_builtin_check:
+    mov rdi, [MLS_PTR]
+    mov rsi, [MLS_LEN]
+    call md_is_builtin
+    test eax, eax
+    je mls_none
+    mov rax, 4
+    mov rdx, [MLS_PTR]
+    mov rcx, [MLS_LEN]
+    mov r8, -1
+    jmp mls_done
+mls_none:
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+    mov r8, -1
+mls_done:
+    add rsp, 0x30
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+md_seg_next: // rdi=ptr, rsi=len -> rax=段 ptr, rdx=段 len, rcx=后续 ptr(0 无), r8=后续 len
+{
+    mov r9, rdi
+    mov r10, rsi
+    xor r11d, r11d
+md_sn_scan:
+    cmp r11, r10
+    jae md_sn_last
+    mov al, [r9 + r11]
+    cmp al, 0x3a
+    jne md_sn_next
+    lea rax, [r11 + 1]
+    cmp rax, r10
+    jae md_sn_next
+    cmp byte [r9 + r11 + 1], 0x3a
+    jne md_sn_next
+    mov rax, r9
+    mov rdx, r11
+    lea rcx, [r9 + r11 + 2]
+    mov r8, r10
+    sub r8, r11
+    sub r8, 2
+    ret
+md_sn_next:
+    inc r11
+    jmp md_sn_scan
+md_sn_last:
+    mov rax, r9
+    mov rdx, r10
+    xor ecx, ecx
+    xor r8d, r8d
+    ret
+}
+
+md_resolve_path: // rdi=起始模块 id, rsi=路径 ptr, rdx=len, rcx=ns, r8=访问模块 id, r9=错误 token -> rax=kind, rdx=目标 ptr, rcx=len, r8=目标模块 id
+{
+    alias MRP_MOD = rsp
+    alias MRP_PTR = rsp + 0x8
+    alias MRP_LEN = rsp + 0x10
+    alias MRP_NS = rsp + 0x18
+    alias MRP_ACCESS = rsp + 0x20
+    alias MRP_TOK = rsp + 0x28
+    alias MRP_CPTR = rsp + 0x30
+    alias MRP_CLEN = rsp + 0x38
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x40
+    mov [MRP_MOD], rdi
+    mov [MRP_PTR], rsi
+    mov [MRP_LEN], rdx
+    mov [MRP_NS], rcx
+    mov [MRP_ACCESS], r8
+    mov [MRP_TOK], r9
+    mov [MRP_CPTR], rsi
+    mov [MRP_CLEN], rdx
+    // 前导 ::
+    cmp qword [MRP_CLEN], 2
+    jb mrp_leading
+    mov rax, [MRP_CPTR]
+    cmp byte [rax], 0x3a
+    jne mrp_leading
+    cmp byte [rax + 1], 0x3a
+    jne mrp_leading
+    mov qword [MRP_MOD], 0
+    add qword [MRP_CPTR], 2
+    sub qword [MRP_CLEN], 2
+    cmp qword [MRP_CLEN], 0
+    je mrp_root_only
+mrp_leading:
+    cmp qword [MRP_CLEN], 0
+    je mrp_none
+mrp_get_seg:
+    mov rdi, [MRP_CPTR]
+    mov rsi, [MRP_CLEN]
+    call md_seg_next
+    mov r12, rax
+    mov r13, rdx
+    mov [MRP_CPTR], rcx
+    mov [MRP_CLEN], r8
+    // self
+    mov rdi, r12
+    mov rsi, r13
+    lea rdx, [rel md_kw_self]
+    mov ecx, 4
+    call md_seg_is_kw
+    test eax, eax
+    jne mrp_self_seg
+    mov rdi, r12
+    mov rsi, r13
+    lea rdx, [rel md_kw_super]
+    mov ecx, 5
+    call md_seg_is_kw
+    test eax, eax
+    jne mrp_super_seg
+    // 普通段
+mrp_lookup_cur:
+    mov rbx, [MRP_NS]
+    cmp qword [MRP_CPTR], 0
+    je mrp_lookup
+    xor ebx, ebx
+mrp_lookup:
+    mov rdi, [MRP_MOD]
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, rbx
+    mov r8, [MRP_ACCESS]
+    call md_lookup_seg
+    cmp rax, 0
+    je mrp_none
+    cmp qword [MRP_CPTR], 0
+    je mrp_done
+    cmp rax, 1
+    jne mrp_none
+    mov [MRP_MOD], r8
+    jmp mrp_get_seg
+mrp_self_seg:
+    cmp qword [MRP_CPTR], 0
+    jne mrp_get_seg
+mrp_self_end:
+    mov rdi, [MRP_MOD]
+    call md_mod_ptr
+    mov rdx, [rax + ME_PATH_PTR]
+    mov rcx, [rax + ME_PATH_LEN]
+    mov rax, 1
+    mov r8, [MRP_MOD]
+    jmp mrp_done
+mrp_super_seg:
+    mov rdi, [MRP_MOD]
+    call md_mod_ptr
+    mov rbx, [rax + ME_PARENT]
+    test rbx, rbx
+    js mrp_super_error
+    mov [MRP_MOD], rbx
+    cmp qword [MRP_CPTR], 0
+    je mrp_super_end
+    // 后续是否仍为 super
+    mov rdi, [MRP_CPTR]
+    mov rsi, [MRP_CLEN]
+    call md_seg_next
+    mov r12, rax
+    mov r13, rdx
+    mov [MRP_CPTR], rcx
+    mov [MRP_CLEN], r8
+    mov rdi, r12
+    mov rsi, r13
+    lea rdx, [rel md_kw_super]
+    mov ecx, 5
+    call md_seg_is_kw
+    test eax, eax
+    jne mrp_super_seg
+    mov rdi, r12
+    mov rsi, r13
+    lea rdx, [rel md_kw_self]
+    mov ecx, 4
+    call md_seg_is_kw
+    test eax, eax
+    jne mrp_self_end
+    jmp mrp_lookup_cur
+mrp_super_end:
+    mov rdi, [MRP_MOD]
+    call md_mod_ptr
+    mov rdx, [rax + ME_PATH_PTR]
+    mov rcx, [rax + ME_PATH_LEN]
+    mov rax, 1
+    mov r8, [MRP_MOD]
+    jmp mrp_done
+mrp_root_only:
+    mov rdi, 0
+    call md_mod_ptr
+    mov rdx, [rax + ME_PATH_PTR]
+    mov rcx, [rax + ME_PATH_LEN]
+    mov rax, 1
+    xor r8d, r8d
+    jmp mrp_done
+mrp_super_error:
+    mov rdi, [MRP_TOK]
+    test rdi, rdi
+    je mrp_none
+    lea rsi, [rel sem_msg_super_root]
+    lea rdx, [rel sem_msg_super_root_end]
+    call die_tok
+mrp_none:
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+    mov r8, -1
+mrp_done:
+    add rsp, 0x40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+md_vis_finalize: // rdi=所属模块 id, rsi=可见性种类, rdx=路径 ptr, rcx=len, r8=token -> rax=可见目标模块 id
+{
+    alias MVF_OWNER = rsp
+    alias MVF_KIND = rsp + 0x8
+    alias MVF_PTR = rsp + 0x10
+    alias MVF_LEN = rsp + 0x18
+    alias MVF_TOK = rsp + 0x20
+    alias MVF_TARGET = rsp + 0x28
+    push rbx
+    sub rsp, 0x30
+    mov [MVF_OWNER], rdi
+    mov [MVF_KIND], rsi
+    mov [MVF_PTR], rdx
+    mov [MVF_LEN], rcx
+    mov [MVF_TOK], r8
+    cmp rsi, AN_VIS_PUB
+    je mvf_pub
+    cmp rsi, AN_VIS_PUB_SUPER
+    je mvf_super
+    cmp rsi, AN_VIS_PUB_IN
+    je mvf_in
+    mov rax, [MVF_OWNER]
+    jmp mvf_done
+mvf_pub:
+    xor eax, eax
+    jmp mvf_done
+mvf_super:
+    mov rdi, [MVF_OWNER]
+    call md_mod_ptr
+    mov rax, [rax + ME_PARENT]
+    test rax, rax
+    js mvf_super_err
+    jmp mvf_done
+mvf_super_err:
+    mov rdi, [MVF_TOK]
+    lea rsi, [rel sem_msg_super_root]
+    lea rdx, [rel sem_msg_super_root_end]
+    call die_tok
+mvf_in:
+    mov rdi, [MVF_OWNER]
+    mov rsi, [MVF_PTR]
+    mov rdx, [MVF_LEN]
+    xor ecx, ecx
+    mov r8, [MVF_OWNER]
+    mov r9, [MVF_TOK]
+    call md_resolve_path
+    cmp rax, 1
+    jne mvf_in_err
+    mov [MVF_TARGET], r8
+    // 验证目标为所属模块祖先
+    mov rbx, [MVF_OWNER]
+mvf_anc_loop:
+    cmp rbx, [MVF_TARGET]
+    je mvf_in_ok
+    test rbx, rbx
+    js mvf_in_err
+    mov rdi, rbx
+    call md_mod_ptr
+    mov rbx, [rax + ME_PARENT]
+    jmp mvf_anc_loop
+mvf_in_ok:
+    mov rax, [MVF_TARGET]
+    jmp mvf_done
+mvf_in_err:
+    mov rdi, [MVF_TOK]
+    lea rsi, [rel md_msg_invalid_visibility]
+    lea rdx, [rel md_msg_invalid_visibility_end]
+    call die_tok
+mvf_done:
+    add rsp, 0x30
+    pop rbx
+    ret
+}
+
+md_finalize_all_vis:
+{
+    alias MFA_OFF = rsp
+    alias MFA_OWNER = rsp + 0x8
+    alias MFA_TARGET = rsp + 0x10
+    alias MFA_TOK = rsp + 0x18
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x20
+    // 模块
+    mov qword [MFA_OFF], ME_SIZE
+mfa_mod_loop:
+    mov rax, [MFA_OFF]
+    cmp rax, [MOD_TABLE_BUF + RB_LEN]
+    jae mfa_item_start
+    mov rbx, [MOD_TABLE_BUF + RB_PTR]
+    add rbx, [MFA_OFF]
+    mov rdi, [rbx + ME_RST]
+    call ast_ptr
+    mov r8, [rax + AN_TOKIDX]
+    mov rbx, [MOD_TABLE_BUF + RB_PTR]
+    add rbx, [MFA_OFF]
+    mov rdi, [rbx + ME_PARENT]
+    mov rsi, [rbx + ME_VIS_KIND]
+    mov rdx, [rbx + ME_VIS_PATH_PTR]
+    mov rcx, [rbx + ME_VIS_PATH_LEN]
+    call md_vis_finalize
+    mov rbx, [MOD_TABLE_BUF + RB_PTR]
+    add rbx, [MFA_OFF]
+    mov [rbx + ME_VIS_TARGET], rax
+    add qword [MFA_OFF], ME_SIZE
+    jmp mfa_mod_loop
+mfa_item_start:
+    mov qword [MFA_OFF], 0
+mfa_item_loop:
+    mov rax, [MFA_OFF]
+    cmp rax, [MOD_ITEM_BUF + RB_LEN]
+    jae mfa_use_start
+    mov rbx, [MOD_ITEM_BUF + RB_PTR]
+    add rbx, rax
+    mov rdi, [rbx + MI_RST]
+    call ast_ptr
+    mov r8, [rax + AN_TOKIDX]
+    mov rbx, [MOD_ITEM_BUF + RB_PTR]
+    add rbx, [MFA_OFF]
+    mov rdi, [rbx + MI_MOD]
+    mov rsi, [rbx + MI_VIS_KIND]
+    mov rdx, [rbx + MI_VIS_PATH_PTR]
+    mov rcx, [rbx + MI_VIS_PATH_LEN]
+    call md_vis_finalize
+    mov rbx, [MOD_ITEM_BUF + RB_PTR]
+    add rbx, [MFA_OFF]
+    mov [rbx + MI_VIS_TARGET], rax
+    add qword [MFA_OFF], MI_SIZE
+    jmp mfa_item_loop
+mfa_use_start:
+    mov qword [MFA_OFF], 0
+mfa_use_loop:
+    mov rax, [MFA_OFF]
+    cmp rax, [MOD_USE_BUF + RB_LEN]
+    jae mfa_done
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, rax
+    mov rdi, [rbx + UE_MOD]
+    mov rsi, [rbx + UE_VIS_KIND]
+    mov rdx, [rbx + UE_VIS_PATH_PTR]
+    mov rcx, [rbx + UE_VIS_PATH_LEN]
+    mov r8, [rbx + UE_TOK]
+    call md_vis_finalize
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, [MFA_OFF]
+    mov [rbx + UE_VIS_TARGET], rax
+    add qword [MFA_OFF], UE_SIZE
+    jmp mfa_use_loop
+mfa_done:
+    add rsp, 0x20
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+md_collect_uses: // rdi=RST 模块节点, rsi=模块 id
+{
+    alias MCU_NODE = rsp
+    alias MCU_MOD = rsp + 0x8
+    alias MCU_CUR = rsp + 0x10
+    alias MCU_NEXT = rsp + 0x18
+    alias MCU_USE = rsp + 0x20
+    alias MCU_ITEM = rsp + 0x28
+    alias MCU_INEXT = rsp + 0x30
+    alias MCU_VKIND = rsp + 0x38
+    alias MCU_VPTR = rsp + 0x40
+    alias MCU_VLEN = rsp + 0x48
+    alias MCU_SUB = rsp + 0x50
+    alias MCU_ENTRY = rsp + 0x58
+    alias MCU_APTR = rsp + 0x60
+    alias MCU_ALEN = rsp + 0x68
+    alias MCU_SRC = rsp + 0x70
+    alias MCU_SLEN = rsp + 0x78
+    alias MCU_TOK = rsp + 0x80
+    alias MCU_FLAGS = rsp + 0x88
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x90
+    mov [MCU_NODE], rdi
+    mov [MCU_MOD], rsi
+    mov rdi, [MCU_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [MCU_CUR], rcx
+mcu_loop:
+    mov rcx, [MCU_CUR]
+    test rcx, rcx
+    je mcu_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MCU_NEXT], rdx
+    cmp qword [rax + AN_KIND], AN_MOD
+    jne mcu_try_use
+    mov rdi, [MCU_CUR]
+    call md_find_mod_by_rst
+    test rax, rax
+    js mcu_next
+    mov [MCU_SUB], rax
+    mov rdi, [MCU_CUR]
+    mov rsi, rax
+    call md_collect_uses
+    jmp mcu_next
+mcu_try_use:
+    cmp qword [rax + AN_KIND], AN_USE
+    jne mcu_next
+    mov rbx, [MCU_CUR]
+    mov [MCU_USE], rbx
+    mov rdi, rbx
+    call ast_ptr
+    mov rcx, [rax + AN_DECL_FLAGS]
+    shr rcx, AN_VIS_SHIFT
+    and ecx, 7
+    mov [MCU_VKIND], rcx
+    mov r12, rbx
+    shl r12, 4
+    add r12, VIS_PATH_BASE
+    mov rcx, [r12]
+    mov [MCU_VPTR], rcx
+    mov rcx, [r12 + 0x8]
+    mov [MCU_VLEN], rcx
+    mov rdi, [MCU_USE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [MCU_ITEM], rcx
+mcu_item_loop:
+    mov rcx, [MCU_ITEM]
+    test rcx, rcx
+    je mcu_next
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MCU_INEXT], rdx
+    mov rcx, [rax + AN_TEXT_PTR]
+    mov [MCU_SRC], rcx
+    mov rcx, [rax + AN_TEXT_LEN]
+    mov [MCU_SLEN], rcx
+    mov rcx, [rax + AN_TOKIDX]
+    mov [MCU_TOK], rcx
+    mov rcx, [rax + AN_OP_ID]
+    and ecx, AN_USE_FLAG_GLOB
+    mov [MCU_FLAGS], rcx
+    mov qword [MCU_APTR], 0
+    mov qword [MCU_ALEN], 0
+    mov rdi, [MCU_ITEM]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    test rcx, rcx
+    je mcu_have_alias
+    mov rdi, rcx
+    call ast_ptr
+    mov rax, [rax + AN_TEXT_PTR]
+    mov [MCU_APTR], rax
+    mov rdi, [MCU_ITEM]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov rdi, rcx
+    call ast_ptr
+    mov rax, [rax + AN_TEXT_LEN]
+    mov [MCU_ALEN], rax
+    // '_' 导入不绑定名称
+    cmp qword [MCU_ALEN], 1
+    jne mcu_have_alias
+    mov rax, [MCU_APTR]
+    cmp byte [rax], 0x5f
+    jne mcu_have_alias
+    or qword [MCU_FLAGS], UEF_IGNORE
+mcu_have_alias:
+    mov rdi, MOD_USE_BUF
+    mov esi, UE_SIZE
+    call md_entry_alloc
+    mov [MCU_ENTRY], rax
+    mov rcx, [MCU_MOD]
+    mov [rax + UE_MOD], rcx
+    mov rcx, [MCU_APTR]
+    mov [rax + UE_ALIAS_PTR], rcx
+    mov rcx, [MCU_ALEN]
+    mov [rax + UE_ALIAS_LEN], rcx
+    mov rcx, [MCU_SRC]
+    mov [rax + UE_SRC_PTR], rcx
+    mov rcx, [MCU_SLEN]
+    mov [rax + UE_SRC_LEN], rcx
+    mov rcx, [MCU_FLAGS]
+    mov [rax + UE_FLAGS], rcx
+    mov rcx, [MCU_VKIND]
+    mov [rax + UE_VIS_KIND], rcx
+    mov rcx, [MCU_VPTR]
+    mov [rax + UE_VIS_PATH_PTR], rcx
+    mov rcx, [MCU_VLEN]
+    mov [rax + UE_VIS_PATH_LEN], rcx
+    mov rcx, [MCU_TOK]
+    mov [rax + UE_TOK], rcx
+    mov qword [rax + UE_TARGET_MOD], -1
+    mov rcx, [MCU_INEXT]
+    mov [MCU_ITEM], rcx
+    jmp mcu_item_loop
+mcu_next:
+    mov rcx, [MCU_NEXT]
+    mov [MCU_CUR], rcx
+    jmp mcu_loop
+mcu_done:
+    add rsp, 0x90
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+md_use_derived_exists: // rdi=模块 id, rsi=别名 ptr, rdx=别名 len, rcx=目标 ptr, r8=目标 len -> eax=1/0
+{
+    alias MDE_MOD = rsp
+    alias MDE_APTR = rsp + 0x8
+    alias MDE_ALEN = rsp + 0x10
+    alias MDE_TPTR = rsp + 0x18
+    alias MDE_TLEN = rsp + 0x20
+    alias MDE_OFF = rsp + 0x28
+    push rbx
+    push r12
+    sub rsp, 0x30
+    mov [MDE_MOD], rdi
+    mov [MDE_APTR], rsi
+    mov [MDE_ALEN], rdx
+    mov [MDE_TPTR], rcx
+    mov [MDE_TLEN], r8
+    mov qword [MDE_OFF], 0
+mde_loop:
+    mov rax, [MDE_OFF]
+    cmp rax, [MOD_USE_BUF + RB_LEN]
+    jae mde_no
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [rbx + UE_MOD]
+    cmp rcx, [MDE_MOD]
+    jne mde_next
+    test qword [rbx + UE_FLAGS], UEF_GLOB_DERIVED
+    je mde_next
+    test qword [rbx + UE_FLAGS], UEF_IGNORE
+    jne mde_next
+    mov rdi, [rbx + UE_ALIAS_PTR]
+    mov rsi, [rbx + UE_ALIAS_LEN]
+    mov rdx, [MDE_APTR]
+    mov rcx, [MDE_ALEN]
+    call sem_names_equal
+    test rax, rax
+    je mde_next
+    mov rdi, [rbx + UE_TARGET_PTR]
+    mov rsi, [rbx + UE_TARGET_LEN]
+    mov rdx, [MDE_TPTR]
+    mov rcx, [MDE_TLEN]
+    call sem_names_equal
+    test rax, rax
+    jne mde_yes
+mde_next:
+    add qword [MDE_OFF], UE_SIZE
+    jmp mde_loop
+mde_yes:
+    mov eax, 1
+    jmp mde_done
+mde_no:
+    xor eax, eax
+mde_done:
+    add rsp, 0x30
+    pop r12
+    pop rbx
+    ret
+}
+
+md_add_use_binding: // rdi=导入模块 id, rsi=别名 ptr, rdx=别名 len, rcx=目标 ptr, r8=目标 len, r9=kind, r10=target_mod, r11=vis_target, 栈已压 flags/tok
+{
+    // 栈布局：进入时 [rsp]=返回地址, [rsp+8]=flags, [rsp+16]=tok
+    alias MAUB_MOD = rsp
+    alias MAUB_APTR = rsp + 0x8
+    alias MAUB_ALEN = rsp + 0x10
+    alias MAUB_TPTR = rsp + 0x18
+    alias MAUB_TLEN = rsp + 0x20
+    alias MAUB_KIND = rsp + 0x28
+    alias MAUB_TMOD = rsp + 0x30
+    alias MAUB_VIS = rsp + 0x38
+    alias MAUB_FLAGS = rsp + 0x40
+    alias MAUB_TOK = rsp + 0x48
+    alias MAUB_ENTRY = rsp + 0x50
+    push rbx
+    push r12
+    sub rsp, 0x60
+    mov [MAUB_MOD], rdi
+    mov [MAUB_APTR], rsi
+    mov [MAUB_ALEN], rdx
+    mov [MAUB_TPTR], rcx
+    mov [MAUB_TLEN], r8
+    mov [MAUB_KIND], r9
+    mov [MAUB_TMOD], r10
+    mov [MAUB_VIS], r11
+    mov rax, [rsp + 0x80]
+    mov [MAUB_FLAGS], rax
+    mov rax, [rsp + 0x78]
+    mov [MAUB_TOK], rax
+    mov rdi, MOD_USE_BUF
+    mov esi, UE_SIZE
+    call md_entry_alloc
+    mov [MAUB_ENTRY], rax
+    mov rcx, [MAUB_MOD]
+    mov [rax + UE_MOD], rcx
+    mov rcx, [MAUB_APTR]
+    mov [rax + UE_ALIAS_PTR], rcx
+    mov rcx, [MAUB_ALEN]
+    mov [rax + UE_ALIAS_LEN], rcx
+    mov rcx, [MAUB_TPTR]
+    mov [rax + UE_TARGET_PTR], rcx
+    mov rcx, [MAUB_TLEN]
+    mov [rax + UE_TARGET_LEN], rcx
+    mov rcx, [MAUB_KIND]
+    mov [rax + UE_KIND], rcx
+    mov rcx, [MAUB_TMOD]
+    mov [rax + UE_TARGET_MOD], rcx
+    mov rcx, [MAUB_FLAGS]
+    mov [rax + UE_FLAGS], rcx
+    mov qword [rax + UE_VIS_KIND], AN_VIS_PRIVATE
+    mov rcx, [MAUB_VIS]
+    mov [rax + UE_VIS_TARGET], rcx
+    mov rcx, [MAUB_TOK]
+    mov [rax + UE_TOK], rcx
+    add rsp, 0x60
+    pop r12
+    pop rbx
+    ret
+}
+
+md_expand_glob: // rdi=glob use 条目偏移
+{
+    alias MEG_OFF = rsp
+    alias MEG_IMPORT = rsp + 0x8
+    alias MEG_TARGET = rsp + 0x10
+    alias MEG_VIS = rsp + 0x18
+    alias MEG_FLAGS = rsp + 0x20
+    alias MEG_TOK = rsp + 0x28
+    alias MEG_ITEM_END = rsp + 0x30
+    alias MEG_MOD_END = rsp + 0x38
+    alias MEG_USE_END = rsp + 0x40
+    alias MEG_CUR = rsp + 0x48
+    alias MEG_SRC = rsp + 0x50
+    alias MEG_TMOD = rsp + 0x58
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x60
+    mov [MEG_OFF], rdi
+    mov rax, [MOD_USE_BUF + RB_PTR]
+    add rax, rdi
+    mov rbx, rax
+    mov rcx, [rbx + UE_MOD]
+    mov [MEG_IMPORT], rcx
+    mov rcx, [rbx + UE_TARGET_MOD]
+    mov [MEG_TARGET], rcx
+    mov rcx, [rbx + UE_VIS_TARGET]
+    mov [MEG_VIS], rcx
+    mov rcx, [rbx + UE_FLAGS]
+    and rcx, UEF_PUB
+    mov [MEG_FLAGS], rcx
+    mov rcx, [rbx + UE_TOK]
+    mov [MEG_TOK], rcx
+    test qword [rbx + UE_FLAGS], UEF_IGNORE
+    jne meg_done
+    mov rax, [MOD_ITEM_BUF + RB_LEN]
+    mov [MEG_ITEM_END], rax
+    mov rax, [MOD_TABLE_BUF + RB_LEN]
+    mov [MEG_MOD_END], rax
+    mov rax, [MOD_USE_BUF + RB_LEN]
+    mov [MEG_USE_END], rax
+    // 项目
+    mov qword [MEG_CUR], 0
+meg_item_loop:
+    mov rax, [MEG_CUR]
+    cmp rax, [MEG_ITEM_END]
+    jae meg_mod_start
+    mov rbx, [MOD_ITEM_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [rbx + MI_MOD]
+    cmp rcx, [MEG_TARGET]
+    jne meg_item_next
+    mov rdi, [rbx + MI_VIS_TARGET]
+    mov rsi, [MEG_IMPORT]
+    call md_vis_allowed
+    test eax, eax
+    je meg_item_next
+    mov rbx, [MOD_ITEM_BUF + RB_PTR]
+    add rbx, [MEG_CUR]
+    mov rdi, [MEG_IMPORT]
+    mov rsi, [rbx + MI_NAME_PTR]
+    mov rdx, [rbx + MI_NAME_LEN]
+    mov rcx, [rbx + MI_CANON_PTR]
+    mov r8, [rbx + MI_CANON_LEN]
+    call md_use_derived_exists
+    test eax, eax
+    jne meg_item_next
+    mov rbx, [MOD_ITEM_BUF + RB_PTR]
+    add rbx, [MEG_CUR]
+    mov r9, UEK_VALUE
+    cmp qword [rbx + MI_KIND], MIK_TYPE
+    jne meg_item_kind
+    mov r9, UEK_TYPE
+meg_item_kind:
+    mov r10, -1
+    mov r11, [MEG_VIS]
+    mov r12, [MEG_TOK]
+    mov rax, [MEG_FLAGS]
+    or rax, UEF_RESOLVED
+    or rax, UEF_GLOB_DERIVED
+    mov rdi, [MEG_IMPORT]
+    mov rsi, [rbx + MI_NAME_PTR]
+    mov rdx, [rbx + MI_NAME_LEN]
+    mov rcx, [rbx + MI_CANON_PTR]
+    mov r8, [rbx + MI_CANON_LEN]
+    push rax
+    push r12
+    call md_add_use_binding
+    add rsp, 0x10
+meg_item_next:
+    add qword [MEG_CUR], MI_SIZE
+    jmp meg_item_loop
+meg_mod_start:
+    mov qword [MEG_CUR], 0
+meg_mod_loop:
+    mov rax, [MEG_CUR]
+    cmp rax, [MEG_MOD_END]
+    jae meg_use_start
+    mov rbx, [MOD_TABLE_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [rbx + ME_PARENT]
+    cmp rcx, [MEG_TARGET]
+    jne meg_mod_next
+    mov rdi, [rbx + ME_VIS_TARGET]
+    mov rsi, [MEG_IMPORT]
+    call md_vis_allowed
+    test eax, eax
+    je meg_mod_next
+    mov rbx, [MOD_TABLE_BUF + RB_PTR]
+    add rbx, [MEG_CUR]
+    mov rdi, [MEG_IMPORT]
+    mov rsi, [rbx + ME_NAME_PTR]
+    mov rdx, [rbx + ME_NAME_LEN]
+    mov rcx, [rbx + ME_PATH_PTR]
+    mov r8, [rbx + ME_PATH_LEN]
+    call md_use_derived_exists
+    test eax, eax
+    jne meg_mod_next
+    mov rbx, [MOD_TABLE_BUF + RB_PTR]
+    add rbx, [MEG_CUR]
+    mov rdi, [MEG_IMPORT]
+    mov rsi, [rbx + ME_NAME_PTR]
+    mov rdx, [rbx + ME_NAME_LEN]
+    mov rcx, [rbx + ME_PATH_PTR]
+    mov r8, [rbx + ME_PATH_LEN]
+    mov r9, UEK_MODULE
+    mov r10, [MEG_CUR]
+    mov r11, [MEG_VIS]
+    mov r12, [MEG_TOK]
+    mov rax, [MEG_FLAGS]
+    or rax, UEF_RESOLVED
+    or rax, UEF_GLOB_DERIVED
+    push rax
+    push r12
+    call md_add_use_binding
+    add rsp, 0x10
+meg_mod_next:
+    add qword [MEG_CUR], ME_SIZE
+    jmp meg_mod_loop
+meg_use_start:
+    mov qword [MEG_CUR], 0
+meg_use_loop:
+    mov rax, [MEG_CUR]
+    cmp rax, [MEG_USE_END]
+    jae meg_done
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [rbx + UE_MOD]
+    cmp rcx, [MEG_TARGET]
+    jne meg_use_next
+    cmp qword [rbx + UE_ALIAS_LEN], 0
+    je meg_use_next
+    mov rcx, [rbx + UE_FLAGS]
+    and rcx, UEF_RESOLVED
+    test rcx, rcx
+    je meg_use_next
+    mov rcx, [rbx + UE_FLAGS]
+    and rcx, UEF_IGNORE
+    test rcx, rcx
+    jne meg_use_next
+    mov rdi, [rbx + UE_VIS_TARGET]
+    mov rsi, [MEG_IMPORT]
+    call md_vis_allowed
+    test eax, eax
+    je meg_use_next
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, [MEG_CUR]
+    mov rdi, [MEG_IMPORT]
+    mov rsi, [rbx + UE_ALIAS_PTR]
+    mov rdx, [rbx + UE_ALIAS_LEN]
+    mov rcx, [rbx + UE_TARGET_PTR]
+    mov r8, [rbx + UE_TARGET_LEN]
+    call md_use_derived_exists
+    test eax, eax
+    jne meg_use_next
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, [MEG_CUR]
+    mov rdi, [MEG_IMPORT]
+    mov rsi, [rbx + UE_ALIAS_PTR]
+    mov rdx, [rbx + UE_ALIAS_LEN]
+    mov rcx, [rbx + UE_TARGET_PTR]
+    mov r8, [rbx + UE_TARGET_LEN]
+    mov r9, [rbx + UE_KIND]
+    mov r10, [rbx + UE_TARGET_MOD]
+    mov r11, [MEG_VIS]
+    mov r12, [MEG_TOK]
+    mov rax, [MEG_FLAGS]
+    or rax, UEF_RESOLVED
+    or rax, UEF_GLOB_DERIVED
+    push rax
+    push r12
+    call md_add_use_binding
+    add rsp, 0x10
+meg_use_next:
+    add qword [MEG_CUR], UE_SIZE
+    jmp meg_use_loop
+meg_done:
+    add rsp, 0x60
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+md_resolve_uses:
+{
+    alias MRU_PASS = rsp
+    alias MRU_PROGRESS = rsp + 0x8
+    alias MRU_OFF = rsp + 0x10
+    alias MRU_LEN = rsp + 0x18
+    alias MRU_ENTRY = rsp + 0x20
+    alias MRU_OLD_LEN = rsp + 0x28
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 0x30
+    mov qword [MRU_OFF], 0
+    mov qword [MRU_PASS], 0
+mru_pass_loop:
+    inc qword [MRU_PASS]
+    cmp qword [MRU_PASS], 1024
+    ja mru_unresolved_error
+    mov rax, [MOD_USE_BUF + RB_LEN]
+    mov [MRU_OLD_LEN], rax
+    mov qword [MRU_PROGRESS], 0
+    mov qword [MRU_OFF], 0
+mru_entry_loop:
+    mov rax, [MRU_OFF]
+    mov rcx, [MOD_USE_BUF + RB_LEN]
+    cmp rax, rcx
+    jae mru_pass_end
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, rax
+    mov [MRU_ENTRY], rbx
+    test qword [rbx + UE_FLAGS], UEF_GLOB
+    jne mru_entry_glob
+    test qword [rbx + UE_FLAGS], UEF_RESOLVED
+    jne mru_entry_next
+    jmp mru_resolve_normal
+mru_entry_glob:
+    test qword [rbx + UE_FLAGS], UEF_RESOLVED
+    jne mru_glob_expand
+    mov rdi, [rbx + UE_MOD]
+    mov rsi, [rbx + UE_SRC_PTR]
+    mov rdx, [rbx + UE_SRC_LEN]
+    xor ecx, ecx
+    mov r8, [rbx + UE_MOD]
+    mov r9, [rbx + UE_TOK]
+    call md_resolve_path
+    test rax, rax
+    je mru_entry_next
+    cmp rax, 1
+    jne mru_bad_import
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, [MRU_OFF]
+    mov [rbx + UE_TARGET_PTR], rdx
+    mov [rbx + UE_TARGET_LEN], rcx
+    mov [rbx + UE_TARGET_MOD], r8
+    mov qword [rbx + UE_KIND], UEK_MODULE
+    or qword [rbx + UE_FLAGS], UEF_RESOLVED
+    mov qword [MRU_PROGRESS], 1
+mru_glob_expand:
+    mov rdi, [MRU_OFF]
+    call md_expand_glob
+    mov rax, [MOD_USE_BUF + RB_LEN]
+    cmp rax, [MRU_OLD_LEN]
+    jbe mru_entry_next
+    mov qword [MRU_PROGRESS], 1
+    jmp mru_entry_next
+mru_resolve_normal:
+    mov rdi, [rbx + UE_MOD]
+    mov rsi, [rbx + UE_SRC_PTR]
+    mov rdx, [rbx + UE_SRC_LEN]
+    xor ecx, ecx
+    mov r8, [rbx + UE_MOD]
+    mov r9, [rbx + UE_TOK]
+    call md_resolve_path
+    test rax, rax
+    je mru_entry_next
+    mov r12, rax
+    mov r13, rdx
+    mov r14, rcx
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, [MRU_OFF]
+    mov [rbx + UE_TARGET_PTR], r13
+    mov [rbx + UE_TARGET_LEN], r14
+    mov qword [rbx + UE_TARGET_MOD], -1
+    cmp r12, 1
+    je mru_kind_module
+    cmp r12, 2
+    je mru_kind_type
+    cmp r12, 4
+    je mru_kind_type
+    mov qword [rbx + UE_KIND], UEK_VALUE
+    jmp mru_mark
+mru_kind_module:
+    mov qword [rbx + UE_KIND], UEK_MODULE
+    mov [rbx + UE_TARGET_MOD], r8
+    jmp mru_mark
+mru_kind_type:
+    mov qword [rbx + UE_KIND], UEK_TYPE
+mru_mark:
+    or qword [rbx + UE_FLAGS], UEF_RESOLVED
+    mov qword [MRU_PROGRESS], 1
+mru_entry_next:
+    add qword [MRU_OFF], UE_SIZE
+    jmp mru_entry_loop
+mru_pass_end:
+    cmp qword [MRU_PROGRESS], 0
+    jne mru_pass_loop
+    // 检查未解析条目
+    mov qword [MRU_OFF], 0
+mru_check_loop:
+    mov rax, [MRU_OFF]
+    cmp rax, [MOD_USE_BUF + RB_LEN]
+    jae mru_validate
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, rax
+    test qword [rbx + UE_FLAGS], UEF_RESOLVED
+    je mru_one_unresolved
+    add qword [MRU_OFF], UE_SIZE
+    jmp mru_check_loop
+mru_validate:
+    call md_check_use_conflicts
+    jmp mru_done
+mru_one_unresolved:
+    mov rdi, [rbx + UE_TOK]
+    lea rsi, [rel md_msg_unresolved_import]
+    lea rdx, [rel md_msg_unresolved_import_end]
+    call die_tok
+mru_bad_import:
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, [MRU_OFF]
+    mov rdi, [rbx + UE_TOK]
+    lea rsi, [rel md_msg_unresolved_import]
+    lea rdx, [rel md_msg_unresolved_import_end]
+    call die_tok
+mru_unresolved_error:
+    // 达到迭代上限仍存在未解析条目
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    mov rdi, [rbx + UE_TOK]
+    lea rsi, [rel md_msg_unresolved_import]
+    lea rdx, [rel md_msg_unresolved_import_end]
+    call die_tok
+mru_done:
+    add rsp, 0x30
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+md_check_use_conflicts:
+{
+    alias MUC_I = rsp
+    alias MUC_J = rsp + 0x8
+    alias MUC_ENTRY = rsp + 0x10
+    alias MUC_JENTRY = rsp + 0x18
+    alias MUC_I_MOD = rsp + 0x20
+    alias MUC_I_ALIAS = rsp + 0x28
+    alias MUC_I_ALEN = rsp + 0x30
+    alias MUC_I_CLASS = rsp + 0x38
+    alias MUC_I_FLAGS = rsp + 0x40
+    alias MUC_I_TPTR = rsp + 0x48
+    alias MUC_I_TLEN = rsp + 0x50
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0xa0
+    mov qword [MUC_I], 0
+muc_i_loop:
+    mov rax, [MUC_I]
+    cmp rax, [MOD_USE_BUF + RB_LEN]
+    jae muc_done
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, rax
+    mov [MUC_ENTRY], rbx
+    cmp qword [rbx + UE_ALIAS_LEN], 0
+    je muc_i_next
+    test qword [rbx + UE_FLAGS], UEF_IGNORE
+    jne muc_i_next
+    test qword [rbx + UE_FLAGS], UEF_RESOLVED
+    je muc_i_next
+    test qword [rbx + UE_FLAGS], UEF_GLOB
+    jne muc_i_next
+    mov rcx, [rbx + UE_MOD]
+    mov [MUC_I_MOD], rcx
+    mov rcx, [rbx + UE_ALIAS_PTR]
+    mov [MUC_I_ALIAS], rcx
+    mov rcx, [rbx + UE_ALIAS_LEN]
+    mov [MUC_I_ALEN], rcx
+    mov rcx, [rbx + UE_FLAGS]
+    mov [MUC_I_FLAGS], rcx
+    mov rcx, [rbx + UE_TARGET_PTR]
+    mov [MUC_I_TPTR], rcx
+    mov rcx, [rbx + UE_TARGET_LEN]
+    mov [MUC_I_TLEN], rcx
+    mov qword [MUC_I_CLASS], 1
+    cmp qword [rbx + UE_KIND], UEK_VALUE
+    jne muc_i_class_done
+    mov qword [MUC_I_CLASS], 2
+muc_i_class_done:
+    test qword [MUC_I_FLAGS], UEF_GLOB_DERIVED
+    jne muc_check_uses
+    // 显式导入与同模块项目冲突
+    mov qword [MUC_J], 0
+muc_item_loop:
+    mov rax, [MUC_J]
+    cmp rax, [MOD_ITEM_BUF + RB_LEN]
+    jae muc_mod_start
+    mov rbx, [MOD_ITEM_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [rbx + MI_MOD]
+    cmp rcx, [MUC_I_MOD]
+    jne muc_item_next
+    mov r12, 2
+    cmp qword [rbx + MI_KIND], MIK_TYPE
+    jne muc_item_cls
+    mov r12, 1
+muc_item_cls:
+    cmp r12, [MUC_I_CLASS]
+    jne muc_item_next
+    mov rdi, [rbx + MI_NAME_PTR]
+    mov rsi, [rbx + MI_NAME_LEN]
+    mov rdx, [MUC_I_ALIAS]
+    mov rcx, [MUC_I_ALEN]
+    call sem_names_equal
+    test rax, rax
+    jne muc_conflict_error
+muc_item_next:
+    add qword [MUC_J], MI_SIZE
+    jmp muc_item_loop
+muc_mod_start:
+    cmp qword [MUC_I_CLASS], 1
+    jne muc_check_uses
+    mov qword [MUC_J], 0
+muc_mod_loop:
+    mov rax, [MUC_J]
+    cmp rax, [MOD_TABLE_BUF + RB_LEN]
+    jae muc_check_uses
+    mov rbx, [MOD_TABLE_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [rbx + ME_PARENT]
+    cmp rcx, [MUC_I_MOD]
+    jne muc_mod_next
+    mov rdi, [rbx + ME_NAME_PTR]
+    mov rsi, [rbx + ME_NAME_LEN]
+    mov rdx, [MUC_I_ALIAS]
+    mov rcx, [MUC_I_ALEN]
+    call sem_names_equal
+    test rax, rax
+    jne muc_conflict_error
+muc_mod_next:
+    add qword [MUC_J], ME_SIZE
+    jmp muc_mod_loop
+muc_check_uses:
+    mov rax, [MUC_I]
+    add rax, UE_SIZE
+    mov [MUC_J], rax
+muc_use_loop:
+    mov rax, [MUC_J]
+    cmp rax, [MOD_USE_BUF + RB_LEN]
+    jae muc_i_next
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, rax
+    mov [MUC_JENTRY], rbx
+    cmp qword [rbx + UE_ALIAS_LEN], 0
+    je muc_use_next
+    test qword [rbx + UE_FLAGS], UEF_IGNORE
+    jne muc_use_next
+    test qword [rbx + UE_FLAGS], UEF_RESOLVED
+    je muc_use_next
+    test qword [rbx + UE_FLAGS], UEF_GLOB
+    jne muc_use_next
+    mov rcx, [rbx + UE_MOD]
+    cmp rcx, [MUC_I_MOD]
+    jne muc_use_next
+    mov r12, 1
+    cmp qword [rbx + UE_KIND], UEK_VALUE
+    jne muc_use_cls
+    mov r12, 2
+muc_use_cls:
+    cmp r12, [MUC_I_CLASS]
+    jne muc_use_next
+    mov rdi, [rbx + UE_ALIAS_PTR]
+    mov rsi, [rbx + UE_ALIAS_LEN]
+    mov rdx, [MUC_I_ALIAS]
+    mov rcx, [MUC_I_ALEN]
+    call sem_names_equal
+    test rax, rax
+    je muc_use_next
+    mov rbx, [MUC_JENTRY]
+    mov rax, [MUC_I_FLAGS]
+    or rax, [rbx + UE_FLAGS]
+    test rax, UEF_GLOB_DERIVED
+    je muc_duplicate_error
+    mov rax, [MUC_I_FLAGS]
+    test rax, UEF_GLOB_DERIVED
+    je muc_use_next
+    mov rax, [rbx + UE_FLAGS]
+    test rax, UEF_GLOB_DERIVED
+    je muc_use_next
+    mov rdi, [MUC_I_TPTR]
+    mov rsi, [MUC_I_TLEN]
+    mov rdx, [rbx + UE_TARGET_PTR]
+    mov rcx, [rbx + UE_TARGET_LEN]
+    call sem_names_equal
+    test rax, rax
+    je muc_ambiguous_error
+    jmp muc_use_next
+muc_duplicate_error:
+    mov rbx, [MUC_ENTRY]
+    mov rdi, [rbx + UE_TOK]
+    lea rsi, [rel md_msg_duplicate_import]
+    lea rdx, [rel md_msg_duplicate_import_end]
+    call die_tok
+muc_ambiguous_error:
+    mov rbx, [MUC_ENTRY]
+    mov rdi, [rbx + UE_TOK]
+    lea rsi, [rel md_msg_ambiguous_import]
+    lea rdx, [rel md_msg_ambiguous_import_end]
+    call die_tok
+muc_conflict_error:
+    mov rbx, [MUC_ENTRY]
+    mov rdi, [rbx + UE_TOK]
+    lea rsi, [rel md_msg_import_conflict]
+    lea rdx, [rel md_msg_import_conflict_end]
+    call die_tok
+muc_use_next:
+    add qword [MUC_J], UE_SIZE
+    jmp muc_use_loop
+muc_i_next:
+    add qword [MUC_I], UE_SIZE
+    jmp muc_i_loop
+muc_done:
+    add rsp, 0xa0
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+md_local_push: // rdi=模块 id, rsi=名称 ptr, rdx=名称 len, rcx=目标 ptr, r8=目标 len, r9=条目种类, r10=目标种类
+{
+    alias MLP_MOD = rsp
+    alias MLP_NP = rsp + 0x8
+    alias MLP_NL = rsp + 0x10
+    alias MLP_TP = rsp + 0x18
+    alias MLP_TL = rsp + 0x20
+    alias MLP_KIND = rsp + 0x28
+    alias MLP_TKIND = rsp + 0x30
+    push rbx
+    sub rsp, 0x38
+    mov [MLP_MOD], rdi
+    mov [MLP_NP], rsi
+    mov [MLP_NL], rdx
+    mov [MLP_TP], rcx
+    mov [MLP_TL], r8
+    mov [MLP_KIND], r9
+    mov [MLP_TKIND], r10
+    mov rdi, MOD_LOCAL_BUF
+    mov esi, LB_SIZE
+    call md_entry_alloc
+    mov rcx, [MLP_MOD]
+    mov [rax + LB_MOD], rcx
+    mov rcx, [MLP_NP]
+    mov [rax + LB_NAME_PTR], rcx
+    mov rcx, [MLP_NL]
+    mov [rax + LB_NAME_LEN], rcx
+    mov rcx, [MLP_TP]
+    mov [rax + LB_TARGET_PTR], rcx
+    mov rcx, [MLP_TL]
+    mov [rax + LB_TARGET_LEN], rcx
+    mov rcx, [MLP_KIND]
+    mov [rax + LB_KIND], rcx
+    mov rcx, [MLP_TKIND]
+    mov [rax + LB_FLAGS], rcx
+    add rsp, 0x38
+    pop rbx
+    ret
+}
+
+md_local_resolve: // rdi=名称 ptr, rsi=名称 len, rdx=ns -> rax=0 无,1 本地遮蔽,2 本地 use 目标; rdx=目标 ptr, rcx=len, r8=目标种类
+{
+    alias MLR_NAME = rsp
+    alias MLR_LEN = rsp + 0x8
+    alias MLR_NS = rsp + 0x10
+    alias MLR_OFF = rsp + 0x18
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x20
+    mov [MLR_NAME], rdi
+    mov [MLR_LEN], rsi
+    mov [MLR_NS], rdx
+    mov rax, [MOD_LOCAL_BUF + RB_LEN]
+    mov [MLR_OFF], rax
+mlr_loop:
+    mov rax, [MLR_OFF]
+    test rax, rax
+    je mlr_none
+    sub rax, LB_SIZE
+    mov [MLR_OFF], rax
+    mov rbx, [MOD_LOCAL_BUF + RB_PTR]
+    add rbx, rax
+    mov rdi, [rbx + LB_NAME_PTR]
+    mov rsi, [rbx + LB_NAME_LEN]
+    mov rdx, [MLR_NAME]
+    mov rcx, [MLR_LEN]
+    call sem_names_equal
+    test rax, rax
+    je mlr_loop
+    mov rax, [rbx + LB_KIND]
+    cmp rax, LBK_LOCAL_VAR
+    je mlr_var
+    cmp rax, LBK_LOCAL_TYPE
+    je mlr_type
+    cmp rax, LBK_USE
+    jne mlr_loop
+    mov rcx, [MLR_NS]
+    test rcx, rcx
+    je mlr_use_ok
+    mov rdx, [rbx + LB_FLAGS]
+    cmp rdx, 1
+    je mlr_use_mod_check
+    cmp rdx, 2
+    je mlr_use_type_check
+    cmp rdx, 4
+    je mlr_use_type_check
+    cmp rdx, 3
+    je mlr_use_val_check
+    jmp mlr_loop
+mlr_use_mod_check:
+    jmp mlr_loop
+mlr_use_type_check:
+    cmp rcx, 1
+    jne mlr_loop
+    jmp mlr_use_ok
+mlr_use_val_check:
+    cmp rcx, 2
+    jne mlr_loop
+mlr_use_ok:
+    mov rax, 2
+    mov rdx, [rbx + LB_TARGET_PTR]
+    mov rcx, [rbx + LB_TARGET_LEN]
+    mov r8, [rbx + LB_FLAGS]
+    jmp mlr_done
+mlr_var:
+    mov rcx, [MLR_NS]
+    test rcx, rcx
+    je mlr_shadow
+    test rcx, 2
+    je mlr_loop
+    jmp mlr_shadow
+mlr_type:
+    mov rcx, [MLR_NS]
+    test rcx, rcx
+    je mlr_shadow
+    test rcx, 1
+    je mlr_loop
+mlr_shadow:
+    mov rax, 1
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    jmp mlr_done
+mlr_none:
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+mlr_done:
+    add rsp, 0x20
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+md_rewrite_node: // rdi=RST 节点, rsi=模块 id
+{
+    alias MRN_NODE = rsp
+    alias MRN_MOD = rsp + 0x8
+    alias MRN_CUR = rsp + 0x10
+    alias MRN_NEXT = rsp + 0x18
+    alias MRN_KIND = rsp + 0x20
+    push rbx
+    push r12
+    sub rsp, 0x28
+    mov [MRN_NODE], rdi
+    mov [MRN_MOD], rsi
+    mov rdi, [MRN_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_KIND]
+    mov [MRN_KIND], rcx
+    cmp rcx, AN_EXPR_IDENT
+    je mrn_ident
+    cmp rcx, AN_TYPE
+    je mrn_type
+    cmp rcx, AN_TYPE_PTR
+    je mrn_type
+    cmp rcx, AN_TYPE_REF
+    je mrn_type
+    cmp rcx, AN_TYPE_REF_HINT
+    je mrn_type
+    cmp rcx, AN_TYPE_FUNC
+    je mrn_type
+    cmp rcx, AN_TYPE_ARRAY
+    je mrn_type
+    cmp rcx, AN_TYPE_MUT
+    je mrn_type
+    cmp rcx, AN_TYPES
+    je mrn_type
+    cmp rcx, AN_BODY
+    je mrn_block
+    cmp rcx, AN_EXPR_SCOPE
+    je mrn_block
+    cmp rcx, AN_FUNC
+    je mrn_func
+    cmp rcx, AN_USE
+    je mrn_done
+    cmp rcx, AN_EXPR_OP
+    jne mrn_generic
+    cmp qword [rax + AN_OP_ID], OP_DOT
+    jne mrn_generic
+    mov rdi, [MRN_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    test rcx, rcx
+    je mrn_done
+    mov rdi, rcx
+    mov rsi, [MRN_MOD]
+    call md_rewrite_node
+    jmp mrn_done
+mrn_generic:
+    // 通用遍历子节点
+    mov rdi, [MRN_NODE]
+    call ast_ptr
+    mov rax, [rax + AN_FIRST]
+    mov [MRN_CUR], rax
+mrn_child_loop:
+    mov rcx, [MRN_CUR]
+    test rcx, rcx
+    je mrn_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MRN_NEXT], rdx
+    mov rdi, rcx
+    mov rsi, [MRN_MOD]
+    call md_rewrite_node
+    mov rcx, [MRN_NEXT]
+    mov [MRN_CUR], rcx
+    jmp mrn_child_loop
+mrn_ident:
+    mov rdi, [MRN_NODE]
+    mov rsi, [MRN_MOD]
+    call md_rewrite_ident
+    jmp mrn_done
+mrn_type:
+    mov rdi, [MRN_NODE]
+    mov rsi, [MRN_MOD]
+    call md_rewrite_type
+    jmp mrn_done
+mrn_block:
+    mov rdi, [MRN_NODE]
+    mov rsi, [MRN_MOD]
+    call md_rewrite_block
+    jmp mrn_done
+mrn_func:
+    mov rdi, [MRN_NODE]
+    mov rsi, [MRN_MOD]
+    call md_rewrite_func
+mrn_done:
+    add rsp, 0x28
+    pop r12
+    pop rbx
+    ret
+}
+
+md_rewrite_ident: // rdi=AN_EXPR_IDENT 节点, rsi=模块 id
+{
+    alias MRI_NODE = rsp
+    alias MRI_MOD = rsp + 0x8
+    alias MRI_NAME = rsp + 0x10
+    alias MRI_LEN = rsp + 0x18
+    alias MRI_TOK = rsp + 0x20
+    alias MRI_TPTR = rsp + 0x28
+    alias MRI_TLEN = rsp + 0x30
+    push rbx
+    push r12
+    sub rsp, 0x38
+    mov [MRI_NODE], rdi
+    mov [MRI_MOD], rsi
+    mov rdi, [MRI_NODE]
+    call sem_node_name
+    mov [MRI_NAME], rax
+    mov [MRI_LEN], rdx
+    mov [MRI_TOK], rcx
+    // 本地值命名空间
+    mov rdi, rax
+    mov rsi, rdx
+    mov edx, 2
+    call md_local_resolve
+    cmp rax, 1
+    je mri_done
+    cmp rax, 2
+    je mri_rewrite_r8
+    mov rdi, [MRI_NAME]
+    mov rsi, [MRI_LEN]
+    mov edx, 1
+    call md_local_resolve
+    cmp rax, 1
+    je mri_done
+    cmp rax, 2
+    je mri_rewrite_r8
+    mov rdi, [MRI_NAME]
+    mov rsi, [MRI_LEN]
+    xor edx, edx
+    mov rcx, [MRI_MOD]
+    mov r8, [MRI_TOK]
+    call md_resolve_local_path
+    test rax, rax
+    je mri_module_resolve
+    cmp rax, 1
+    je mri_unknown
+    cmp rax, 4
+    je mri_rewrite_res
+    jmp mri_rewrite_res
+mri_module_resolve:
+    // 模块解析
+    mov rdi, [MRI_MOD]
+    mov rsi, [MRI_NAME]
+    mov rdx, [MRI_LEN]
+    xor ecx, ecx
+    mov r8, [MRI_MOD]
+    mov r9, [MRI_TOK]
+    call md_resolve_path
+    cmp rax, 4
+    je mri_rewrite_res
+    cmp rax, 2
+    je mri_rewrite_res
+    cmp rax, 3
+    je mri_rewrite_res
+    cmp rax, 0
+    je mri_unknown
+    jmp mri_unknown
+mri_rewrite_r8:
+    // rdx/rcx 为目标，r8 为种类
+    mov rax, rdx
+    mov rdx, rcx
+    mov rsi, rdx
+    mov rdi, rax
+    call md_make_abs
+    jmp mri_store
+mri_rewrite_res:
+    mov rdi, rdx
+    mov rsi, rcx
+    call md_make_abs
+mri_store:
+    mov rbx, rax
+    mov r12, rdx
+    mov rdi, [MRI_NODE]
+    call ast_ptr
+    mov [rax + AN_TEXT_PTR], rbx
+    mov [rax + AN_TEXT_LEN], r12
+    jmp mri_done
+mri_unknown:
+    mov rdi, [MRI_TOK]
+    lea rsi, [rel sem_msg_unknown_name]
+    lea rdx, [rel sem_msg_unknown_name_end]
+    call die_tok
+mri_done:
+    add rsp, 0x38
+    pop r12
+    pop rbx
+    ret
+}
+
+md_rewrite_type: // rdi=Type 节点, rsi=模块 id
+{
+    alias MRT_NODE = rsp
+    alias MRT_MOD = rsp + 0x8
+    alias MRT_NAME = rsp + 0x10
+    alias MRT_LEN = rsp + 0x18
+    alias MRT_TOK = rsp + 0x20
+    alias MRT_CUR = rsp + 0x28
+    alias MRT_NEXT = rsp + 0x30
+    push rbx
+    push r12
+    sub rsp, 0x38
+    mov [MRT_NODE], rdi
+    mov [MRT_MOD], rsi
+    mov rdi, [MRT_NODE]
+    call ast_ptr
+    mov rbx, rax
+    cmp qword [rbx + AN_KIND], AN_TYPE
+    jne mrt_children
+    cmp qword [rbx + AN_TOKIDX], 0
+    je mrt_children
+    mov rdi, [MRT_NODE]
+    call sem_node_name
+    mov [MRT_NAME], rax
+    mov [MRT_LEN], rdx
+    mov [MRT_TOK], rcx
+    mov rdi, rax
+    mov rsi, rdx
+    mov edx, 1
+    call md_local_resolve
+    cmp rax, 1
+    je mrt_done
+    cmp rax, 2
+    je mrt_rewrite_r8
+    mov rdi, [MRT_NAME]
+    mov rsi, [MRT_LEN]
+    mov edx, 1
+    mov rcx, [MRT_MOD]
+    mov r8, [MRT_TOK]
+    call md_resolve_local_path
+    test rax, rax
+    je mrt_module_resolve
+    cmp rax, 1
+    je mrt_unknown
+    cmp rax, 4
+    je mrt_rewrite_res
+    jmp mrt_rewrite_res
+mrt_module_resolve:
+    mov rdi, [MRT_MOD]
+    mov rsi, [MRT_NAME]
+    mov rdx, [MRT_LEN]
+    mov ecx, 1
+    mov r8, [MRT_MOD]
+    mov r9, [MRT_TOK]
+    call md_resolve_path
+    cmp rax, 4
+    je mrt_rewrite_res
+    cmp rax, 2
+    jne mrt_unknown
+mrt_rewrite_res:
+    mov rdi, rdx
+    mov rsi, rcx
+    call md_make_abs
+    mov rbx, rax
+    mov r12, rdx
+    mov rdi, [MRT_NODE]
+    call ast_ptr
+    mov [rax + AN_TEXT_PTR], rbx
+    mov [rax + AN_TEXT_LEN], r12
+    jmp mrt_done
+mrt_rewrite_r8:
+    mov rdi, rdx
+    mov rsi, rcx
+    call md_make_abs
+    mov rbx, rax
+    mov r12, rdx
+    mov rdi, [MRT_NODE]
+    call ast_ptr
+    mov [rax + AN_TEXT_PTR], rbx
+    mov [rax + AN_TEXT_LEN], r12
+    jmp mrt_done
+mrt_children:
+    mov rdi, [MRT_NODE]
+    call ast_ptr
+    mov rax, [rax + AN_FIRST]
+    mov [MRT_CUR], rax
+mrt_child_loop:
+    mov rcx, [MRT_CUR]
+    test rcx, rcx
+    je mrt_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MRT_NEXT], rdx
+    mov rdi, rcx
+    mov rsi, [MRT_MOD]
+    call md_rewrite_type
+    mov rcx, [MRT_NEXT]
+    mov [MRT_CUR], rcx
+    jmp mrt_child_loop
+mrt_unknown:
+    mov rdi, [MRT_TOK]
+    lea rsi, [rel sem_msg_unknown_type]
+    lea rdx, [rel sem_msg_unknown_type_end]
+    call die_tok
+mrt_done:
+    add rsp, 0x38
+    pop r12
+    pop rbx
+    ret
+}
+
+md_rewrite_func: // rdi=AN_FUNC 节点, rsi=模块 id
+{
+    alias MRF_NODE = rsp
+    alias MRF_MOD = rsp + 0x8
+    alias MRF_SAVE = rsp + 0x10
+    alias MRF_CUR = rsp + 0x18
+    alias MRF_NEXT = rsp + 0x20
+    alias MRF_PARAM = rsp + 0x28
+    alias MRF_PNEXT = rsp + 0x30
+    alias MRF_NAME = rsp + 0x38
+    alias MRF_NLEN = rsp + 0x40
+    alias MRF_TOK = rsp + 0x48
+    push rbx
+    push r12
+    sub rsp, 0x50
+    mov [MRF_NODE], rdi
+    mov [MRF_MOD], rsi
+    mov rax, [MOD_LOCAL_BUF + RB_LEN]
+    mov [MRF_SAVE], rax
+    mov rdi, [MRF_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [MRF_CUR], rcx
+mrf_loop:
+    mov rcx, [MRF_CUR]
+    test rcx, rcx
+    je mrf_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MRF_NEXT], rdx
+    cmp qword [rax + AN_KIND], AN_PARAMS
+    jne mrf_other
+    mov rax, [rax + AN_FIRST]
+    mov [MRF_PARAM], rax
+mrf_param_loop:
+    mov rcx, [MRF_PARAM]
+    test rcx, rcx
+    je mrf_next
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MRF_PNEXT], rdx
+    mov rdi, rcx
+    mov rsi, [MRF_MOD]
+    call md_rewrite_node
+    mov rdi, [MRF_PARAM]
+    call sem_node_name
+    mov r12, rcx
+    mov [MRF_NAME], rax
+    mov [MRF_NLEN], rdx
+    mov rdi, [MRF_MOD]
+    mov rsi, rax
+    mov rdx, [MRF_NLEN]
+    xor ecx, ecx
+    xor r8d, r8d
+    mov r9d, LBK_LOCAL_VAR
+    xor r10d, r10d
+    call md_local_push
+    mov rcx, [MRF_PNEXT]
+    mov [MRF_PARAM], rcx
+    jmp mrf_param_loop
+mrf_other:
+    mov rdi, [MRF_CUR]
+    mov rsi, [MRF_MOD]
+    call md_rewrite_node
+mrf_next:
+    mov rcx, [MRF_NEXT]
+    mov [MRF_CUR], rcx
+    jmp mrf_loop
+mrf_done:
+    mov rax, [MRF_SAVE]
+    mov [MOD_LOCAL_BUF + RB_LEN], rax
+    add rsp, 0x50
+    pop r12
+    pop rbx
+    ret
+}
+
+md_local_glob_add: // rdi=目标模块 id, rsi=导入模块 id, rdx=tok
+{
+    alias MLGA_TARGET = rsp
+    alias MLGA_IMPORT = rsp + 0x8
+    alias MLGA_TOK = rsp + 0x10
+    alias MLGA_OFF = rsp + 0x18
+    alias MLGA_IEND = rsp + 0x20
+    alias MLGA_MEND = rsp + 0x28
+    alias MLGA_UEND = rsp + 0x30
+    push rbx
+    push r12
+    sub rsp, 0x38
+    mov [MLGA_TARGET], rdi
+    mov [MLGA_IMPORT], rsi
+    mov [MLGA_TOK], rdx
+    mov rax, [MOD_ITEM_BUF + RB_LEN]
+    mov [MLGA_IEND], rax
+    mov rax, [MOD_TABLE_BUF + RB_LEN]
+    mov [MLGA_MEND], rax
+    mov rax, [MOD_USE_BUF + RB_LEN]
+    mov [MLGA_UEND], rax
+    mov qword [MLGA_OFF], 0
+mlga_item_loop:
+    mov rax, [MLGA_OFF]
+    cmp rax, [MLGA_IEND]
+    jae mlga_mod_start
+    mov rbx, [MOD_ITEM_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [rbx + MI_MOD]
+    cmp rcx, [MLGA_TARGET]
+    jne mlga_item_next
+    mov rdi, [rbx + MI_VIS_TARGET]
+    mov rsi, [MLGA_IMPORT]
+    call md_vis_allowed
+    test eax, eax
+    je mlga_item_next
+    mov rbx, [MOD_ITEM_BUF + RB_PTR]
+    add rbx, [MLGA_OFF]
+    mov r10, UEK_VALUE
+    cmp qword [rbx + MI_KIND], MIK_TYPE
+    jne mlga_item_kind
+    mov r10, UEK_TYPE
+mlga_item_kind:
+    mov rdi, [MLGA_IMPORT]
+    mov rsi, [rbx + MI_NAME_PTR]
+    mov rdx, [rbx + MI_NAME_LEN]
+    mov rcx, [rbx + MI_CANON_PTR]
+    mov r8, [rbx + MI_CANON_LEN]
+    mov r9d, LBK_USE
+    call md_local_push
+mlga_item_next:
+    add qword [MLGA_OFF], MI_SIZE
+    jmp mlga_item_loop
+mlga_mod_start:
+    mov qword [MLGA_OFF], 0
+mlga_mod_loop:
+    mov rax, [MLGA_OFF]
+    cmp rax, [MLGA_MEND]
+    jae mlga_use_start
+    mov rbx, [MOD_TABLE_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [rbx + ME_PARENT]
+    cmp rcx, [MLGA_TARGET]
+    jne mlga_mod_next
+    mov rdi, [rbx + ME_VIS_TARGET]
+    mov rsi, [MLGA_IMPORT]
+    call md_vis_allowed
+    test eax, eax
+    je mlga_mod_next
+    mov rbx, [MOD_TABLE_BUF + RB_PTR]
+    add rbx, [MLGA_OFF]
+    mov rdi, [MLGA_IMPORT]
+    mov rsi, [rbx + ME_NAME_PTR]
+    mov rdx, [rbx + ME_NAME_LEN]
+    mov rcx, [rbx + ME_PATH_PTR]
+    mov r8, [rbx + ME_PATH_LEN]
+    mov r9d, LBK_USE
+    mov r10d, UEK_MODULE
+    call md_local_push
+mlga_mod_next:
+    add qword [MLGA_OFF], ME_SIZE
+    jmp mlga_mod_loop
+mlga_use_start:
+    mov qword [MLGA_OFF], 0
+mlga_use_loop:
+    mov rax, [MLGA_OFF]
+    cmp rax, [MLGA_UEND]
+    jae mlga_done
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, rax
+    mov rcx, [rbx + UE_MOD]
+    cmp rcx, [MLGA_TARGET]
+    jne mlga_use_next
+    cmp qword [rbx + UE_ALIAS_LEN], 0
+    je mlga_use_next
+    mov rcx, [rbx + UE_FLAGS]
+    and rcx, UEF_RESOLVED
+    test rcx, rcx
+    je mlga_use_next
+    mov rcx, [rbx + UE_FLAGS]
+    and rcx, UEF_IGNORE
+    test rcx, rcx
+    jne mlga_use_next
+    mov rdi, [rbx + UE_VIS_TARGET]
+    mov rsi, [MLGA_IMPORT]
+    call md_vis_allowed
+    test eax, eax
+    je mlga_use_next
+    mov rbx, [MOD_USE_BUF + RB_PTR]
+    add rbx, [MLGA_OFF]
+    mov rdi, [MLGA_IMPORT]
+    mov rsi, [rbx + UE_ALIAS_PTR]
+    mov rdx, [rbx + UE_ALIAS_LEN]
+    mov rcx, [rbx + UE_TARGET_PTR]
+    mov r8, [rbx + UE_TARGET_LEN]
+    mov r9d, LBK_USE
+    mov r10, [rbx + UE_KIND]
+    call md_local_push
+mlga_use_next:
+    add qword [MLGA_OFF], UE_SIZE
+    jmp mlga_use_loop
+mlga_done:
+    add rsp, 0x38
+    pop r12
+    pop rbx
+    ret
+}
+
+md_resolve_block_use: // rdi=AN_USE 节点, rsi=模块 id
+{
+    alias MRBU_NODE = rsp
+    alias MRBU_MOD = rsp + 0x8
+    alias MRBU_ITEM = rsp + 0x10
+    alias MRBU_NEXT = rsp + 0x18
+    alias MRBU_PATH = rsp + 0x20
+    alias MRBU_PLEN = rsp + 0x28
+    alias MRBU_TOK = rsp + 0x30
+    alias MRBU_FLAGS = rsp + 0x38
+    alias MRBU_APTR = rsp + 0x40
+    alias MRBU_ALEN = rsp + 0x48
+    alias MRBU_TMOD = rsp + 0x50
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x58
+    mov [MRBU_NODE], rdi
+    mov [MRBU_MOD], rsi
+    mov rdi, [MRBU_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [MRBU_ITEM], rcx
+mrb_loop:
+    mov rcx, [MRBU_ITEM]
+    test rcx, rcx
+    je mrb_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MRBU_NEXT], rdx
+    mov rcx, [rax + AN_TEXT_PTR]
+    mov [MRBU_PATH], rcx
+    mov rcx, [rax + AN_TEXT_LEN]
+    mov [MRBU_PLEN], rcx
+    mov rcx, [rax + AN_TOKIDX]
+    mov [MRBU_TOK], rcx
+    mov rcx, [rax + AN_OP_ID]
+    and ecx, AN_USE_FLAG_GLOB
+    mov [MRBU_FLAGS], rcx
+    mov qword [MRBU_APTR], 0
+    mov qword [MRBU_ALEN], 0
+    mov rax, [rax + AN_FIRST]
+    test rax, rax
+    je mrb_have_alias
+    mov rdi, rax
+    call ast_ptr
+    mov rcx, [rax + AN_TEXT_PTR]
+    mov [MRBU_APTR], rcx
+    mov rcx, [rax + AN_TEXT_LEN]
+    mov [MRBU_ALEN], rcx
+mrb_have_alias:
+    test qword [MRBU_FLAGS], AN_USE_FLAG_GLOB
+    jne mrb_glob
+    mov rdi, [MRBU_MOD]
+    mov rsi, [MRBU_PATH]
+    mov rdx, [MRBU_PLEN]
+    xor ecx, ecx
+    mov r8, [MRBU_MOD]
+    mov r9, [MRBU_TOK]
+    call md_resolve_path
+    test rax, rax
+    je mrb_unresolved
+    mov r12, rdx
+    mov r13, rcx
+    mov r8, rax
+    // 映射到本地目标种类
+    mov r10, r8
+    cmp r10, 4
+    jne mrb_map_check
+    mov r10, UEK_TYPE
+mrb_map_check:
+    cmp r10, 2
+    jne mrb_map2
+    mov r10, UEK_TYPE
+mrb_map2:
+    cmp r10, 3
+    jne mrb_alias_check
+    mov r10, UEK_VALUE
+mrb_alias_check:
+    cmp qword [MRBU_ALEN], 1
+    jne mrb_push
+    mov rax, [MRBU_APTR]
+    cmp byte [rax], 0x5f
+    je mrb_next
+mrb_push:
+    mov rdi, [MRBU_MOD]
+    mov rsi, [MRBU_APTR]
+    mov rdx, [MRBU_ALEN]
+    mov rcx, r12
+    mov r8, r13
+    mov r9d, LBK_USE
+    call md_local_push
+    jmp mrb_next
+mrb_glob:
+    mov rdi, [MRBU_MOD]
+    mov rsi, [MRBU_PATH]
+    mov rdx, [MRBU_PLEN]
+    xor ecx, ecx
+    mov r8, [MRBU_MOD]
+    mov r9, [MRBU_TOK]
+    call md_resolve_path
+    cmp rax, 1
+    jne mrb_unresolved
+    mov [MRBU_TMOD], r8
+    mov rdi, r8
+    mov rsi, [MRBU_MOD]
+    mov rdx, [MRBU_TOK]
+    call md_local_glob_add
+mrb_next:
+    mov rcx, [MRBU_NEXT]
+    mov [MRBU_ITEM], rcx
+    jmp mrb_loop
+mrb_unresolved:
+    mov rdi, [MRBU_TOK]
+    lea rsi, [rel md_msg_unresolved_import]
+    lea rdx, [rel md_msg_unresolved_import_end]
+    call die_tok
+mrb_done:
+    add rsp, 0x58
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+md_rewrite_for: // rdi=AN_FOR 节点, rsi=模块 id
+{
+    alias MRFO_NODE = rsp
+    alias MRFO_MOD = rsp + 0x8
+    alias MRFO_SAVE = rsp + 0x10
+    alias MRFO_CUR = rsp + 0x18
+    alias MRFO_NEXT = rsp + 0x20
+    alias MRFO_NAME = rsp + 0x28
+    alias MRFO_NLEN = rsp + 0x30
+    push rbx
+    sub rsp, 0x38
+    mov [MRFO_NODE], rdi
+    mov [MRFO_MOD], rsi
+    mov rax, [MOD_LOCAL_BUF + RB_LEN]
+    mov [MRFO_SAVE], rax
+    mov rdi, [MRFO_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [MRFO_CUR], rcx
+mrfo_loop:
+    mov rcx, [MRFO_CUR]
+    test rcx, rcx
+    je mrfo_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MRFO_NEXT], rdx
+    cmp qword [rax + AN_KIND], AN_LET
+    jne mrfo_other
+    mov rdi, [MRFO_CUR]
+    mov rsi, [MRFO_MOD]
+    call md_rewrite_node
+    mov rdi, [MRFO_CUR]
+    call sem_node_name
+    mov [MRFO_NAME], rax
+    mov [MRFO_NLEN], rdx
+    mov rdi, [MRFO_MOD]
+    mov rsi, rax
+    mov rdx, [MRFO_NLEN]
+    xor ecx, ecx
+    xor r8d, r8d
+    mov r9d, LBK_LOCAL_VAR
+    xor r10d, r10d
+    call md_local_push
+    jmp mrfo_next
+mrfo_other:
+    mov rdi, [MRFO_CUR]
+    mov rsi, [MRFO_MOD]
+    call md_rewrite_node
+mrfo_next:
+    mov rcx, [MRFO_NEXT]
+    mov [MRFO_CUR], rcx
+    jmp mrfo_loop
+mrfo_done:
+    mov rax, [MRFO_SAVE]
+    mov [MOD_LOCAL_BUF + RB_LEN], rax
+    add rsp, 0x38
+    pop rbx
+    ret
+}
+
+md_rewrite_block: // rdi=AN_BODY/AN_EXPR_SCOPE 节点, rsi=模块 id
+{
+    alias MRB_NODE = rsp
+    alias MRB_MOD = rsp + 0x8
+    alias MRB_SAVE = rsp + 0x10
+    alias MRB_CUR = rsp + 0x18
+    alias MRB_NEXT = rsp + 0x20
+    alias MRB_PREV = rsp + 0x28
+    alias MRB_NAME = rsp + 0x30
+    alias MRB_NLEN = rsp + 0x38
+    push rbx
+    push r12
+    sub rsp, 0x40
+    mov [MRB_NODE], rdi
+    mov [MRB_MOD], rsi
+    mov rax, [MOD_LOCAL_BUF + RB_LEN]
+    mov [MRB_SAVE], rax
+    mov qword [MRB_PREV], 0
+    mov rdi, [MRB_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [MRB_CUR], rcx
+mrb_block_loop:
+    mov rcx, [MRB_CUR]
+    test rcx, rcx
+    je mrb_block_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MRB_NEXT], rdx
+    mov r12, [rax + AN_KIND]
+    cmp r12, AN_USE
+    je mrb_block_use
+    cmp r12, AN_LET
+    je mrb_block_let
+    cmp r12, AN_TYPEALIAS
+    je mrb_block_type
+    cmp r12, AN_FUNC
+    je mrb_block_func
+    cmp r12, AN_FOR
+    je mrb_block_for
+    mov rdi, [MRB_CUR]
+    mov rsi, [MRB_MOD]
+    call md_rewrite_node
+    jmp mrb_block_advance
+mrb_block_use:
+    mov rdi, [MRB_CUR]
+    mov rsi, [MRB_MOD]
+    call md_resolve_block_use
+    // 从块子链中移除 AN_USE
+    mov rax, [MRB_PREV]
+    test rax, rax
+    jne mrb_unlink_prev
+    mov rdi, [MRB_NODE]
+    call ast_ptr
+    mov rcx, [MRB_NEXT]
+    mov [rax + AN_FIRST], rcx
+    mov rdx, [MRB_CUR]
+    cmp [rax + AN_LAST], rdx
+    jne mrb_unlink_clear
+    mov qword [rax + AN_LAST], 0
+    jmp mrb_unlink_clear
+mrb_unlink_prev:
+    mov rdi, rax
+    call ast_ptr
+    mov rcx, [MRB_NEXT]
+    mov [rax + AN_NEXT], rcx
+    mov rdi, [MRB_NODE]
+    call ast_ptr
+    mov rdx, [MRB_CUR]
+    cmp [rax + AN_LAST], rdx
+    jne mrb_unlink_clear
+    mov rcx, [MRB_PREV]
+    mov [rax + AN_LAST], rcx
+mrb_unlink_clear:
+    mov rdi, [MRB_CUR]
+    call ast_ptr
+    mov qword [rax + AN_NEXT], 0
+    mov rcx, [MRB_NEXT]
+    mov [MRB_CUR], rcx
+    jmp mrb_block_loop
+mrb_block_let:
+    mov rdi, [MRB_CUR]
+    mov rsi, [MRB_MOD]
+    call md_rewrite_node
+    mov rdi, [MRB_CUR]
+    call sem_node_name
+    mov [MRB_NAME], rax
+    mov [MRB_NLEN], rdx
+    mov rdi, [MRB_MOD]
+    mov rsi, rax
+    mov rdx, [MRB_NLEN]
+    xor ecx, ecx
+    xor r8d, r8d
+    mov r9d, LBK_LOCAL_VAR
+    xor r10d, r10d
+    call md_local_push
+    jmp mrb_block_advance
+mrb_block_type:
+    mov rdi, [MRB_CUR]
+    mov rsi, [MRB_MOD]
+    call md_rewrite_node
+    mov rdi, [MRB_CUR]
+    call sem_node_name
+    mov [MRB_NAME], rax
+    mov [MRB_NLEN], rdx
+    mov rdi, [MRB_MOD]
+    mov rsi, rax
+    mov rdx, [MRB_NLEN]
+    xor ecx, ecx
+    xor r8d, r8d
+    mov r9d, LBK_LOCAL_TYPE
+    xor r10d, r10d
+    call md_local_push
+    jmp mrb_block_advance
+mrb_block_func:
+    mov rdi, [MRB_CUR]
+    mov rsi, [MRB_MOD]
+    call md_rewrite_func
+    mov rdi, [MRB_CUR]
+    call sem_node_name
+    mov [MRB_NAME], rax
+    mov [MRB_NLEN], rdx
+    mov rdi, [MRB_MOD]
+    mov rsi, rax
+    mov rdx, [MRB_NLEN]
+    xor ecx, ecx
+    xor r8d, r8d
+    mov r9d, LBK_LOCAL_VAR
+    xor r10d, r10d
+    call md_local_push
+    jmp mrb_block_advance
+mrb_block_for:
+    mov rdi, [MRB_CUR]
+    mov rsi, [MRB_MOD]
+    call md_rewrite_for
+mrb_block_advance:
+    mov rcx, [MRB_CUR]
+    mov [MRB_PREV], rcx
+    mov rcx, [MRB_NEXT]
+    mov [MRB_CUR], rcx
+    jmp mrb_block_loop
+mrb_block_done:
+    mov rax, [MRB_SAVE]
+    mov [MOD_LOCAL_BUF + RB_LEN], rax
+    add rsp, 0x40
+    pop r12
+    pop rbx
+    ret
+}
+
+md_rewrite_module: // rdi=RST 模块节点, rsi=模块 id
+{
+    alias MRM_NODE = rsp
+    alias MRM_MOD = rsp + 0x8
+    alias MRM_CUR = rsp + 0x10
+    alias MRM_NEXT = rsp + 0x18
+    alias MRM_SUB = rsp + 0x20
+    push rbx
+    push r12
+    sub rsp, 0x28
+    mov [MRM_NODE], rdi
+    mov [MRM_MOD], rsi
+    mov rdi, [MRM_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [MRM_CUR], rcx
+mrm_loop:
+    mov rcx, [MRM_CUR]
+    test rcx, rcx
+    je mrm_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MRM_NEXT], rdx
+    mov r12, [rax + AN_KIND]
+    cmp r12, AN_MOD
+    je mrm_mod
+    cmp r12, AN_USE
+    je mrm_next
+    cmp r12, AN_FUNC
+    je mrm_func
+    mov rdi, [MRM_CUR]
+    mov rsi, [MRM_MOD]
+    call md_rewrite_node
+    jmp mrm_next
+mrm_mod:
+    mov rdi, [MRM_CUR]
+    call md_find_mod_by_rst
+    test rax, rax
+    js mrm_next
+    mov [MRM_SUB], rax
+    mov rdi, [MRM_CUR]
+    mov rsi, rax
+    call md_rewrite_module
+    jmp mrm_next
+mrm_func:
+    mov rdi, [MRM_CUR]
+    mov rsi, [MRM_MOD]
+    call md_rewrite_func
+mrm_next:
+    mov rcx, [MRM_NEXT]
+    mov [MRM_CUR], rcx
+    jmp mrm_loop
+mrm_done:
+    add rsp, 0x28
+    pop r12
+    pop rbx
+    ret
+}
+
+md_flatten_children: // rdi=子链首节点, rsi=根 AST 节点
+{
+    alias MFC_FIRST = rsp
+    alias MFC_ROOT = rsp + 0x8
+    alias MFC_CUR = rsp + 0x10
+    alias MFC_NEXT = rsp + 0x18
+    push rbx
+    push r12
+    sub rsp, 0x20
+    mov [MFC_CUR], rdi
+    mov [MFC_ROOT], rsi
+mfc_loop:
+    mov rcx, [MFC_CUR]
+    test rcx, rcx
+    je mfc_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [MFC_NEXT], rdx
+    mov r12, [rax + AN_KIND]
+    cmp r12, AN_MOD
+    je mfc_mod
+    cmp r12, AN_USE
+    je mfc_next
+    mov rdi, [MFC_ROOT]
+    mov rsi, [MFC_CUR]
+    call ast_append_child
+    jmp mfc_next
+mfc_mod:
+    mov rdi, [MFC_CUR]
+    call ast_ptr
+    mov rdi, [rax + AN_FIRST]
+    mov rsi, [MFC_ROOT]
+    call md_flatten_children
+mfc_next:
+    mov rcx, [MFC_NEXT]
+    mov [MFC_CUR], rcx
+    jmp mfc_loop
+mfc_done:
+    add rsp, 0x20
+    pop r12
+    pop rbx
+    ret
+}
+
+md_flatten_modules: // rdi=根 AST 节点
+{
+    alias MFM_ROOT = rsp
+    alias MFM_FIRST = rsp + 0x8
+    push rbx
+    sub rsp, 0x18
+    mov [MFM_ROOT], rdi
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [MFM_FIRST], rcx
+    mov qword [rax + AN_FIRST], 0
+    mov qword [rax + AN_LAST], 0
+    mov rdi, [MFM_FIRST]
+    mov rsi, [MFM_ROOT]
+    call md_flatten_children
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+    .export resolve_modules
+resolve_modules: // rdi=RST 根节点
+{
+    alias RM_ROOT = rsp
+    push rbx
+    push r12
+    sub rsp, 0x10
+    mov [RM_ROOT], rdi
+    mov rdi, MOD_TABLE_BUF
+    call std.buf.init
+    mov rdi, MOD_ITEM_BUF
+    call std.buf.init
+    mov rdi, MOD_USE_BUF
+    call std.buf.init
+    mov rdi, MOD_LOCAL_BUF
+    call std.buf.init
+    mov rdi, MOD_TABLE_BUF
+    mov esi, ME_SIZE
+    call md_entry_alloc
+    mov qword [rax + ME_NAME_PTR], 0
+    mov qword [rax + ME_NAME_LEN], 0
+    mov qword [rax + ME_PATH_PTR], 0
+    mov qword [rax + ME_PATH_LEN], 0
+    mov qword [rax + ME_PARENT], -1
+    mov qword [rax + ME_VIS_KIND], AN_VIS_PUB
+    mov qword [rax + ME_VIS_TARGET], 0
+    mov rcx, [RM_ROOT]
+    mov [rax + ME_RST], rcx
+    mov qword [rax + ME_VIS_PATH_PTR], 0
+    mov qword [rax + ME_VIS_PATH_LEN], 0
+    mov rdi, [RM_ROOT]
+    xor esi, esi
+    call md_build_tree
+    mov rdi, [RM_ROOT]
+    xor esi, esi
+    call md_collect_items
+    mov rdi, [RM_ROOT]
+    xor esi, esi
+    call md_collect_uses
+    call md_finalize_all_vis
+    call md_resolve_uses
+    mov rdi, [RM_ROOT]
+    xor esi, esi
+    call md_rewrite_module
+    mov rdi, [RM_ROOT]
+    call md_flatten_modules
+    add rsp, 0x10
+    pop r12
+    pop rbx
+    ret
+}
+
+md_msg_invalid_visibility:
+    .str "invalid visibility path"
+md_msg_invalid_visibility_end:
+md_msg_unresolved_import:
+    .str "unresolved import"
+md_msg_unresolved_import_end:
+md_msg_duplicate_import:
+    .str "duplicate import name"
+md_msg_duplicate_import_end:
+md_msg_ambiguous_import:
+    .str "ambiguous import"
+md_msg_ambiguous_import_end:
+md_msg_import_conflict:
+    .str "import conflicts with existing name"
+md_msg_import_conflict_end:
+md_seg_is_kw: // rdi=ptr, rsi=len, rdx=kw ptr, rcx=kw len -> eax=1/0
+{
+    cmp rsi, rcx
+    jne md_sk_no
+    xor r8d, r8d
+md_sk_loop:
+    cmp r8, rsi
+    jae md_sk_yes
+    mov r9b, [rdi + r8]
+    cmp r9b, [rdx + r8]
+    jne md_sk_no
+    inc r8
+    jmp md_sk_loop
+md_sk_yes:
+    mov eax, 1
+    ret
+md_sk_no:
+    xor eax, eax
+    ret
+}
+
+md_kw_self:
+    .str "self"
+md_kw_super:
+    .str "super"
+md_sep_str:
+    .str "::"
+

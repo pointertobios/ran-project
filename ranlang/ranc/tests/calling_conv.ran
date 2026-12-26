@@ -2,10 +2,10 @@ fn f() {}
 fn "ranlang" f_ran() {}
 fn "C" f_c() {}
 fn "stdcall" f_std() {}
-extern fn ::ext() -> ();
-extern fn "C" ::ext_c() -> ();
-extern fn "stdcall" ::ext_std() -> ();
-extern fn "ranlang" ::ext_ran() -> ();
+extern fn ext() -> ();
+extern fn "C" ext_c() -> ();
+extern fn "stdcall" ext_std() -> ();
+extern fn "ranlang" ext_ran() -> ();
 export fn exp() {}
 export fn "stdcall" exp_std() {}
 export fn "C" exp_c() {}

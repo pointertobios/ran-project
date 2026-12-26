@@ -8,14 +8,14 @@ type Paren = (A);
 type Nested = (A, (B, ()));
 type All = (char, str, i8, i16, i32, i64, i128, u8, u16, u32, u64, u128, isize, usize);
 let g: i32 = 1 + 2;
-extern let ::e: i32;
-extern fn ::ext(a: A, b: ()) -> i32;
-extern fn ::ext2();
+extern let e: i32;
+extern fn ext(a: A, b: ()) -> i32;
+extern fn ext2();
 fn f( /* nested /* c */ */ x: A, u: (), ) -> i32 {
     type C = B;
     let v: C = 'c';
-    extern let ::p: A;
-    extern fn ::q() -> ();
+    extern let p: A;
+    extern fn q() -> ();
     fn g() -> () {}
 }
 fn h() {}

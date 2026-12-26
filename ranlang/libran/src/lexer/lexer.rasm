@@ -14,8 +14,36 @@ lex_source: // rdi=源码起始, rsi=长度 -> rax=0 成功，-1 失败
     mov [GUARD_R14], r14
     mov [GUARD_R15], r15
     mov qword [ERR_HAS_POS], 0
+    mov qword [LEX_FILE], 0
+    push rdi
+    push rsi
+    mov rdi, TOK_BUF
+    call std.buf.init
+    pop rsi
+    pop rdi
     call lex_source_internal
     xor eax, eax
+    ret
+
+    .export lex_source_append
+lex_source_append: // rdi=源码起始, rsi=长度, rdx=文件编号 -> rax=起始 token(1-based), rdx=结束 token 数(含 EOF)
+    mov [GUARD_RSP], rsp
+    mov [GUARD_RBX], rbx
+    mov [GUARD_RBP], rbp
+    mov [GUARD_R12], r12
+    mov [GUARD_R13], r13
+    mov [GUARD_R14], r14
+    mov [GUARD_R15], r15
+    mov qword [ERR_HAS_POS], 0
+    mov rax, [TOK_BUF + RB_LEN]
+    shr rax, 6
+    inc rax
+    push rax
+    mov [LEX_FILE], rdx
+    call lex_source_internal
+    pop rax
+    mov rdx, [TOK_BUF + RB_LEN]
+    shr rdx, 6
     ret
 
 lex_source_internal: // rdi=源码起始, rsi=长度
@@ -30,8 +58,6 @@ lex_source_internal: // rdi=源码起始, rsi=长度
     mov [LEX_END], rax
     mov qword [LEX_LINE], 0x1
     mov qword [LEX_COL], 0x1
-    mov rdi, TOK_BUF
-    call std.buf.init
 lex_main_loop:
     mov r12, [LEX_PTR]
     cmp r12, [LEX_END]
@@ -130,7 +156,8 @@ lex_emit: // rdi=kind, rsi=sub, rdx=ptr, rcx=len, r8=line, r9=col
     mov [LE_LEN], rcx
     mov [LE_LINE], r8
     mov [LE_COL], r9
-    mov qword [LE_PAD0], 0x0
+    mov rax, [LEX_FILE]
+    mov [LE_PAD0], rax
     mov qword [LE_PAD1], 0x0
     mov rdi, TOK_BUF
     mov rsi, rsp

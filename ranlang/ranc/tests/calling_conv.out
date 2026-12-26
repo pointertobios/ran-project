@@ -24,22 +24,22 @@ AstRoot
       Type tuple
         Types
     Body
-  FunctionDecl extern conv=ranlang abi=C name=::ext
+  FunctionDecl extern conv=ranlang abi=C name=ext
     Params
     ReturnType
       Type tuple
         Types
-  FunctionDecl extern conv=C name=::ext_c
+  FunctionDecl extern conv=C name=ext_c
     Params
     ReturnType
       Type tuple
         Types
-  FunctionDecl extern conv=stdcall name=::ext_std
+  FunctionDecl extern conv=stdcall name=ext_std
     Params
     ReturnType
       Type tuple
         Types
-  FunctionDecl extern conv=ranlang abi=C name=::ext_ran
+  FunctionDecl extern conv=ranlang abi=C name=ext_ran
     Params
     ReturnType
       Type tuple

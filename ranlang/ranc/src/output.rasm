@@ -128,6 +128,16 @@ die_range: // rdi=行, rsi=列, rdx=消息起始, rcx=消息结束
     lea rdi, [rel err_at]
     lea rsi, [rel err_at_end]
     call err_static
+    cmp qword [ERR_FILE_PTR], 0
+    je die_range_line_start
+    mov rdi, [ERR_FILE_PTR]
+    mov rsi, [ERR_FILE_LEN]
+    add rsi, rdi
+    call err_static
+    lea rdi, [rel err_colon]
+    lea rsi, [rel err_colon_end]
+    call err_static
+die_range_line_start:
     mov rdi, [DR_LINE]
     mov rsi, rsp
     mov edx, 0x20

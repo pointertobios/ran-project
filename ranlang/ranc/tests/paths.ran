@@ -1,10 +1,21 @@
 type A = ::i32;
-type B = p :: super :: A;
-extern let ::root :: value: ::i32;
-let x: ::i32 = ::root :: value;
-fn f(a: A) -> () {
-    let y: q :: super :: A = root . 0;
+type B = A;
+mod outer {
+    pub type T = u8;
+    pub mod inner {
+        pub type U = super::T;
+        pub use super::T as V;
+        pub fn f(x: U, y: V) -> ::u16 {
+            x as u16 + y as u16
+        }
+    }
 }
-extern let ::root: (i32, i32);
-extern let ::mod :: gv: u8;
-extern fn ::mod :: gf(p: ::u16) -> ::u8;
+use ::outer::inner::{f, U};
+extern let root_value: (i32, i32);
+extern fn ext(p: ::u16) -> ::u8;
+let x: U = 1;
+let y: ::outer::inner::U = 2;
+let z: i32 = root_value.0;
+fn main(args: (usize, *str)) -> i32 {
+    f(x, y) as i32 + z
+}

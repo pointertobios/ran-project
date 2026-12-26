@@ -1,0 +1,27 @@
+mod math {
+    pub type Num = i32;
+    pub fn add(a: Num, b: Num) -> Num { a + b }
+    pub mod inner {
+        pub fn twice(x: i32) -> i32 { x + x }
+    }
+}
+
+mod util {
+    pub fn id(x: i32) -> i32 { x }
+}
+
+use ::math::add as sum;
+use ::math::inner::twice;
+use ::util::*;
+use ::math::Num;
+
+fn helper(x: i32) -> i32 {
+    use ::math::add as local_add;
+    let y: Num = local_add(x, 2);
+    y
+}
+
+fn main(args: (usize, *str)) -> i32 {
+    let n: Num = helper(3);
+    sum(twice(id(n)), 1)
+}

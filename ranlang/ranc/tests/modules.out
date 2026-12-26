@@ -1,0 +1,122 @@
+AST
+AstRoot
+  TypeAlias name=math::Num
+    Type builtin=i32
+  FunctionDecl name=math::add
+    Params
+      Param name=a
+        Type alias=math::Num
+      Param name=b
+        Type alias=math::Num
+    ReturnType
+      Type alias=math::Num
+    Body
+      Expression +
+        Type builtin=i32
+        Expression identifier name=a
+          Type alias=math::Num
+        Expression identifier name=b
+          Type alias=math::Num
+  FunctionDecl name=math::inner::twice
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression +
+        Type builtin=i32
+        Expression identifier name=x
+          Type builtin=i32
+        Expression identifier name=x
+          Type builtin=i32
+  FunctionDecl name=util::id
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression identifier name=x
+        Type builtin=i32
+  FunctionDecl name=helper
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Let name=y
+        Type alias=math::Num
+        Expression call
+          Type alias=math::Num
+          Callee
+            Expression identifier name=math::add
+              Type function
+                Types
+                  Type alias=math::Num
+                  Type alias=math::Num
+                Type alias=math::Num
+          Args
+            Expression identifier name=x
+              Type builtin=i32
+            Expression literal text="2"
+              Type builtin=i32
+      Expression identifier name=y
+        Type alias=math::Num
+  FunctionDecl export conv=ranlang abi=C name=main
+    Params
+      Param name=args
+        Type tuple
+          Types
+            Type builtin=usize
+            Type ptr
+              Type builtin=str
+    ReturnType
+      Type builtin=i32
+    Body
+      Let name=n
+        Type alias=math::Num
+        Expression call
+          Type builtin=i32
+          Callee
+            Expression identifier name=helper
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
+          Args
+            Expression literal text="3"
+              Type builtin=i32
+      Expression call
+        Type alias=math::Num
+        Callee
+          Expression identifier name=math::add
+            Type function
+              Types
+                Type alias=math::Num
+                Type alias=math::Num
+              Type alias=math::Num
+        Args
+          Expression call
+            Type builtin=i32
+            Callee
+              Expression identifier name=math::inner::twice
+                Type function
+                  Types
+                    Type builtin=i32
+                  Type builtin=i32
+            Args
+              Expression call
+                Type builtin=i32
+                Callee
+                  Expression identifier name=util::id
+                    Type function
+                      Types
+                        Type builtin=i32
+                      Type builtin=i32
+                Args
+                  Expression identifier name=n
+                    Type alias=math::Num
+          Expression literal text="1"
+            Type builtin=i32

@@ -1,7 +1,8 @@
 # ranc
 
 `ranc` 是 `ranlang` 语言项目的编译器入口。它负责命令行解析、源文件读取、调用前端库 `libran`（RST 解析
-与语义分析）、错误诊断输出、可选 AST 打印以及把 AST 转换为 `rasm` 汇编文本的后端；当前只编译单个源文件。
+与语义分析）、错误诊断输出、可选 AST 打印以及把 AST 转换为 `rasm` 汇编文本的后端；入口文件是根模块，
+`mod name;` 会加载同目录的 `name.ran` 文件子模块，全部模块在一次编译中处理。
 
 实现使用项目自身工具链（`rasm`、`rld` 与 `std`）构建，不依赖外部工具。项目整体结构见
 [`../../README.md`](../../README.md)，开发约束见
@@ -21,7 +22,8 @@
   汇编仍只写输出文件。
 - 参数：选项可出现在文件路径前后；缺少文件路径、出现多个文件路径、缺少输出路径、重复输出选项或 `-o` 缺少
   后续路径参数时报用法错误。
-- 失败：向标准错误输出 `ranc: error: <原因> at <行>:<列>`（无法定位时省略行列），退出 1。
+- 失败：向标准错误输出 `ranc: error: <原因> at <行>:<列>`（无法定位时省略行列），退出 1；模块文件中的错误会在
+  行列前加上源文件路径，例如 `at dir/util.ran:1:5`。
 
 ## 语言语法
 
@@ -60,29 +62,35 @@
   可被赋值；引用建议下 `&` 后直接跟 `=`，右侧表达式以无期望类型求值，已是引用则直接使用，否则添加一层引用。
   初始化器按完整表达式解析；关键字在词法阶段只是普通 identifier，在声明位置按上下文识别。
 - **类型别名**：语义分析阶段检查可见性、重名与循环，详见下一节。
-- **外部声明**：`extern let` 与 `extern fn` 用于补充当前翻译单元中外部程序符号的类型信息；它们复用
-  `Let` / `FunctionDecl` 节点并带 `extern` 标记，`extern let` 只含 `Type` 子节点，`extern fn` 不含
-  `Body`，返回值规则与普通 `fn` 相同，并可在 `fn` 后写调用约定字符串（默认 `"ranlang"` 在 `extern`
-  下有效约定退化为 `"C"`）。`extern` 声明的名称必须是完整路径名，见下节。
+- **外部声明**：`extern let` 与 `extern fn` 用于补充当前模块中外部程序符号的类型信息；名称是普通
+  identifier，不接受绝对全路径名。它们复用 `Let` / `FunctionDecl` 节点并带 `extern` 标记，`extern let`
+  只含 `Type` 子节点，`extern fn` 不含 `Body`，返回值规则与普通 `fn` 相同，并可在 `fn` 后写调用约定字符串
+  （默认 `"ranlang"` 在 `extern` 下有效约定退化为 `"C"`）。跨翻译单元时可通过同名 `mod` 声明与外部链接符号对齐。
+- **模块声明**：`mod name { ... }` 为内联模块，`mod name;` 为文件模块；模块可带可见性。文件模块只在当前模块目录
+  查找 `name.ran`，不支持 `name/mod.ran`；其子模块目录为 `name/`。模块声明只能出现在模块级，不能出现在函数体内。
+- **`use` 声明**：支持 Rust 风格路径、`as` 别名、`{...}` 分组（可嵌套）、`self`、`super` 与末尾 `*` glob；
+  模块级与函数体内均允许。`use` 绑定在语义阶段解析为规范目标路径，不生成运行期实体。
+- **导入冲突**：同一模块、同一命名空间下显式导入重名，或显式导入与本地项目/子模块同名时报错；多个 glob 为同一
+  名称引入不同目标时报歧义；显式导入优先于 glob，本地项目优先于 glob。
+- **可见性**：支持 `pub`、`pub(self)`、`pub(super)`、`pub(in path)`；默认私有。`pub` 只控制模块树内可见性，
+  与链接期的 `export` / `extern` 正交。重导出使用 `pub use`。
 
 ### 模块路径
 
-类型、表达式项（函数项与变量项）以及 `extern` 声明名称支持用 `::` 分隔的模块路径，语法见 EBNF 的
-`Path` 与 `FullPathName`。
+类型、表达式项（函数项与变量项）以及 `use` 路径支持用 `::` 分隔的模块路径。
 
-- **根路径**：路径以 `::` 开头表示从根模块开始；单独的 `::` 也是合法路径，表示根路径本身。
-- **相对路径**：不以 `::` 开头的路径是相对路径。`super` 段表示去掉前一个路径段；对根路径求 `super`
-  （包括相对路径开头就是 `super`）报错。
-- **extern 名称**：`extern let` 与 `extern fn` 的名称必须是完整路径名，即以 `::` 开头且至少包含一个段；
-  单独的 `::` 不是合法名称。普通声明仍只能声明在根模块，名称位置为普通 identifier。
-- **空白与规范化**：路径各段及 `::` 两侧允许空白与注释，但 `::` 的两个冒号必须相邻；RST / AST 输出
-  规范化后的路径原文（去掉路径内空白，保留根前缀与 `super` 段），例如 `Type name=a::b`、
-  `Expression identifier name=::root::value`、`FunctionDecl extern conv=ranlang abi=C name=::mod::f`。
-- **当前语义解析**：所有声明都在根模块；类型路径先去根前缀并按 `super` 化简，然后只从根模块查找，不
-  搜索局部作用域。化简后为单个段时可匹配根模块的内建类型或类型别名；多段或空路径为未知类型。单段名称
-  仍按作用域栈规则搜索（见下节）。`extern` 名称同样按规范化后的完整路径参与重复声明检查。
-- **未来符号名**：生成 IR 时，将符号完整模块路径中的 `::` 替换为 `.`，并去掉开头的 `.`；根路径 `::`
-  规范化后为空路径。
+- **根路径**：路径以 `::` 开头表示从根模块开始；单独的 `::` 表示根模块本身。
+- **相对路径**：不以 `::` 开头时从当前模块解析；`self::` 表示当前模块，`super::` 表示父模块，可连续写多个
+  `super`。`self` / `super` 只能出现在路径开头（`use` 允许末尾 `self` 表示导入父模块本身）；对根模块求
+  `super` 报错。
+- **模块查找**：单段名称先搜索当前函数局部作用域，再搜索当前模块的项目与 `use` 绑定；多段路径从模块逐级查找
+  子模块、项目与重导出绑定，不会自动向父模块搜索。
+- **空白与规范化**：路径各段及 `::` 两侧允许空白与注释，但 `::` 的两个冒号必须相邻。语义阶段会把模块项目
+  引用改写为规范路径（根模块项目为 `name`，子模块项目为 `a::b::name`），AST 与符号表使用规范路径。
+- **符号名**：生成汇编时，将符号完整路径中的 `::` 替换为 `.`，根模块无前缀；例如 `math::add` 生成 `math.add`，
+  根模块 `main` 仍为 `main`。
+- **文件模块目录**：入口文件所在目录是根模块目录；在当前目录 `mod foo;` 只加载 `foo.ran`，其子模块目录为
+  `foo/`。重复加载同一文件或循环加载会报错。
 
 ### 函数体与嵌套作用域
 
@@ -211,11 +219,15 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
 
 ### 作用域与命名
 
-- **单段名称**：不含 `::` 的名称按作用域规则搜索，从当前作用域栈顶向栈底进行，顺序有关作用域内从后
-  往前搜索，直到当前模块根作用域；顺序无关作用域内不存在重名，搜索顺序任意。
-- **带路径名称**：含 `::` 的路径名称不先搜索局部作用域，而是直接按路径规则搜索：根路径从根模块开始，
-  相对路径按 `super` 等规则化简后再定位。当前阶段所有声明都在根模块，因此带路径的类型引用只命中根模块。
-- **全局作用域**顺序无关：采用广度优先的收集与解析，所有全局声明互相可见（允许前向引用）。
+- **单段名称**：不含 `::` 的名称按作用域规则搜索，先搜索当前函数局部作用域，再搜索当前模块的项目与 `use`
+  绑定；顺序有关作用域内从后往前搜索，直到当前模块级；顺序无关的模块级不存在重名，搜索顺序任意。
+- **带路径名称**：含 `::` 的路径名称不搜索局部作用域；`::` 从根模块开始，`self` 从当前模块开始，`super`
+  从父模块开始，普通相对路径从当前模块开始逐段查找子模块、项目与 `use` 绑定，不自动向父模块搜索。
+- **模块树**：所有内联模块与文件模块参与同一棵模块树；模块级项目收集和 `use` 绑定解析顺序无关（固定点解析），
+  函数体内局部声明仍按顺序可见。`use` 解析、可见性与重导出在语法分析后的模块准备阶段完成，随后模块被展平为
+  带规范路径名的项目列表供后续语义分析与代码生成使用。
+- **全局作用域**顺序无关：采用广度优先的收集与解析，所有模块级声明互相可见（允许前向引用），但跨模块访问须满足
+  可见性规则（默认私有、`pub`、`pub(self)`、`pub(super)`、`pub(in ancestor)`，以及 `pub use` 重导出）。
 - **函数体及其内部嵌套块**顺序有关：采用深度优先解析，声明仅在其声明位置之后可见。
 - **循环作用域**：`for` 语句本身构成一个嵌套作用域，其可选 `let` 声明仅在其后的条件、步进表达式与
   循环体内可见，循环结束后不可见；`for` 的循环体是 `for` 作用域内的嵌套作用域。`while` 不额外创建自身
@@ -328,8 +340,10 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
 ## AST 输出
 
 启用 `--verbose-ast` 时，标准输出打印单独一行 `AST` 与 AST 树；AST 树按缩进树输出，每层两个空格。
-已被语法规则消费的 token（`fn`、`type`、圆括号、花括号、冒号、逗号、`=`、`;`、空白、注释与 eof）
-不进入语法树；名称与类型以节点属性输出。以下同时列出解析阶段内部 RST 节点与本工具输出的 AST 节点。
+已被语法规则消费的 token（`fn`、`type`、`mod`、`use`、`pub`、圆括号、花括号、冒号、逗号、`=`、`;`、空白、
+注释与 eof）不进入语法树；名称与类型以节点属性输出。模块声明与 `use` 声明在前端模块准备阶段解析并展平，输出
+的 AST 使用规范路径作为项目名与引用名（例如 `math::add`），不包含模块或 `use` 节点。以下同时列出解析阶段
+内部 RST 节点与本工具输出的 AST 节点。
 
 ### RST 节点
 
@@ -337,7 +351,7 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
 - `FunctionDecl [extern ][export ]<调用约定属性>name=<name>`：函数声明；外部函数声明输出 ` extern`，
   `export` 函数声明输出 ` export`。显式指定调用约定或名义与有效不同时输出 ` conv=<名义>`，名义与有效不同
   时再输出 ` abi=<有效>`；默认普通函数不输出约定属性。例如 `FunctionDecl name=f`、
-  `FunctionDecl conv=stdcall name=f`、`FunctionDecl extern conv=ranlang abi=C name=::ext`、
+  `FunctionDecl conv=stdcall name=f`、`FunctionDecl extern conv=ranlang abi=C name=ext`、
   `FunctionDecl export conv=ranlang abi=C name=exp`。外部函数声明没有 `Body`。
 - `Params`：参数列表。
 - `Param name=<name>`：单个参数，其类型由 `Type` 子节点表示。
@@ -426,8 +440,10 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
 后端按表达式类型的默认传递语义执行值复制：`cg_type_default_is_copy` 当前对所有类型返回默认拷贝，
 `cg_emit_value_copy`/`cg_emit_dup_resources` 对 `str` 及递归包含 `str` 的复合值在当前函数栈帧中预留对齐的栈空间并深拷贝字节，其余类型按槽字节复制；深拷贝不使用堆分配。编译器不得因类型大小不确定或类型过大而生成隐式内存分配，堆分配必须由程序显式发起。
 
+模块准备阶段已把模块项目展开为规范路径（如 `math::add`），代码生成以规范路径建立全局符号表；输出汇编时
+`::` 转为 `.`（生成 `math.add`），`pub` / `use` / 可见性不生成运行期代码，重导出直接指向目标符号。根模块的
 `main` 是特殊函数：即使未显式写 `export`，语义阶段也会把 `main` 标记为导出；其签名必须为
-`fn((usize, *str)) -> i32`，否则前端报 `invalid main signature`。
+`fn((usize, *str)) -> i32`，否则前端报 `invalid main signature`；子模块中的同名函数只是普通项目。
 
 ## Linux 启动对象
 
@@ -515,21 +531,33 @@ CharChar         = ? 除单引号、反斜杠、LF 以及 0x80 以上字节外�
 ```ebnf
 Program = { Declaration } ;
 
-Declaration = FunctionDeclaration
-            | ExportFunctionDeclaration
-            | ExternFunctionDeclaration
-            | TypeAliasDeclaration
-            | LetDeclaration
-            | ExternLetDeclaration ;
+Declaration = ModuleDeclaration | UseDeclaration | ItemDeclaration ;
+
+ModuleDeclaration = [ Visibility ] "mod" Identifier ( ";" | "{" { Declaration } "}" ) ;
+UseDeclaration    = [ Visibility ] "use" UseTree ";" ;
+UseTree           = UsePath [ "as" ( Identifier | "_" ) ]
+                  | UsePath "::" "*"
+                  | UsePath "::" "{" [ UseTree { "," UseTree } [ "," ] ] "}"
+                  | "{" [ UseTree { "," UseTree } [ "," ] ] "}" ;
+UsePath           = Path ;
+Visibility        = "pub" [ "(" ( "self" | "super" | "in" Path ) ")" ] ;
+
+ItemDeclaration = [ Visibility ] Item ;
+Item = FunctionDeclaration
+     | ExportFunctionDeclaration
+     | ExternFunctionDeclaration
+     | TypeAliasDeclaration
+     | LetDeclaration
+     | ExternLetDeclaration ;
 
 FunctionDeclaration       = "fn" [ CallingConvention ] Identifier "(" ParameterList ")" [ "->" Type ] Block ;
 ExportFunctionDeclaration = "export" FunctionDeclaration ;
-ExternFunctionDeclaration = "extern" "fn" [ CallingConvention ] FullPathName "(" ParameterList ")" [ "->" Type ] ";" ;
+ExternFunctionDeclaration = "extern" "fn" [ CallingConvention ] Identifier "(" ParameterList ")" [ "->" Type ] ";" ;
 CallingConvention         = StringLiteral ; (* 仅 "ranlang"、"C"、"stdcall"；export 不可作用于 extern 声明 *)
 TypeAliasDeclaration      = "type" Identifier "=" Type ";" ;
 LetDeclaration            = "let" Identifier [ ":" LetType ] "=" Expression ";" ;
 LetType                   = Type | "mut" | "&" ; (* 仅当 mut 或 & 后直接跟 "=" 时按建议解析 *)
-ExternLetDeclaration      = "extern" "let" FullPathName ":" Type ";" ;
+ExternLetDeclaration      = "extern" "let" Identifier ":" Type ";" ;
 
 ParameterList = [ Parameter { "," Parameter } [ "," ] ] ;
 Parameter     = Identifier ":" Type ;
@@ -537,9 +565,8 @@ Type          = [ "mut" ] TypeCore ;
 TypeCore      = Path | "*" Type | "&" Type | "(" [ TypeList ] ")" | FunctionType
               | "[" Type ";" Literal "]" ;
 FunctionType  = "fn" [ CallingConvention ] "(" [ TypeList ] ")" [ "->" Type ] ;
-Path          = "::" [ Segment { "::" Segment } ] | Segment { "::" Segment } ;
-FullPathName  = "::" Segment { "::" Segment } ;
-Segment       = Identifier ;
+Path          = "::"? Segment { "::" Segment } ;
+Segment       = Identifier | "self" | "super" ;
 TypeList      = Type { "," Type } [ "," ] ;
 
 Block       = "{" { BlockItem } [ Expression ] "}" ;

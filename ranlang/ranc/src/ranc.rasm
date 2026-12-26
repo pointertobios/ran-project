@@ -100,6 +100,10 @@ arg_done:
     je usage_error
     mov rdi, IN_BUF
     call std.buf.init
+    mov rax, [RA_FILE_PTR]
+    mov [FILE_PATH], rax
+    mov rax, [RA_FILE_LEN]
+    mov [FILE_PATH_LEN], rax
     mov rdi, [RA_FILE_PTR]
     mov rsi, [RA_FILE_LEN]
     mov rdx, IN_BUF

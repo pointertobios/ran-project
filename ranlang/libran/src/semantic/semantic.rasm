@@ -35,6 +35,8 @@ sem_analyze_internal: // rdi=rst root
     mov [AST_SEM_ROOT], rax
     call sem_add_builtins
     mov rdi, [SA_RST]
+    call resolve_modules
+    mov rdi, [SA_RST]
     call sem_collect_globals
     mov rax, [SEM_TYPE_BUF + RB_LEN]
     mov [SEM_TYPE_ROOT_LEN], rax
@@ -441,6 +443,7 @@ sga_done:
     .include "expr.rasmh"
     .include "typeops.rasmh"
     .include "paths.rasmh"
+    .include "modules.rasmh"
     .include "types.rasmh"
     .include "emit.rasmh"
 

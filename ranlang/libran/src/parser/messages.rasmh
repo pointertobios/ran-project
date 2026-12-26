@@ -106,3 +106,27 @@ pmsg_expected_export_fn_end:
 pmsg_export_on_extern:
     .str "export cannot be used on extern function declaration"
 pmsg_export_on_extern_end:
+pmsg_invalid_visibility:
+    .str "invalid visibility"
+pmsg_invalid_visibility_end:
+pmsg_expected_module_item:
+    .str "expected module item"
+pmsg_expected_module_item_end:
+pmsg_expected_module_name:
+    .str "expected module name"
+pmsg_expected_module_name_end:
+pmsg_expected_lbrace_or_semi:
+    .str "expected '{' or ';' after module name"
+pmsg_expected_lbrace_or_semi_end:
+pmsg_expected_use_alias:
+    .str "expected use alias"
+pmsg_expected_use_alias_end:
+pmsg_duplicate_module_file:
+    .str "duplicate module file"
+pmsg_duplicate_module_file_end:
+pmsg_too_many_files:
+    .str "too many module files"
+pmsg_too_many_files_end:
+pmsg_cannot_read_module:
+    .str "cannot read module file"
+pmsg_cannot_read_module_end:

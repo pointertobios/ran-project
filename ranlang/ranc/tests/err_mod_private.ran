@@ -1,0 +1,2 @@
+mod a { fn hidden() -> i32 { 1 } }
+fn main(args: (usize, *str)) -> i32 { ::a::hidden() }

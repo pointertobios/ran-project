@@ -1,0 +1,1591 @@
+init_root_dir: // 以 FILE_PATH 初始化根模块目录与文件表
+{
+    alias IRD_PATH = rsp
+    alias IRD_LEN = rsp + 0x8
+    alias IRD_I = rsp + 0x10
+    alias IRD_DIRLEN = rsp + 0x18
+    push rbx
+    sub rsp, 0x20
+    mov rax, [FILE_PATH]
+    mov [IRD_PATH], rax
+    mov rcx, [FILE_PATH_LEN]
+    mov [IRD_LEN], rcx
+    mov qword [MOD_FILE_COUNT], 1
+    mov qword [MOD_PATH_ARENA_NEXT], MOD_FILE_ARENA_BASE
+    xor rdx, rdx
+ird_copy_loop:
+    cmp rdx, rcx
+    jae ird_copy_done
+    mov r8b, [rax + rdx]
+    mov r9, MOD_FILE_ARENA_BASE
+    mov [r9 + rdx], r8b
+    inc rdx
+    jmp ird_copy_loop
+ird_copy_done:
+    mov rax, MOD_FILE_ARENA_BASE
+    mov [MOD_FILE_PTRS], rax
+    mov rcx, [IRD_LEN]
+    mov [MOD_FILE_LENS], rcx
+    add rax, rcx
+    mov [MOD_PATH_ARENA_NEXT], rax
+    mov rax, [IRD_PATH]
+    mov rcx, [IRD_LEN]
+    xor rdx, rdx
+    mov [IRD_DIRLEN], rcx
+    mov r8, rcx
+    test r8, r8
+    je ird_dir_ready
+    dec r8
+ird_scan:
+    mov r9b, [rax + r8]
+    cmp r9b, 0x2f
+    je ird_found
+    test r8, r8
+    je ird_no_slash
+    dec r8
+    jmp ird_scan
+ird_found:
+    test r8, r8
+    jne ird_have_len
+    mov r8, 1
+ird_have_len:
+    mov [IRD_DIRLEN], r8
+    jmp ird_dir_ready
+ird_no_slash:
+    mov qword [IRD_DIRLEN], 0
+ird_dir_ready:
+    mov rax, [IRD_PATH]
+    mov [MOD_DIR_PTR], rax
+    mov rcx, [IRD_DIRLEN]
+    mov [MOD_DIR_LEN], rcx
+    add rsp, 0x20
+    pop rbx
+    ret
+}
+
+use_path_append_seg: // rdi=路径起点, rsi=段指针, rdx=段长度
+{
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov rax, [PATH_ARENA_NEXT]
+    sub rax, r12
+    test rax, rax
+    je ups_append
+    cmp rax, 2
+    jne ups_sep
+    cmp byte [r12], 0x3a
+    jne ups_sep
+    cmp byte [r12 + 0x1], 0x3a
+    je ups_append
+ups_sep:
+    call path_put_sep
+ups_append:
+    mov rdi, r13
+    mov rsi, r14
+    call path_put_bytes
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+use_path_scan: // rdi=当前 tt, rsi=fallback token, rdx=前缀 ptr, rcx=前缀 len -> rax=文本, rdx=长度, rcx=首 token, r8=之后 tt
+{
+    alias UPS_TT = rsp
+    alias UPS_FALLBACK = rsp + 0x8
+    alias UPS_START = rsp + 0x10
+    alias UPS_FIRST = rsp + 0x18
+    alias UPS_ROOT = rsp + 0x20
+    alias UPS_NORMAL = rsp + 0x28
+    alias UPS_LAST = rsp + 0x30
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x38
+    mov [UPS_TT], rdi
+    mov [UPS_FALLBACK], rsi
+    mov rax, [PATH_ARENA_NEXT]
+    mov [UPS_START], rax
+    mov qword [UPS_ROOT], 0
+    mov qword [UPS_NORMAL], 0
+    mov rax, rsi
+    mov [UPS_LAST], rax
+    mov rdi, rdx
+    mov rsi, rcx
+    test rsi, rsi
+    je ups_prefix_done
+    call path_put_bytes
+ups_prefix_done:
+    mov rdi, [UPS_TT]
+    call parse_skip_trivia
+    mov [UPS_TT], rax
+    test rax, rax
+    je ups_no_token
+    mov rdi, rax
+    call tt_ptr
+    mov rcx, [rax + TT_TOKIDX]
+    mov [UPS_FIRST], rcx
+    mov rdi, [UPS_TT]
+    call path_match_dcolon
+    test rax, rax
+    je ups_first_check
+    mov [UPS_TT], rax
+    mov qword [UPS_ROOT], 1
+    call path_put_sep
+    mov rdi, [UPS_TT]
+    call parse_skip_trivia
+    mov [UPS_TT], rax
+    test rax, rax
+    je ups_root_finish
+    mov rdi, rax
+    call path_tt_is_ident
+    test eax, eax
+    je ups_root_finish
+    jmp ups_seg_loop
+ups_root_finish:
+    mov r8, [UPS_TT]
+    jmp ups_finish
+ups_first_check:
+    mov rdi, [UPS_TT]
+    call path_tt_is_ident
+    test eax, eax
+    je ups_first_finish
+ups_seg_loop:
+    mov rdi, [UPS_TT]
+    call tt_ptr
+    mov r12, [rax + TT_TOKIDX]
+    mov [UPS_LAST], r12
+    mov rdi, r12
+    call tok1_ptr
+    mov r13, [rax + TK_PTR]
+    mov r14, [rax + TK_LEN]
+    mov rdi, r13
+    mov rsi, r14
+    lea rdx, [rel path_kw_super]
+    mov ecx, 5
+    call path_seg_is_kw
+    test eax, eax
+    jne ups_try_super
+    mov rdi, r13
+    mov rsi, r14
+    lea rdx, [rel path_kw_self]
+    mov ecx, 4
+    call path_seg_is_kw
+    test eax, eax
+    jne ups_try_self
+    mov qword [UPS_NORMAL], 1
+    jmp ups_emit_seg
+ups_try_super:
+    cmp qword [UPS_ROOT], 0
+    jne ups_error_path
+    cmp qword [UPS_NORMAL], 0
+    jne ups_error_path
+    mov rax, [UPS_START]
+    cmp rax, [PATH_ARENA_NEXT]
+    jne ups_error_path
+    jmp ups_emit_seg
+ups_try_self:
+    mov qword [UPS_NORMAL], 1
+ups_emit_seg:
+    mov rdi, [UPS_START]
+    mov rsi, r13
+    mov rdx, r14
+    call use_path_append_seg
+    mov rdi, [UPS_TT]
+    call tt_ptr
+    mov rdi, [rax + TT_NEXT]
+    call parse_skip_trivia
+    mov [UPS_TT], rax
+    mov rbx, rax
+    mov rdi, rax
+    call path_match_dcolon
+    test rax, rax
+    je ups_return_next
+    mov [UPS_TT], rax
+    mov rdi, rax
+    call parse_skip_trivia
+    mov rcx, rax
+    test rcx, rcx
+    je ups_return_next
+    mov rdi, rcx
+    call path_tt_is_ident
+    test eax, eax
+    je ups_return_saved
+    mov [UPS_TT], rcx
+    jmp ups_seg_loop
+ups_return_saved:
+    mov [UPS_TT], rbx
+ups_return_next:
+    mov rax, [UPS_TT]
+    mov r8, rax
+    jmp ups_finish
+ups_first_finish:
+    mov r8, [UPS_TT]
+    jmp ups_finish
+ups_no_token:
+    mov qword [UPS_FIRST], 0
+    xor r8d, r8d
+ups_finish:
+    mov rax, [UPS_START]
+    mov rdx, [PATH_ARENA_NEXT]
+    sub rdx, rax
+    mov rcx, [UPS_FIRST]
+    test rcx, rcx
+    jne ups_have_first
+    mov rcx, [UPS_FALLBACK]
+ups_have_first:
+    jmp ups_done
+ups_error_path:
+    mov rdi, [UPS_LAST]
+    lea rsi, [rel pmsg_invalid_path]
+    lea rdx, [rel pmsg_invalid_path_end]
+    call die_tok
+ups_done:
+    add rsp, 0x38
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+use_default_alias: // rdi=路径 ptr, rsi=长度 -> rax=别名 ptr, rdx=别名长度
+{
+    push rbx
+    push r12
+    mov r12, rdi
+    mov rbx, rsi
+    mov rcx, rsi
+use_da_loop:
+    cmp rcx, 2
+    jb use_da_whole
+    mov rax, rcx
+    sub rax, 2
+    cmp byte [r12 + rax], 0x3a
+    jne use_da_dec
+    cmp byte [r12 + rax + 1], 0x3a
+    jne use_da_dec
+    mov rdx, rbx
+    sub rdx, rcx
+    test rdx, rdx
+    je use_da_whole
+    mov rax, r12
+    add rax, rcx
+    pop r12
+    pop rbx
+    ret
+use_da_dec:
+    dec rcx
+    jmp use_da_loop
+use_da_whole:
+    mov rax, r12
+    mov rdx, rbx
+    pop r12
+    pop rbx
+    ret
+}
+
+use_strip_self: // rdi=路径 ptr, rsi=长度 -> rax=路径 ptr, rdx=长度
+{
+    cmp rsi, 6
+    jbe ust_keep
+    mov rax, rsi
+    sub rax, 6
+    cmp byte [rdi + rax], 0x3a
+    jne ust_keep
+    cmp byte [rdi + rax + 1], 0x3a
+    jne ust_keep
+    cmp byte [rdi + rax + 2], 0x73
+    jne ust_keep
+    cmp byte [rdi + rax + 3], 0x65
+    jne ust_keep
+    cmp byte [rdi + rax + 4], 0x6c
+    jne ust_keep
+    cmp byte [rdi + rax + 5], 0x66
+    jne ust_keep
+    mov rax, rdi
+    mov rdx, rsi
+    sub rdx, 6
+    ret
+ust_keep:
+    mov rax, rdi
+    mov rdx, rsi
+    ret
+}
+
+use_make_leaf: // rdi=父 use 节点, rsi=路径 ptr, rdx=路径长度, rcx=tok, r8=别名 ptr(0=glob), r9=别名长度
+{
+    alias UML_PARENT = rsp
+    alias UML_PATH = rsp + 0x8
+    alias UML_PLEN = rsp + 0x10
+    alias UML_TOK = rsp + 0x18
+    alias UML_ALIAS = rsp + 0x20
+    alias UML_ALEN = rsp + 0x28
+    alias UML_ITEM = rsp + 0x30
+    push rbx
+    sub rsp, 0x38
+    mov [UML_PARENT], rdi
+    mov [UML_PATH], rsi
+    mov [UML_PLEN], rdx
+    mov [UML_TOK], rcx
+    mov [UML_ALIAS], r8
+    mov [UML_ALEN], r9
+    mov rdi, AN_USE_ITEM
+    call ast_new_node
+    mov [UML_ITEM], rax
+    mov rdi, [UML_PARENT]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [UML_ITEM]
+    call ast_ptr
+    mov rcx, [UML_PATH]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [UML_PLEN]
+    mov [rax + AN_TEXT_LEN], rcx
+    mov rcx, [UML_TOK]
+    mov [rax + AN_TOKIDX], rcx
+    cmp qword [UML_ALIAS], 0
+    jne uml_leaf
+    mov qword [rax + AN_OP_ID], AN_USE_FLAG_GLOB
+    jmp uml_done
+uml_leaf:
+    mov qword [rax + AN_OP_ID], 0
+    mov rdi, AN_ALIAS
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, rax
+    call ast_ptr
+    mov rcx, [UML_ALIAS]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [UML_ALEN]
+    mov [rax + AN_TEXT_LEN], rcx
+    mov rdi, [UML_ITEM]
+    mov rsi, rbx
+    call ast_append_child
+uml_done:
+    add rsp, 0x38
+    pop rbx
+    ret
+}
+
+use_make_leaf_default: // rdi=父 use 节点, rsi=路径 ptr, rdx=路径长度, rcx=tok, r8=显式别名 ptr(0=无), r9=显式别名长度
+{
+    alias ULD_PARENT = rsp
+    alias ULD_PATH = rsp + 0x8
+    alias ULD_PLEN = rsp + 0x10
+    alias ULD_TOK = rsp + 0x18
+    alias ULD_APTR = rsp + 0x20
+    alias ULD_ALEN = rsp + 0x28
+    push rbx
+    push r12
+    sub rsp, 0x30
+    mov [ULD_PARENT], rdi
+    mov [ULD_TOK], rcx
+    mov [ULD_APTR], r8
+    mov [ULD_ALEN], r9
+    mov rdi, rsi
+    mov rsi, rdx
+    call use_strip_self
+    mov [ULD_PATH], rax
+    mov [ULD_PLEN], rdx
+    cmp qword [ULD_APTR], 0
+    jne uld_call
+    mov rdi, rax
+    mov rsi, rdx
+    call use_default_alias
+    mov [ULD_APTR], rax
+    mov [ULD_ALEN], rdx
+uld_call:
+    mov rdi, [ULD_PARENT]
+    mov rsi, [ULD_PATH]
+    mov rdx, [ULD_PLEN]
+    mov rcx, [ULD_TOK]
+    mov r8, [ULD_APTR]
+    mov r9, [ULD_ALEN]
+    call use_make_leaf
+    add rsp, 0x30
+    pop r12
+    pop rbx
+    ret
+}
+
+use_parse_group: // rdi=前缀 ptr, rsi=前缀 len, rdx=花括号 tt 组, rcx=父 use 节点 -> rax=组之后 tt
+{
+    alias UPG_PREFIX = rsp
+    alias UPG_PLEN = rsp + 0x8
+    alias UPG_GROUP = rsp + 0x10
+    alias UPG_PARENT = rsp + 0x18
+    alias UPG_CUR = rsp + 0x20
+    alias UPG_NEXT = rsp + 0x28
+    push rbx
+    push r12
+    sub rsp, 0x30
+    mov [UPG_PREFIX], rdi
+    mov [UPG_PLEN], rsi
+    mov [UPG_GROUP], rdx
+    mov [UPG_PARENT], rcx
+    mov rdi, rdx
+    call tt_ptr
+    mov rax, [rax + TT_NEXT]
+    mov [UPG_NEXT], rax
+    mov rcx, [UPG_GROUP]
+    mov rdi, rcx
+    call tt_ptr
+    mov rax, [rax + TT_FIRST]
+    mov [UPG_CUR], rax
+upg_loop:
+    mov rdi, [UPG_CUR]
+    call parse_skip_trivia
+    mov [UPG_CUR], rax
+    test rax, rax
+    je upg_done
+    mov rdi, rax
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne upg_tree
+    mov r12, [rax + TT_TOKIDX]
+    mov rbx, [rax + TT_NEXT]
+    mov rdi, r12
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_PUNCT
+    jne upg_tree
+    cmp qword [rax + TK_SUB], 0
+    jne upg_tree
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2c
+    jne upg_tree
+    mov [UPG_CUR], rbx
+    jmp upg_loop
+upg_tree:
+    mov rdi, [UPG_PREFIX]
+    mov rsi, [UPG_PLEN]
+    mov rdx, [UPG_CUR]
+    mov rcx, [UPG_PARENT]
+    call use_parse_tree
+    mov [UPG_CUR], rax
+    mov rdi, rax
+    call parse_skip_trivia
+    mov [UPG_CUR], rax
+    test rax, rax
+    je upg_done
+    mov rdi, rax
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne upg_expected_comma
+    mov r12, [rax + TT_TOKIDX]
+    mov rbx, [rax + TT_NEXT]
+    mov rdi, r12
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_PUNCT
+    jne upg_expected_comma
+    cmp qword [rax + TK_SUB], 0
+    jne upg_expected_comma
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2c
+    jne upg_expected_comma
+    mov [UPG_CUR], rbx
+    jmp upg_loop
+upg_expected_comma:
+    mov rdi, r12
+    lea rsi, [rel pmsg_expected_comma]
+    lea rdx, [rel pmsg_expected_comma_end]
+    call die_tok
+upg_done:
+    mov rax, [UPG_NEXT]
+    add rsp, 0x30
+    pop r12
+    pop rbx
+    ret
+}
+
+use_parse_tree: // rdi=前缀 ptr, rsi=前缀 len, rdx=当前 tt, rcx=父 use 节点 -> rax=树之后 tt
+{
+    alias UPT_PREFIX = rsp
+    alias UPT_PLEN = rsp + 0x8
+    alias UPT_CUR = rsp + 0x10
+    alias UPT_PARENT = rsp + 0x18
+    alias UPT_PATH = rsp + 0x20
+    alias UPT_PATHLEN = rsp + 0x28
+    alias UPT_TOK = rsp + 0x30
+    alias UPT_NEXT = rsp + 0x38
+    alias UPT_TMP = rsp + 0x40
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x48
+    mov [UPT_PREFIX], rdi
+    mov [UPT_PLEN], rsi
+    mov [UPT_PARENT], rcx
+    mov rdi, rdx
+    call parse_skip_trivia
+    mov [UPT_CUR], rax
+    test rax, rax
+    je upt_done_cur
+    mov rdi, rax
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_BRACE
+    jne upt_check_star
+    mov rdi, [UPT_PREFIX]
+    mov rsi, [UPT_PLEN]
+    mov rdx, [UPT_CUR]
+    mov rcx, [UPT_PARENT]
+    call use_parse_group
+    jmp upt_return
+upt_check_star:
+    mov r12, [rax + TT_TOKIDX]
+    mov r13, [rax + TT_NEXT]
+    mov rdi, r12
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_PUNCT
+    jne upt_path
+    cmp qword [rax + TK_SUB], 0
+    jne upt_path
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2a
+    jne upt_path
+    mov rdi, [UPT_PARENT]
+    mov rsi, [UPT_PREFIX]
+    mov rdx, [UPT_PLEN]
+    mov rcx, r12
+    xor r8d, r8d
+    xor r9d, r9d
+    call use_make_leaf
+    mov rax, r13
+    jmp upt_return
+upt_path:
+    mov rdi, [UPT_CUR]
+    mov rsi, r12
+    mov rdx, [UPT_PREFIX]
+    mov rcx, [UPT_PLEN]
+    call use_path_scan
+    mov [UPT_PATH], rax
+    mov [UPT_PATHLEN], rdx
+    mov [UPT_TOK], rcx
+    mov [UPT_NEXT], r8
+    mov rdi, r8
+    call parse_skip_trivia
+    mov [UPT_NEXT], rax
+    test rax, rax
+    je upt_default_leaf
+    mov rdi, rax
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_BRACE
+    jne upt_check_sep
+    mov rdi, [UPT_PATH]
+    mov rsi, [UPT_PATHLEN]
+    mov rdx, [UPT_NEXT]
+    mov rcx, [UPT_PARENT]
+    call use_parse_group
+    jmp upt_return
+upt_check_sep:
+    mov rdi, [UPT_NEXT]
+    call path_match_dcolon
+    test rax, rax
+    je upt_check_as
+    mov rbx, rax
+    mov rdi, rbx
+    call parse_skip_trivia
+    mov rbx, rax
+    test rbx, rbx
+    je upt_bad_path
+    mov rdi, rbx
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_BRACE
+    je upt_group_after_sep
+    mov r12, [rax + TT_TOKIDX]
+    mov r13, [rax + TT_NEXT]
+    mov rdi, r12
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_PUNCT
+    jne upt_bad_path
+    cmp qword [rax + TK_SUB], 0
+    jne upt_bad_path
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2a
+    jne upt_bad_path
+    mov rdi, [UPT_PARENT]
+    mov rsi, [UPT_PATH]
+    mov rdx, [UPT_PATHLEN]
+    mov rcx, [UPT_TOK]
+    xor r8d, r8d
+    xor r9d, r9d
+    call use_make_leaf
+    mov rax, r13
+    jmp upt_return
+upt_group_after_sep:
+    mov rdi, [UPT_PATH]
+    mov rsi, [UPT_PATHLEN]
+    mov rdx, rbx
+    mov rcx, [UPT_PARENT]
+    call use_parse_group
+    jmp upt_return
+upt_check_as:
+    mov rdi, [UPT_NEXT]
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne upt_default_leaf
+    mov r12, [rax + TT_TOKIDX]
+    mov r13, [rax + TT_NEXT]
+    mov rdi, r12
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_IDENT
+    jne upt_default_leaf
+    cmp qword [rax + TK_SUB], 0
+    jne upt_default_leaf
+    cmp qword [rax + TK_LEN], 2
+    jne upt_default_leaf
+    mov rdx, [rax + TK_PTR]
+    cmp byte [rdx], 0x61
+    jne upt_default_leaf
+    cmp byte [rdx + 0x1], 0x73
+    jne upt_default_leaf
+    mov rdi, r13
+    mov rsi, r12
+    lea rdx, [rel pmsg_expected_use_alias]
+    lea rcx, [rel pmsg_expected_use_alias_end]
+    call parse_simple_ident
+    mov r14, rax
+    mov r15, rdx
+    mov rdi, r15
+    call tok1_ptr
+    mov r13, [rax + TK_PTR]
+    mov rbx, [rax + TK_LEN]
+    mov rdi, [UPT_PARENT]
+    mov rsi, [UPT_PATH]
+    mov rdx, [UPT_PATHLEN]
+    mov rcx, [UPT_TOK]
+    mov r8, r13
+    mov r9, rbx
+    call use_make_leaf_default
+    mov rax, r14
+    jmp upt_return
+upt_default_leaf:
+    mov rdi, [UPT_PARENT]
+    mov rsi, [UPT_PATH]
+    mov rdx, [UPT_PATHLEN]
+    mov rcx, [UPT_TOK]
+    xor r8d, r8d
+    xor r9d, r9d
+    call use_make_leaf_default
+    mov rax, [UPT_NEXT]
+    jmp upt_return
+upt_bad_path:
+    mov rdi, [UPT_TOK]
+    lea rsi, [rel pmsg_invalid_path]
+    lea rdx, [rel pmsg_invalid_path_end]
+    call die_tok
+upt_done_cur:
+    xor eax, eax
+upt_return:
+    add rsp, 0x48
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+parse_visibility_spec: // rdi=pub 关键字 tt -> rax=之后 tt, rdx=可见性种类, rcx=路径 ptr, r8=路径 len
+{
+    alias PVS_PUB = rsp
+    alias PVS_NEXT = rsp + 0x8
+    alias PVS_PTR = rsp + 0x10
+    alias PVS_LEN = rsp + 0x18
+    alias PVS_TOK = rsp + 0x20
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x28
+    mov [PVS_PUB], rdi
+    mov rdi, [PVS_PUB]
+    call tt_ptr
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PVS_TOK], rcx
+    mov rdi, [rax + TT_NEXT]
+    call parse_skip_trivia
+    mov [PVS_NEXT], rax
+    mov qword [PVS_PTR], 0
+    mov qword [PVS_LEN], 0
+    test rax, rax
+    je pvs_plain
+    mov rdi, rax
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_PAREN
+    jne pvs_plain
+    mov r12, rax
+    mov rcx, [rax + TT_NEXT]
+    mov [PVS_NEXT], rcx
+    mov r13, [rax + TT_FIRST]
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je pvs_bad
+    mov rdi, r13
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne pvs_bad
+    mov r14, [rax + TT_TOKIDX]
+    mov [PVS_TOK], r14
+    mov r15, [rax + TT_NEXT]
+    mov rdi, r14
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_IDENT
+    jne pvs_bad
+    cmp qword [rax + TK_SUB], 0
+    jne pvs_bad
+    mov rbx, [rax + TK_PTR]
+    mov r12, [rax + TK_LEN]
+    mov rdi, rbx
+    mov rsi, r12
+    lea rdx, [rel path_kw_self]
+    mov ecx, 4
+    call path_seg_is_kw
+    test eax, eax
+    jne pvs_self
+    mov rdi, rbx
+    mov rsi, r12
+    lea rdx, [rel path_kw_super]
+    mov ecx, 5
+    call path_seg_is_kw
+    test eax, eax
+    jne pvs_super
+    cmp r12, 2
+    jne pvs_bad
+    cmp byte [rbx], 0x69
+    jne pvs_bad
+    cmp byte [rbx + 0x1], 0x6e
+    jne pvs_bad
+    mov rdi, r15
+    call parse_skip_trivia
+    mov r15, rax
+    test r15, r15
+    je pvs_bad
+    mov rdi, r15
+    mov rsi, [PVS_TOK]
+    call path_scan
+    mov [PVS_PTR], rax
+    mov [PVS_LEN], rdx
+    test r8, r8
+    jne pvs_bad
+    mov rdx, AN_VIS_PUB_IN
+    jmp pvs_return
+pvs_self:
+    mov rdi, r15
+    call parse_skip_trivia
+    test rax, rax
+    jne pvs_bad
+    mov rdx, AN_VIS_PUB_SELF
+    jmp pvs_return
+pvs_super:
+    mov rdi, r15
+    call parse_skip_trivia
+    test rax, rax
+    jne pvs_bad
+    mov rdx, AN_VIS_PUB_SUPER
+    jmp pvs_return
+pvs_plain:
+    mov rdx, AN_VIS_PUB
+    jmp pvs_return
+pvs_bad:
+    mov rdi, [PVS_TOK]
+    lea rsi, [rel pmsg_invalid_visibility]
+    lea rdx, [rel pmsg_invalid_visibility_end]
+    call die_tok
+pvs_return:
+    mov rax, [PVS_NEXT]
+    mov rcx, [PVS_PTR]
+    mov r8, [PVS_LEN]
+    add rsp, 0x28
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+store_vis_path: // rdi=AST 节点索引, rsi=路径 ptr, rdx=路径 len
+{
+    test rsi, rsi
+    je svp_done
+    mov rax, rdi
+    shl rax, 4
+    add rax, VIS_PATH_BASE
+    mov [rax], rsi
+    mov [rax + 0x8], rdx
+svp_done:
+    ret
+}
+
+module_apply_vis: // rdi=父 AST, rsi=可见性 flags, rdx=路径 ptr, rcx=路径 len
+{
+    alias MAV_PARENT = rsp
+    alias MAV_FLAGS = rsp + 0x8
+    alias MAV_PTR = rsp + 0x10
+    alias MAV_LEN = rsp + 0x18
+    alias MAV_CHILD = rsp + 0x20
+    push rbx
+    sub rsp, 0x28
+    mov [MAV_PARENT], rdi
+    mov [MAV_FLAGS], rsi
+    mov [MAV_PTR], rdx
+    mov [MAV_LEN], rcx
+    mov rdi, [MAV_PARENT]
+    call ast_ptr
+    mov rcx, [rax + AN_LAST]
+    mov [MAV_CHILD], rcx
+    test rcx, rcx
+    je mav_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [MAV_FLAGS]
+    test rcx, rcx
+    je mav_vis_path
+    or qword [rax + AN_DECL_FLAGS], rcx
+mav_vis_path:
+    mov rdi, [MAV_CHILD]
+    mov rsi, [MAV_PTR]
+    mov rdx, [MAV_LEN]
+    call store_vis_path
+mav_done:
+    add rsp, 0x28
+    pop rbx
+    ret
+}
+
+parse_module_item: // rdi=父 AST, rsi=项目首 token tt, rdx=可见性种类, rcx=可见性路径 ptr, r8=可见性路径 len
+{
+    alias PMI_PARENT = rsp
+    alias PMI_TOK = rsp + 0x8
+    alias PMI_VKIND = rsp + 0x10
+    alias PMI_VPTR = rsp + 0x18
+    alias PMI_VLEN = rsp + 0x20
+    alias PMI_FLAGS = rsp + 0x28
+    alias PMI_NEXT = rsp + 0x30
+    alias PMI_NAME_PTR = rsp + 0x38
+    alias PMI_NAME_LEN = rsp + 0x40
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x48
+    mov [PMI_PARENT], rdi
+    mov [PMI_TOK], rsi
+    mov [PMI_VKIND], rdx
+    mov [PMI_VPTR], rcx
+    mov [PMI_VLEN], r8
+    mov rax, rdx
+    shl rax, AN_VIS_SHIFT
+    mov [PMI_FLAGS], rax
+    mov rdi, rsi
+    call tt_ptr
+    mov r12, [rax + TT_TOKIDX]
+    mov r13, [rax + TT_NEXT]
+    mov rdi, r12
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_IDENT
+    jne pmi_bad
+    cmp qword [rax + TK_SUB], 0
+    jne pmi_bad
+    mov rbx, [rax + TK_PTR]
+    mov rcx, [rax + TK_LEN]
+    mov [PMI_NAME_PTR], rbx
+    mov [PMI_NAME_LEN], rcx
+    cmp rcx, 2
+    je pmi_len2
+    cmp rcx, 3
+    je pmi_len3
+    cmp rcx, 4
+    je pmi_len4
+    cmp rcx, 6
+    je pmi_len6
+    jmp pmi_bad
+pmi_len2:
+    cmp byte [rbx], 0x66
+    jne pmi_bad
+    cmp byte [rbx + 0x1], 0x6e
+    jne pmi_bad
+    mov rdi, [PMI_PARENT]
+    mov rsi, [PMI_TOK]
+    xor edx, edx
+    call parse_function
+    jmp pmi_apply
+pmi_len4:
+    cmp byte [rbx], 0x74
+    jne pmi_bad
+    cmp byte [rbx + 0x1], 0x79
+    jne pmi_bad
+    cmp byte [rbx + 0x2], 0x70
+    jne pmi_bad
+    cmp byte [rbx + 0x3], 0x65
+    jne pmi_bad
+    mov rdi, [PMI_PARENT]
+    mov rsi, [PMI_TOK]
+    call parse_type_alias
+    jmp pmi_apply
+pmi_len3:
+    cmp byte [rbx], 0x6c
+    jne pmi_try_mod
+    cmp byte [rbx + 0x1], 0x65
+    jne pmi_bad
+    cmp byte [rbx + 0x2], 0x74
+    jne pmi_bad
+    mov rdi, [PMI_PARENT]
+    mov rsi, [PMI_TOK]
+    mov rdx, [TOK_BUF + RB_LEN]
+    shr rdx, 6
+    call parse_let_decl
+    jmp pmi_apply
+pmi_try_mod:
+    cmp byte [rbx], 0x6d
+    jne pmi_try_use
+    cmp byte [rbx + 0x1], 0x6f
+    jne pmi_bad
+    cmp byte [rbx + 0x2], 0x64
+    jne pmi_bad
+    mov rdi, [PMI_PARENT]
+    mov rsi, [PMI_TOK]
+    mov rdx, [PMI_VKIND]
+    mov rcx, [PMI_VPTR]
+    mov r8, [PMI_VLEN]
+    call parse_mod_decl
+    jmp pmi_call_done
+pmi_try_use:
+    cmp byte [rbx], 0x75
+    jne pmi_bad
+    cmp byte [rbx + 0x1], 0x73
+    jne pmi_bad
+    cmp byte [rbx + 0x2], 0x65
+    jne pmi_bad
+    mov rdi, [PMI_PARENT]
+    mov rsi, [PMI_TOK]
+    mov rdx, [PMI_VKIND]
+    mov rcx, [PMI_VPTR]
+    mov r8, [PMI_VLEN]
+    call parse_use_decl
+    jmp pmi_call_done
+pmi_len6:
+    cmp byte [rbx], 0x65
+    jne pmi_bad
+    cmp byte [rbx + 0x1], 0x78
+    jne pmi_bad
+    cmp byte [rbx + 0x2], 0x70
+    je pmi_try_export
+    cmp byte [rbx + 0x2], 0x74
+    je pmi_try_extern
+    jmp pmi_bad
+pmi_try_export:
+    cmp byte [rbx + 0x3], 0x6f
+    jne pmi_bad
+    cmp byte [rbx + 0x4], 0x72
+    jne pmi_bad
+    cmp byte [rbx + 0x5], 0x74
+    jne pmi_bad
+    mov rdi, [PMI_PARENT]
+    mov rsi, [PMI_TOK]
+    call parse_export_decl
+    jmp pmi_apply
+pmi_try_extern:
+    cmp byte [rbx + 0x3], 0x65
+    jne pmi_bad
+    cmp byte [rbx + 0x4], 0x72
+    jne pmi_bad
+    cmp byte [rbx + 0x5], 0x6e
+    jne pmi_bad
+    mov rdi, [PMI_PARENT]
+    mov rsi, [PMI_TOK]
+    call parse_extern_decl
+pmi_apply:
+    mov [PMI_NEXT], rax
+    mov rdi, [PMI_PARENT]
+    mov rsi, [PMI_FLAGS]
+    mov rdx, [PMI_VPTR]
+    mov rcx, [PMI_VLEN]
+    call module_apply_vis
+    mov rax, [PMI_NEXT]
+pmi_call_done:
+    add rsp, 0x48
+    pop r13
+    pop r12
+    pop rbx
+    ret
+pmi_bad:
+    mov rdi, r12
+    lea rsi, [rel pmsg_expected_module_item]
+    lea rdx, [rel pmsg_expected_module_item_end]
+    call die_tok
+}
+
+parse_pub_decl: // rdi=父 AST, rsi=pub tt -> rax=声明之后 tt
+{
+    alias PPD_PARENT = rsp
+    alias PPD_TOK = rsp + 0x8
+    alias PPD_VKIND = rsp + 0x10
+    alias PPD_VPTR = rsp + 0x18
+    alias PPD_VLEN = rsp + 0x20
+    alias PPD_NEXT = rsp + 0x28
+    alias PPD_NAME = rsp + 0x30
+    push rbx
+    push r12
+    sub rsp, 0x38
+    mov [PPD_PARENT], rdi
+    mov [PPD_TOK], rsi
+    mov rdi, rsi
+    call parse_visibility_spec
+    mov [PPD_NEXT], rax
+    mov [PPD_VKIND], rdx
+    mov [PPD_VPTR], rcx
+    mov [PPD_VLEN], r8
+    mov rdi, rax
+    call parse_skip_trivia
+    mov r12, rax
+    test r12, r12
+    je ppd_bad
+    mov rdi, r12
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne ppd_bad
+    mov rbx, [rax + TT_TOKIDX]
+    mov [PPD_NAME], rbx
+    mov rdi, rbx
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_IDENT
+    jne ppd_bad
+    cmp qword [rax + TK_SUB], 0
+    jne ppd_bad
+    mov rdi, [PPD_PARENT]
+    mov rsi, r12
+    mov rdx, [PPD_VKIND]
+    mov rcx, [PPD_VPTR]
+    mov r8, [PPD_VLEN]
+    call parse_module_item
+    add rsp, 0x38
+    pop r12
+    pop rbx
+    ret
+ppd_bad:
+    mov rdi, [PPD_TOK]
+    call tt_ptr
+    mov rdi, [rax + TT_TOKIDX]
+    lea rsi, [rel pmsg_expected_module_item]
+    lea rdx, [rel pmsg_expected_module_item_end]
+    call die_tok
+}
+
+mod_make_dir_append: // rdi=名称 ptr, rsi=名称 len -> rax=新目录 ptr, rdx=len（目录 arena）
+{
+    alias MMD_NAME = rsp
+    alias MMD_LEN = rsp + 0x8
+    alias MMD_START = rsp + 0x10
+    push rbx
+    sub rsp, 0x18
+    mov [MMD_NAME], rdi
+    mov [MMD_LEN], rsi
+    mov rax, [MOD_PATH_ARENA_NEXT]
+    mov [MMD_START], rax
+    mov r8, [MOD_DIR_PTR]
+    mov r9, [MOD_DIR_LEN]
+    mov r10, rax
+    test r9, r9
+    je mmd_append_name
+    xor rcx, rcx
+mmd_copy_dir:
+    cmp rcx, r9
+    jae mmd_copy_dir_done
+    mov r11b, [r8 + rcx]
+    mov [r10 + rcx], r11b
+    inc rcx
+    jmp mmd_copy_dir
+mmd_copy_dir_done:
+    add r10, r9
+    mov byte [r10], 0x2f
+    inc r10
+mmd_append_name:
+    xor rcx, rcx
+mmd_copy_name:
+    cmp rcx, [MMD_LEN]
+    jae mmd_done_copy
+    mov rdx, [MMD_NAME]
+    mov r11b, [rdx + rcx]
+    mov [r10 + rcx], r11b
+    inc rcx
+    jmp mmd_copy_name
+mmd_done_copy:
+    add r10, [MMD_LEN]
+    mov [MOD_PATH_ARENA_NEXT], r10
+    mov rax, [MMD_START]
+    mov rdx, r10
+    sub rdx, rax
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+mod_make_file_path: // rdi=模块名 ptr, rsi=模块名 len -> rax=路径 ptr, rdx=len
+{
+    alias MMP_NAME = rsp
+    alias MMP_LEN = rsp + 0x8
+    alias MMP_START = rsp + 0x10
+    push rbx
+    sub rsp, 0x18
+    mov [MMP_NAME], rdi
+    mov [MMP_LEN], rsi
+    mov rax, [MOD_PATH_ARENA_NEXT]
+    mov [MMP_START], rax
+    mov r8, [MOD_DIR_PTR]
+    mov r9, [MOD_DIR_LEN]
+    mov r10, rax
+    test r9, r9
+    je mmp_name
+    xor rcx, rcx
+mmp_copy_dir:
+    cmp rcx, r9
+    jae mmp_dir_done
+    mov r11b, [r8 + rcx]
+    mov [r10 + rcx], r11b
+    inc rcx
+    jmp mmp_copy_dir
+mmp_dir_done:
+    add r10, r9
+    mov byte [r10], 0x2f
+    inc r10
+mmp_name:
+    mov r8, [MMP_NAME]
+    mov r9, [MMP_LEN]
+    xor rcx, rcx
+mmp_copy_name:
+    cmp rcx, r9
+    jae mmp_ext
+    mov r11b, [r8 + rcx]
+    mov [r10 + rcx], r11b
+    inc rcx
+    jmp mmp_copy_name
+mmp_ext:
+    add r10, r9
+    mov byte [r10], 0x2e
+    mov byte [r10 + 1], 0x72
+    mov byte [r10 + 2], 0x61
+    mov byte [r10 + 3], 0x6e
+    add r10, 4
+    mov [MOD_PATH_ARENA_NEXT], r10
+    mov rax, [MMP_START]
+    mov rdx, r10
+    sub rdx, rax
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+mod_parse_inline: // rdi=模块 AST 节点, rsi=花括号组 tt, rdx=名称 ptr, rcx=名称 len
+{
+    alias MPI_NODE = rsp
+    alias MPI_GROUP = rsp + 0x8
+    alias MPI_NAME = rsp + 0x10
+    alias MPI_NLEN = rsp + 0x18
+    alias MPI_SAVE_PTR = rsp + 0x20
+    alias MPI_SAVE_LEN = rsp + 0x28
+    alias MPI_NEW_PTR = rsp + 0x30
+    alias MPI_NEW_LEN = rsp + 0x38
+    push rbx
+    push r12
+    sub rsp, 0x40
+    mov [MPI_NODE], rdi
+    mov [MPI_GROUP], rsi
+    mov [MPI_NAME], rdx
+    mov [MPI_NLEN], rcx
+    mov rax, [MOD_DIR_PTR]
+    mov [MPI_SAVE_PTR], rax
+    mov rax, [MOD_DIR_LEN]
+    mov [MPI_SAVE_LEN], rax
+    mov rdi, [MPI_NAME]
+    mov rsi, [MPI_NLEN]
+    call mod_make_dir_append
+    mov [MPI_NEW_PTR], rax
+    mov [MPI_NEW_LEN], rdx
+    mov [MOD_DIR_PTR], rax
+    mov [MOD_DIR_LEN], rdx
+    mov rdi, [MPI_GROUP]
+    mov rsi, [MPI_NODE]
+    call parse_scope
+    mov rax, [MPI_SAVE_PTR]
+    mov [MOD_DIR_PTR], rax
+    mov rax, [MPI_SAVE_LEN]
+    mov [MOD_DIR_LEN], rax
+    add rsp, 0x40
+    pop r12
+    pop rbx
+    ret
+}
+
+mod_load_file: // rdi=模块 AST 节点, rsi=名称 ptr, rdx=名称 len, rcx=名称 token
+{
+    alias MLF_NODE = rsp
+    alias MLF_NAME = rsp + 0x8
+    alias MLF_NLEN = rsp + 0x10
+    alias MLF_TOK = rsp + 0x18
+    alias MLF_PATH = rsp + 0x20
+    alias MLF_PLEN = rsp + 0x28
+    alias MLF_ID = rsp + 0x30
+    alias MLF_BUF = rsp + 0x38
+    alias MLF_START = rsp + 0x40
+    alias MLF_END = rsp + 0x48
+    alias MLF_ROOT = rsp + 0x50
+    alias MLF_SAVE_PTR = rsp + 0x58
+    alias MLF_SAVE_LEN = rsp + 0x60
+    alias MLF_NEW_PTR = rsp + 0x68
+    alias MLF_NEW_LEN = rsp + 0x70
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x78
+    mov [MLF_NODE], rdi
+    mov [MLF_NAME], rsi
+    mov [MLF_NLEN], rdx
+    mov [MLF_TOK], rcx
+    mov rdi, rsi
+    mov rsi, rdx
+    call mod_make_file_path
+    mov [MLF_PATH], rax
+    mov [MLF_PLEN], rdx
+    mov r12, [MOD_FILE_COUNT]
+    xor r13d, r13d
+mlf_dup_loop:
+    cmp r13, r12
+    jae mlf_dup_done
+    mov rax, r13
+    shl rax, 3
+    mov rcx, MOD_FILE_LENS
+    mov rdx, [rcx + rax]
+    cmp rdx, [MLF_PLEN]
+    jne mlf_dup_next
+    mov rcx, MOD_FILE_PTRS
+    mov rdi, [rcx + rax]
+    mov rsi, [MLF_PATH]
+    mov rdx, [MLF_PLEN]
+    call libran_bytes_equal
+    test eax, eax
+    jne mlf_duplicate
+mlf_dup_next:
+    inc r13
+    jmp mlf_dup_loop
+mlf_dup_done:
+    cmp r12, MOD_FILE_MAX
+    jae mlf_too_many
+    mov [MLF_ID], r12
+    mov rax, r12
+    shl rax, 3
+    mov rcx, MOD_FILE_PTRS
+    mov rdx, [MLF_PATH]
+    mov [rcx + rax], rdx
+    mov rcx, MOD_FILE_LENS
+    mov rdx, [MLF_PLEN]
+    mov [rcx + rax], rdx
+    mov rbx, r12
+    add rbx, r12
+    add rbx, r12
+    shl rbx, 3
+    add rbx, MOD_FILE_BUFS
+    mov [MLF_BUF], rbx
+    mov rdi, rbx
+    call std.buf.init
+    mov rdi, [MLF_PATH]
+    mov rsi, [MLF_PLEN]
+    mov rdx, [MLF_BUF]
+    call std.io.file.read_all_buf
+    test rax, rax
+    js mlf_read_error
+    inc qword [MOD_FILE_COUNT]
+    mov rax, [MLF_BUF]
+    mov rdi, [rax + RB_PTR]
+    mov rsi, [rax + RB_LEN]
+    mov rdx, [MLF_ID]
+    call lex_source_append
+    mov [MLF_START], rax
+    mov [MLF_END], rdx
+    mov rdi, [MLF_START]
+    mov rsi, [MLF_END]
+    call build_token_tree_append
+    mov [MLF_ROOT], rax
+    mov rax, [MOD_DIR_PTR]
+    mov [MLF_SAVE_PTR], rax
+    mov rax, [MOD_DIR_LEN]
+    mov [MLF_SAVE_LEN], rax
+    mov rdi, [MLF_NAME]
+    mov rsi, [MLF_NLEN]
+    call mod_make_dir_append
+    mov [MLF_NEW_PTR], rax
+    mov [MLF_NEW_LEN], rdx
+    mov [MOD_DIR_PTR], rax
+    mov [MOD_DIR_LEN], rdx
+    mov rdi, [MLF_ROOT]
+    mov rsi, [MLF_NODE]
+    call parse_scope
+    mov rax, [MLF_SAVE_PTR]
+    mov [MOD_DIR_PTR], rax
+    mov rax, [MLF_SAVE_LEN]
+    mov [MOD_DIR_LEN], rax
+    add rsp, 0x78
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+mlf_duplicate:
+    mov rdi, [MLF_TOK]
+    lea rsi, [rel pmsg_duplicate_module_file]
+    lea rdx, [rel pmsg_duplicate_module_file_end]
+    call die_tok
+mlf_too_many:
+    mov rdi, [MLF_TOK]
+    lea rsi, [rel pmsg_too_many_files]
+    lea rdx, [rel pmsg_too_many_files_end]
+    call die_tok
+mlf_read_error:
+    mov rdi, [MLF_TOK]
+    lea rsi, [rel pmsg_cannot_read_module]
+    lea rdx, [rel pmsg_cannot_read_module_end]
+    call die_tok
+}
+
+libran_bytes_equal: // rdi=p1, rsi=p2, rdx=len -> eax=1/0
+{
+    xor rcx, rcx
+lbe_loop:
+    cmp rcx, rdx
+    jae lbe_yes
+    mov al, [rdi + rcx]
+    cmp al, [rsi + rcx]
+    jne lbe_no
+    inc rcx
+    jmp lbe_loop
+lbe_yes:
+    mov eax, 1
+    ret
+lbe_no:
+    xor eax, eax
+    ret
+}
+
+parse_mod_decl: // rdi=父 AST, rsi=mod tt, rdx=可见性种类, rcx=路径 ptr, r8=路径 len -> rax=声明之后 tt
+{
+    alias PMD_PARENT = rsp
+    alias PMD_TOK = rsp + 0x8
+    alias PMD_VKIND = rsp + 0x10
+    alias PMD_VPTR = rsp + 0x18
+    alias PMD_VLEN = rsp + 0x20
+    alias PMD_NODE = rsp + 0x28
+    alias PMD_FLAGS = rsp + 0x30
+    alias PMD_NAME_PTR = rsp + 0x38
+    alias PMD_NAME_LEN = rsp + 0x40
+    alias PMD_NAME_TOK = rsp + 0x48
+    alias PMD_NEXT = rsp + 0x50
+    alias PMD_CUR = rsp + 0x58
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x60
+    mov [PMD_PARENT], rdi
+    mov [PMD_TOK], rsi
+    mov [PMD_VKIND], rdx
+    mov [PMD_VPTR], rcx
+    mov [PMD_VLEN], r8
+    mov rax, rdx
+    shl rax, AN_VIS_SHIFT
+    mov [PMD_FLAGS], rax
+    mov rdi, AN_MOD
+    call ast_new_node
+    mov [PMD_NODE], rax
+    mov rdi, [PMD_PARENT]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [PMD_NODE]
+    call ast_ptr
+    mov rcx, [PMD_FLAGS]
+    mov [rax + AN_DECL_FLAGS], rcx
+    mov rdi, [PMD_NODE]
+    mov rsi, [PMD_VPTR]
+    mov rdx, [PMD_VLEN]
+    call store_vis_path
+    mov rdi, [PMD_TOK]
+    call tt_ptr
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PMD_NEXT], rcx
+    mov rdi, [rax + TT_NEXT]
+    mov rsi, [PMD_NEXT]
+    lea rdx, [rel pmsg_expected_module_name]
+    lea rcx, [rel pmsg_expected_module_name_end]
+    call parse_simple_ident
+    mov [PMD_NEXT], rax
+    mov r12, rdx
+    mov [PMD_NAME_TOK], r12
+    mov rdi, r12
+    call tok1_ptr
+    mov rbx, [rax + TK_PTR]
+    mov r13, [rax + TK_LEN]
+    mov [PMD_NAME_PTR], rbx
+    mov [PMD_NAME_LEN], r13
+    mov rdi, [PMD_NODE]
+    call ast_ptr
+    mov [rax + AN_TOKIDX], r12
+    mov rdi, [PMD_NEXT]
+    call parse_skip_trivia
+    mov [PMD_CUR], rax
+    test rax, rax
+    je pmd_missing_semi
+    mov rdi, rax
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_BRACE
+    je pmd_inline
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne pmd_missing_semi
+    mov r12, [rax + TT_TOKIDX]
+    mov r13, [rax + TT_NEXT]
+    mov [PMD_NEXT], r13
+    mov rdi, r12
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_PUNCT
+    jne pmd_missing_semi
+    cmp qword [rax + TK_SUB], 0
+    jne pmd_missing_semi
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3b
+    jne pmd_missing_semi
+    mov rdi, [PMD_NODE]
+    call ast_ptr
+    or qword [rax + AN_DECL_FLAGS], AN_MOD_FLAG_FILE
+    mov rdi, [PMD_NODE]
+    mov rsi, [PMD_NAME_PTR]
+    mov rdx, [PMD_NAME_LEN]
+    mov rcx, [PMD_NAME_TOK]
+    call mod_load_file
+    mov rax, [PMD_NEXT]
+    jmp pmdecl_done
+pmd_inline:
+    mov rcx, [rax + TT_NEXT]
+    mov [PMD_NEXT], rcx
+    mov rdi, [PMD_NODE]
+    mov rsi, [PMD_CUR]
+    mov rdx, [PMD_NAME_PTR]
+    mov rcx, [PMD_NAME_LEN]
+    call mod_parse_inline
+    mov rax, [PMD_NEXT]
+    jmp pmdecl_done
+pmd_missing_semi:
+    mov rdi, [PMD_NAME_TOK]
+    lea rsi, [rel pmsg_expected_lbrace_or_semi]
+    lea rdx, [rel pmsg_expected_lbrace_or_semi_end]
+    call die_tok
+pmdecl_done:
+    add rsp, 0x60
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+parse_use_decl: // rdi=父 AST, rsi=use tt, rdx=可见性种类, rcx=路径 ptr, r8=路径 len -> rax=声明之后 tt
+{
+    alias PUD_PARENT = rsp
+    alias PUD_TOK = rsp + 0x8
+    alias PUD_VKIND = rsp + 0x10
+    alias PUD_VPTR = rsp + 0x18
+    alias PUD_VLEN = rsp + 0x20
+    alias PUD_NODE = rsp + 0x28
+    alias PUD_FLAGS = rsp + 0x30
+    alias PUD_NEXT = rsp + 0x38
+    alias PUD_TOKI = rsp + 0x40
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x48
+    mov [PUD_PARENT], rdi
+    mov [PUD_TOK], rsi
+    mov [PUD_VKIND], rdx
+    mov [PUD_VPTR], rcx
+    mov [PUD_VLEN], r8
+    mov rax, rdx
+    shl rax, AN_VIS_SHIFT
+    mov [PUD_FLAGS], rax
+    mov rdi, AN_USE
+    call ast_new_node
+    mov [PUD_NODE], rax
+    mov rdi, [PUD_PARENT]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [PUD_NODE]
+    call ast_ptr
+    mov rcx, [PUD_FLAGS]
+    mov [rax + AN_DECL_FLAGS], rcx
+    mov rdi, [PUD_NODE]
+    mov rsi, [PUD_VPTR]
+    mov rdx, [PUD_VLEN]
+    call store_vis_path
+    mov rdi, [PUD_TOK]
+    call tt_ptr
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PUD_TOKI], rcx
+    mov rdi, [rax + TT_NEXT]
+    call parse_skip_trivia
+    mov r12, rax
+    xor edi, edi
+    xor esi, esi
+    mov rdx, r12
+    mov rcx, [PUD_NODE]
+    call use_parse_tree
+    mov [PUD_NEXT], rax
+    mov rdi, rax
+    call parse_skip_trivia
+    mov r12, rax
+    test r12, r12
+    je pud_missing_semi
+    mov rdi, r12
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne pud_missing_semi
+    mov rbx, [rax + TT_TOKIDX]
+    mov r13, [rax + TT_NEXT]
+    mov rdi, rbx
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_PUNCT
+    jne pud_missing_semi
+    cmp qword [rax + TK_SUB], 0
+    jne pud_missing_semi
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3b
+    jne pud_missing_semi
+    mov rax, r13
+    add rsp, 0x48
+    pop r13
+    pop r12
+    pop rbx
+    ret
+pud_missing_semi:
+    mov rdi, [PUD_TOKI]
+    lea rsi, [rel pmsg_expected_semicolon]
+    lea rdx, [rel pmsg_expected_semicolon_end]
+    call die_tok
+}
+

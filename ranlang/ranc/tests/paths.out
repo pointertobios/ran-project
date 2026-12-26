@@ -1,44 +1,90 @@
 AST
 AstRoot
   TypeAlias name=A
-    Type builtin=::i32
+    Type builtin=i32
   TypeAlias name=B
-    Type alias=p::super::A
-  Let extern name=::root::value
-    Type builtin=::i32
-  Let name=x
-    Type builtin=::i32
-    Expression identifier name=::root::value
-      Type builtin=::i32
-  FunctionDecl name=f
+    Type alias=A
+  TypeAlias name=outer::T
+    Type builtin=u8
+  TypeAlias name=outer::inner::U
+    Type alias=outer::T
+  FunctionDecl name=outer::inner::f
     Params
-      Param name=a
-        Type alias=A
+      Param name=x
+        Type alias=outer::inner::U
+      Param name=y
+        Type alias=outer::T
     ReturnType
-      Type tuple
-        Types
+      Type builtin=u16
     Body
-      Let name=y
-        Type alias=q::super::A
-        Expression .
-          Type builtin=i32
-          Expression identifier name=root
-            Type tuple
-              Types
-                Type builtin=i32
-                Type builtin=i32
-          Expression literal text="0"
-            Type builtin=usize
-  Let extern name=::root
+      Expression +
+        Type builtin=u16
+        Expression as
+          Type builtin=u16
+          Expression identifier name=x
+            Type alias=outer::inner::U
+        Expression as
+          Type builtin=u16
+          Expression identifier name=y
+            Type alias=outer::T
+  Let extern name=root_value
     Type tuple
       Types
         Type builtin=i32
         Type builtin=i32
-  Let extern name=::mod::gv
-    Type builtin=u8
-  FunctionDecl extern conv=ranlang abi=C name=::mod::gf
+  FunctionDecl extern conv=ranlang abi=C name=ext
     Params
       Param name=p
-        Type builtin=::u16
+        Type builtin=u16
     ReturnType
-      Type builtin=::u8
+      Type builtin=u8
+  Let name=x
+    Type alias=outer::inner::U
+    Expression literal text="1"
+      Type builtin=u8
+  Let name=y
+    Type alias=outer::inner::U
+    Expression literal text="2"
+      Type builtin=u8
+  Let name=z
+    Type builtin=i32
+    Expression .
+      Type builtin=i32
+      Expression identifier name=root_value
+        Type tuple
+          Types
+            Type builtin=i32
+            Type builtin=i32
+      Expression literal text="0"
+        Type builtin=usize
+  FunctionDecl export conv=ranlang abi=C name=main
+    Params
+      Param name=args
+        Type tuple
+          Types
+            Type builtin=usize
+            Type ptr
+              Type builtin=str
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression +
+        Type builtin=i32
+        Expression as
+          Type builtin=i32
+          Expression call
+            Type builtin=u16
+            Callee
+              Expression identifier name=outer::inner::f
+                Type function
+                  Types
+                    Type alias=outer::inner::U
+                    Type alias=outer::T
+                  Type builtin=u16
+            Args
+              Expression identifier name=x
+                Type alias=outer::inner::U
+              Expression identifier name=y
+                Type alias=outer::inner::U
+        Expression identifier name=z
+          Type builtin=i32

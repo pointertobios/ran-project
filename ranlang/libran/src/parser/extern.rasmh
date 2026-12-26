@@ -112,14 +112,15 @@ parse_extern_let: // rdi=父 AST, rsi=let 关键字 tt 节点 -> rax=声明之�
     je el_missing_name
     mov rdi, r13
     mov rsi, [EL_LAST]
-    mov rdx, r12
-    mov ecx, 1
-    call parse_path
+    lea rdx, [rel pmsg_expected_let_name]
+    lea rcx, [rel pmsg_expected_let_name_end]
+    call parse_simple_ident
     mov r13, rax
+    mov r15, rdx
+    mov [EL_LAST], r15
     mov rdi, r12
     call ast_ptr
-    mov r15, [rax + AN_TOKIDX]
-    mov [EL_LAST], r15
+    mov [rax + AN_TOKIDX], r15
     mov rdi, r13
     call parse_skip_trivia
     mov r13, rax
@@ -273,11 +274,12 @@ parse_extern_fn: // rdi=父 AST, rsi=fn 关键字 tt 节点 -> rax=声明之后 
     je ef_missing_name
     mov rdi, r13
     mov rsi, [EF_LAST]
-    mov rdx, r12
-    mov ecx, 1
-    call parse_path
+    lea rdx, [rel pmsg_expected_fn_name]
+    lea rcx, [rel pmsg_expected_fn_name_end]
+    call parse_simple_ident
     mov r13, rax
-    xor edi, edi
+    mov r15, rdx
+    mov [EF_LAST], r15
     mov edi, AN_FLAG_EXTERN
     mov rsi, [EF_CONV]
     mov rdx, [EF_EXPLICIT]
@@ -285,8 +287,7 @@ parse_extern_fn: // rdi=父 AST, rsi=fn 关键字 tt 节点 -> rax=声明之后 
     mov [EF_FLAGS], rax
     mov rdi, r12
     call ast_ptr
-    mov r15, [rax + AN_TOKIDX]
-    mov [EF_LAST], r15
+    mov [rax + AN_TOKIDX], r15
     mov rcx, [EF_FLAGS]
     mov [rax + AN_DECL_FLAGS], rcx
     mov rdi, r13

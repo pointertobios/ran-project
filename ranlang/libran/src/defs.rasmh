@@ -41,10 +41,30 @@ alias SEM_LOOP_DEPTH = 0x580190
 alias SEM_EXPECT_CHAIN = 0x580198
 alias SEM_RETURN_TYPE = 0x5801a0
 alias PARSE_TYPE_OPERAND = 0x5801a8
+alias LEX_FILE = 0x5801b0
+alias ERR_FILE_PTR = 0x5801b8
+alias ERR_FILE_LEN = 0x5801c0
+alias MOD_FILE_COUNT = 0x5801c8
+alias MOD_DIR_PTR = 0x5801d0
+alias MOD_DIR_LEN = 0x5801d8
+alias MOD_PATH_ARENA_NEXT = 0x5801e0
+alias MOD_TABLE_BUF = 0x5801e8
+alias MOD_ITEM_BUF = 0x580200
+alias MOD_USE_BUF = 0x580218
+alias MOD_LOCAL_BUF = 0x580230
+alias MOD_CUR_ID = 0x580248
+alias MOD_ROOT_RST = 0x580250
 alias PATH_ARENA_BASE = 0x600000
 alias PATH_SEG_PTRS = 0x5e0000
 alias PATH_SEG_LENS = 0x5e2000
 alias PATH_SEG_MAX = 0x400
+alias MOD_FILE_BUFS = 0x900000
+alias MOD_FILE_PTRS = 0x910000
+alias MOD_FILE_LENS = 0x911000
+alias MOD_FILE_ARENA_BASE = 0x920000
+alias VIS_PATH_BASE = 0x980000
+alias VIS_PATH_SIZE = 0x10
+alias MOD_FILE_MAX = 0x100
 
 // 语义分析条目布局
 alias TE_NAME_PTR = 0x0
@@ -82,6 +102,7 @@ alias TK_PTR = 0x10
 alias TK_LEN = 0x18
 alias TK_LINE = 0x20
 alias TK_COL = 0x28
+alias TK_FILE = 0x30
 
 // token 种类
 alias TK_EOF = 0
@@ -181,6 +202,89 @@ alias AN_TYPE_MUT = 33
 alias AN_TYPE_REF_HINT = 35
 alias AN_TYPE_ARRAY = 36
 alias AN_EXPR_ARRAY = 37
+alias AN_MOD = 38
+alias AN_USE = 39
+alias AN_USE_ITEM = 40
+alias AN_ALIAS = 41
+alias AN_MOD_FLAG_FILE = 0x1000
+alias AN_VIS_SHIFT = 8
+alias AN_VIS_MASK = 0x700
+alias AN_VIS_PRIVATE = 0
+alias AN_VIS_PUB = 1
+alias AN_VIS_PUB_SELF = 2
+alias AN_VIS_PUB_SUPER = 3
+alias AN_VIS_PUB_IN = 4
+alias AN_USE_FLAG_GLOB = 1
+
+// 模块表条目
+alias ME_NAME_PTR = 0x0
+alias ME_NAME_LEN = 0x8
+alias ME_PATH_PTR = 0x10
+alias ME_PATH_LEN = 0x18
+alias ME_PARENT = 0x20
+alias ME_VIS_KIND = 0x28
+alias ME_VIS_TARGET = 0x30
+alias ME_RST = 0x38
+alias ME_VIS_PATH_PTR = 0x40
+alias ME_VIS_PATH_LEN = 0x48
+alias ME_SIZE = 0x50
+
+// 模块项目条目
+alias MI_MOD = 0x0
+alias MI_NAME_PTR = 0x8
+alias MI_NAME_LEN = 0x10
+alias MI_CANON_PTR = 0x18
+alias MI_CANON_LEN = 0x20
+alias MI_KIND = 0x28
+alias MI_VIS_KIND = 0x30
+alias MI_VIS_TARGET = 0x38
+alias MI_RST = 0x40
+alias MI_VIS_PATH_PTR = 0x48
+alias MI_VIS_PATH_LEN = 0x50
+alias MI_SIZE = 0x58
+alias MIK_TYPE = 1
+alias MIK_VALUE = 2
+
+// use 绑定条目
+alias UE_MOD = 0x0
+alias UE_ALIAS_PTR = 0x8
+alias UE_ALIAS_LEN = 0x10
+alias UE_SRC_PTR = 0x18
+alias UE_SRC_LEN = 0x20
+alias UE_TARGET_PTR = 0x28
+alias UE_TARGET_LEN = 0x30
+alias UE_KIND = 0x38
+alias UE_FLAGS = 0x40
+alias UE_VIS_KIND = 0x48
+alias UE_VIS_TARGET = 0x50
+alias UE_VIS_PATH_PTR = 0x58
+alias UE_VIS_PATH_LEN = 0x60
+alias UE_TOK = 0x68
+alias UE_TARGET_MOD = 0x70
+alias UE_SIZE = 0x78
+alias UEK_UNRESOLVED = 0
+alias UEK_MODULE = 1
+alias UEK_TYPE = 2
+alias UEK_VALUE = 3
+alias UEK_AMBIG = 4
+alias UEF_GLOB = 1
+alias UEF_RESOLVED = 2
+alias UEF_PUB = 4
+alias UEF_GLOB_DERIVED = 8
+alias UEF_IGNORE = 16
+
+// 重写过程中的局部绑定条目
+alias LB_MOD = 0x0
+alias LB_NAME_PTR = 0x8
+alias LB_NAME_LEN = 0x10
+alias LB_TARGET_PTR = 0x18
+alias LB_TARGET_LEN = 0x20
+alias LB_KIND = 0x28
+alias LB_FLAGS = 0x30
+alias LB_SIZE = 0x38
+alias LBK_LOCAL_VAR = 1
+alias LBK_LOCAL_TYPE = 2
+alias LBK_USE = 3
 
 // 运算符变体编号
 alias OP_ADD = 1

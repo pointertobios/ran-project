@@ -8,6 +8,8 @@ libran_error_simple: // rdi=消息起始, rsi=消息长度
     mov [ERR_MSG_PTR], rdi
     mov [ERR_MSG_LEN], rsi
     mov qword [ERR_HAS_POS], 0
+    mov qword [ERR_FILE_PTR], 0
+    mov qword [ERR_FILE_LEN], 0
     jmp libran_abort
 
     .export die_tok
@@ -20,6 +22,22 @@ die_tok: // rdi=1-based token 索引, rsi=消息起始, rdx=消息长度
     mov rcx, [rax + TK_COL]
     mov [ERR_COL], rcx
     mov qword [ERR_HAS_POS], 1
+    mov qword [ERR_FILE_PTR], 0
+    mov qword [ERR_FILE_LEN], 0
+    mov r8, [rax + TK_FILE]
+    test r8, r8
+    je die_tok_abort
+    cmp r8, MOD_FILE_MAX
+    jae die_tok_abort
+    mov rax, r8
+    shl rax, 3
+    mov rcx, MOD_FILE_PTRS
+    mov rdx, [rcx + rax]
+    mov [ERR_FILE_PTR], rdx
+    mov rcx, MOD_FILE_LENS
+    mov rdx, [rcx + rax]
+    mov [ERR_FILE_LEN], rdx
+die_tok_abort:
     jmp libran_abort
 
     .export die_tt

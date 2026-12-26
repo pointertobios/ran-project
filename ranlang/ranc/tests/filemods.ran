@@ -1,0 +1,8 @@
+mod util;
+
+use ::util::util_fn;
+use ::util::leaf::leaf_fn;
+
+fn main(args: (usize, *str)) -> i32 {
+    util_fn() + leaf_fn()
+}

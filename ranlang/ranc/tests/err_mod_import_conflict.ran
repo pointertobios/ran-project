@@ -1,0 +1,4 @@
+type T = i32;
+mod a { pub type T = u8; }
+use ::a::T;
+fn main(args: (usize, *str)) -> i32 { 0 }
