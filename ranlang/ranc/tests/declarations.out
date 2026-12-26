@@ -1,32 +1,112 @@
-Root
+AST
+AstRoot
   TypeAlias name=A
-    Type name=B
+    Type alias=B
+  TypeAlias name=B
+    Type builtin=char
   TypeAlias name=U
-    Type name=()
+    Type tuple
+      Types
+  TypeAlias name=T
+    Type tuple
+      Types
+        Type alias=A
+        Type tuple
+          Types
+  TypeAlias name=One
+    Type tuple
+      Types
+        Type builtin=i32
+  TypeAlias name=Paren
+    Type alias=A
+  TypeAlias name=Nested
+    Type tuple
+      Types
+        Type alias=A
+        Type tuple
+          Types
+            Type alias=B
+            Type tuple
+              Types
+  TypeAlias name=All
+    Type tuple
+      Types
+        Type builtin=char
+        Type builtin=str
+        Type builtin=i8
+        Type builtin=i16
+        Type builtin=i32
+        Type builtin=i64
+        Type builtin=i128
+        Type builtin=u8
+        Type builtin=u16
+        Type builtin=u32
+        Type builtin=u64
+        Type builtin=u128
+        Type builtin=isize
+        Type builtin=usize
   Let name=g
+    Type builtin=i32
     Expression +
+      Type builtin=i32
       Expression literal text="1"
+        Type builtin=i32
       Expression literal text="2"
+        Type builtin=i32
+  Let extern name=::e
+    Type builtin=i32
+  FunctionDecl extern conv=ranlang abi=C name=::ext
+    Params
+      Param name=a
+        Type alias=A
+      Param name=b
+        Type tuple
+          Types
+    ReturnType
+      Type builtin=i32
+  FunctionDecl extern conv=ranlang abi=C name=::ext2
+    Params
+    ReturnType
+      Type tuple
+        Types
   FunctionDecl name=f
     Params
       Param name=x
-        Type name=A
+        Type alias=A
       Param name=u
-        Type name=()
+        Type tuple
+          Types
     ReturnType
-      Type name=i32
+      Type builtin=i32
     Body
       TypeAlias name=C
-        Type name=D
+        Type alias=B
       Let name=v
-        Expression identifier name=g
+        Type alias=C
+        Expression literal text="'c'"
+          Type builtin=char
+      Let extern name=::p
+        Type alias=A
+      FunctionDecl extern conv=ranlang abi=C name=::q
+        Params
+        ReturnType
+          Type tuple
+            Types
       FunctionDecl name=g
         Params
         ReturnType
-          Type name=()
+          Type tuple
+            Types
         Body
   FunctionDecl name=h
     Params
     ReturnType
-      Type name=()
+      Type tuple
+        Types
     Body
+  Let name=fwd
+    Type alias=L
+    Expression literal text="1"
+      Type builtin=u8
+  TypeAlias name=L
+    Type builtin=u8

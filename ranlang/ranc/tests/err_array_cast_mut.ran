@@ -1,0 +1,3 @@
+fn f(a: [i32; 2]) {
+    let p = a as (usize, *mut i32);
+}

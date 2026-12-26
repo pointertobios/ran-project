@@ -1,0 +1,597 @@
+// ranc 后端求值与位置地址辅助
+
+cg_emit_load_scalar_slot: // rdi=寄存器编号, rsi=槽偏移, rdx=类型节点 -> 按类型加载到 64 位寄存器
+{
+    alias LSS_REG = rsp
+    alias LSS_SLOT = rsp + 0x8
+    alias LSS_TYPE = rsp + 0x10
+    alias LSS_SIZE = rsp + 0x18
+    alias LSS_SIGN = rsp + 0x20
+    sub rsp, 0x28
+    mov [LSS_REG], rdi
+    mov [LSS_SLOT], rsi
+    mov [LSS_TYPE], rdx
+    mov rdi, [LSS_TYPE]
+    call cg_scalar_info
+    mov [LSS_SIZE], rax
+    mov [LSS_SIGN], rdx
+    cmp qword [LSS_SIZE], 8
+    jbe cg_lss_size_ok
+    mov qword [LSS_SIZE], 8
+    mov qword [LSS_SIGN], 0
+cg_lss_size_ok:
+    mov rdi, [LSS_REG]
+    mov rsi, [LSS_SLOT]
+    mov rdx, [LSS_SIZE]
+    mov rcx, [LSS_SIGN]
+    call cg_emit_load_reg_off
+    add rsp, 0x28
+    ret
+}
+
+cg_emit_store_scalar_slot: // rdi=寄存器编号, rsi=槽偏移, rdx=类型节点
+{
+    alias SSS_REG = rsp
+    alias SSS_SLOT = rsp + 0x8
+    alias SSS_TYPE = rsp + 0x10
+    alias SSS_SIZE = rsp + 0x18
+    sub rsp, 0x20
+    mov [SSS_REG], rdi
+    mov [SSS_SLOT], rsi
+    mov [SSS_TYPE], rdx
+    mov rdi, [SSS_TYPE]
+    call cg_type_size
+    mov [SSS_SIZE], rax
+    cmp qword [SSS_SIZE], 8
+    jbe cg_sss_ok
+    mov qword [SSS_SIZE], 8
+cg_sss_ok:
+    mov rdi, [SSS_REG]
+    mov rsi, [SSS_SLOT]
+    mov rdx, [SSS_SIZE]
+    call cg_emit_store_reg_off
+    add rsp, 0x20
+    ret
+}
+
+cg_convert_slot: // rdi=源槽偏移, rsi=源类型节点, rdx=目标类型节点 -> rax=新槽偏移
+{
+    alias CS_SLOT = rsp
+    alias CS_SRCT = rsp + 0x8
+    alias CS_TGT = rsp + 0x10
+    alias CS_NODE = rsp + 0x18
+    alias CS_INNER = rsp + 0x20
+    alias CS_ISIZE = rsp + 0x28
+    alias CS_NEW = rsp + 0x30
+    alias CS_TSIZE = rsp + 0x38
+    push rbx
+    push r12
+    sub rsp, 0x40
+    mov [CS_SLOT], rdi
+    mov [CS_SRCT], rsi
+    mov [CS_TGT], rdx
+    test rsi, rsi
+    jne cg_cs_loop
+    mov rsi, rdx
+    mov [CS_SRCT], rsi
+cg_cs_loop:
+    mov rsi, [CS_SRCT]
+    test rsi, rsi
+    je cg_cs_final
+    cmp qword [CS_TGT], 0
+    je cg_cs_final
+    mov rdi, [CS_SRCT]
+    mov rsi, [CS_TGT]
+    call cg_type_equal
+    test eax, eax
+    jne cg_cs_final
+    mov rdi, [CS_SRCT]
+    call cg_type_unwrap
+    test rax, rax
+    je cg_cs_final
+    mov r12, rax
+    shl r12, 6
+    add r12, [AST_BUF + RB_PTR]
+    cmp qword [r12 + AN_KIND], AN_TYPE_REF
+    jne cg_cs_final
+    mov rax, [r12 + AN_FIRST]
+    mov [CS_INNER], rax
+    mov rdi, rax
+    call cg_type_size
+    mov [CS_ISIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [CS_NEW], rax
+    mov rdi, 8
+    mov rsi, [CS_SLOT]
+    call cg_emit_load_ptr_reg_off
+    mov rdi, [CS_NEW]
+    call cg_emit_lea_r10_off
+    mov rdi, [CS_ISIZE]
+    call cg_emit_copy_r11_r10
+    mov rax, [CS_NEW]
+    mov [CS_SLOT], rax
+    mov rax, [CS_INNER]
+    mov [CS_SRCT], rax
+    jmp cg_cs_loop
+cg_cs_final:
+    mov rdi, [CS_TGT]
+    test rdi, rdi
+    jne cg_cs_have_tgt
+    mov rdi, [CS_SRCT]
+cg_cs_have_tgt:
+    test rdi, rdi
+    je cg_cs_zero_size
+    call cg_type_size
+    jmp cg_cs_got_size
+cg_cs_zero_size:
+    xor eax, eax
+cg_cs_got_size:
+    mov [CS_TSIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [CS_NEW], rax
+    cmp qword [CS_TSIZE], 0
+    je cg_cs_done
+    mov rdi, [CS_SLOT]
+    mov rsi, [CS_NEW]
+    mov rdx, [CS_TSIZE]
+    call cg_emit_copy_slot_slot
+cg_cs_done:
+    mov rax, [CS_NEW]
+    add rsp, 0x40
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_eval_slot: // rdi=表达式 AST 节点 -> rax=求值结果槽偏移
+{
+    alias ES_NODE = rsp
+    alias ES_RAWT = rsp + 0x8
+    alias ES_TGT = rsp + 0x10
+    alias ES_RAWSLOT = rsp + 0x18
+    sub rsp, 0x20
+    mov [ES_NODE], rdi
+    call cg_expr_type
+    mov [ES_RAWT], rax
+    test rax, rax
+    je cg_es_no_type
+    mov rdi, rax
+    call cg_type_eval_node
+    mov [ES_TGT], rax
+    mov rdi, [ES_NODE]
+    call cg_expr_raw
+    mov [ES_RAWSLOT], rax
+    mov rdi, rax
+    mov rsi, [ES_RAWT]
+    mov rdx, [ES_TGT]
+    call cg_convert_slot
+    add rsp, 0x20
+    ret
+cg_es_no_type:
+    mov rdi, [ES_NODE]
+    call cg_expr_raw
+    add rsp, 0x20
+    ret
+}
+
+cg_ident_value_addr: // rdi=标识符表达式节点 -> rax=包含地址值的槽偏移
+{
+    alias IVA_NODE = rsp
+    alias IVA_PTR = rsp + 0x8
+    alias IVA_LEN = rsp + 0x10
+    alias IVA_ENTRY = rsp + 0x18
+    alias IVA_SLOT = rsp + 0x20
+    push rbx
+    push r12
+    sub rsp, 0x28
+    mov [IVA_NODE], rdi
+    call cg_node_name
+    mov [IVA_PTR], rax
+    mov [IVA_LEN], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call cg_var_find
+    mov [IVA_ENTRY], rax
+    test rax, rax
+    je cg_iva_global
+    mov rbx, rax
+    mov rax, [rbx + CV_KIND]
+    cmp rax, CVK_LOCAL
+    jne cg_iva_local_other
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [IVA_SLOT], rax
+    mov rdi, 0
+    mov rsi, [rbx + CV_OFFSET]
+    call cg_emit_lea_reg_off
+    mov rdi, 0
+    mov rsi, [IVA_SLOT]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [IVA_SLOT]
+    jmp cg_iva_done
+cg_iva_local_other:
+    cmp rax, CVK_GVAR
+    jne cg_iva_fail
+    call cg_iva_global_sym
+    jmp cg_iva_done
+cg_iva_global:
+    mov rdi, [IVA_PTR]
+    mov rsi, [IVA_LEN]
+    call cg_glob_find
+    test rax, rax
+    je cg_iva_fail
+    mov rcx, [rax + CG_FLAGS]
+    and rcx, 3
+    cmp rcx, CGF_VAR
+    jne cg_iva_fail
+cg_iva_global_sym:
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [IVA_SLOT], rax
+    mov rdi, 0
+    mov rsi, [IVA_PTR]
+    mov rdx, [IVA_LEN]
+    call cg_emit_lea_reg_sym
+    mov rdi, 0
+    mov rdx, 8
+    mov rsi, [IVA_SLOT]
+    call cg_emit_store_reg_off
+    mov rax, [IVA_SLOT]
+    jmp cg_iva_done
+cg_iva_fail:
+    mov rdi, [IVA_NODE]
+    jmp cg_unknown_name
+cg_iva_done:
+    add rsp, 0x28
+    pop r12
+    pop rbx
+    ret
+}
+
+
+cg_expr_operand: // rdi=表达式节点, rsi=操作数序号(0/1) -> rax=子节点索引或 0
+{
+    alias EO_NODE = rsp
+    alias EO_IDX = rsp + 0x8
+    alias EO_CUR = rsp + 0x10
+    push rbx
+    sub rsp, 0x18
+    mov [EO_NODE], rdi
+    mov [EO_IDX], rsi
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [EO_CUR], rcx
+    test rcx, rcx
+    je cg_eo_none
+    mov rdi, rcx
+    call ast_ptr
+    mov rdi, [rax + AN_KIND]
+    call cg_is_type_kind
+    test eax, eax
+    je cg_eo_advance
+    mov rcx, [EO_CUR]
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EO_CUR], rcx
+cg_eo_advance:
+    cmp qword [EO_IDX], 0
+    je cg_eo_done
+cg_eo_loop:
+    mov rcx, [EO_CUR]
+    test rcx, rcx
+    je cg_eo_none
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EO_CUR], rcx
+    dec qword [EO_IDX]
+    jne cg_eo_loop
+cg_eo_done:
+    mov rax, [EO_CUR]
+    jmp cg_eo_exit
+cg_eo_none:
+    xor eax, eax
+cg_eo_exit:
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_tuple_field_info: // rdi=元组类型节点, rsi=序号 -> rax=字段偏移, rdx=字段类型节点, rcx=字段大小
+{
+    alias TFI_TYPE = rsp
+    alias TFI_IDX = rsp + 0x8
+    alias TFI_LIST = rsp + 0x10
+    alias TFI_CUR = rsp + 0x18
+    alias TFI_I = rsp + 0x20
+    alias TFI_OFF = rsp + 0x28
+    alias TFI_SIZE = rsp + 0x30
+    alias TFI_ALIGN = rsp + 0x38
+    push rbx
+    push r12
+    sub rsp, 0x40
+    mov [TFI_TYPE], rdi
+    mov [TFI_IDX], rsi
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+    test rdi, rdi
+    je cg_tfi_done
+    call cg_type_unwrap
+    test rax, rax
+    je cg_tfi_done
+    mov rbx, rax
+    shl rbx, 6
+    add rbx, [AST_BUF + RB_PTR]
+    cmp qword [rbx + AN_KIND], AN_TYPE
+    jne cg_tfi_done
+    mov rdi, [rbx + AN_FIRST]
+    test rdi, rdi
+    je cg_tfi_done
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [TFI_CUR], rcx
+    mov qword [TFI_I], 0
+    mov qword [TFI_OFF], 0
+    mov qword [TFI_SIZE], 0
+    mov qword [TFI_ALIGN], 1
+cg_tfi_loop:
+    mov rcx, [TFI_CUR]
+    test rcx, rcx
+    je cg_tfi_none
+    mov rdi, rcx
+    call ast_ptr
+    mov r12, rax
+    mov rdi, [TFI_CUR]
+    call cg_type_size
+    mov [TFI_SIZE], rax
+    mov [TFI_ALIGN], rdx
+    mov rdi, [TFI_OFF]
+    mov rsi, [TFI_ALIGN]
+    call cg_align_up
+    mov [TFI_OFF], rax
+    mov rcx, [TFI_I]
+    cmp rcx, [TFI_IDX]
+    je cg_tfi_found
+    mov rax, [TFI_OFF]
+    add rax, [TFI_SIZE]
+    mov [TFI_OFF], rax
+    inc qword [TFI_I]
+    mov rcx, [r12 + AN_NEXT]
+    mov [TFI_CUR], rcx
+    jmp cg_tfi_loop
+cg_tfi_found:
+    mov rax, [TFI_OFF]
+    mov rdx, [TFI_CUR]
+    mov rcx, [TFI_SIZE]
+    jmp cg_tfi_done
+cg_tfi_none:
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+cg_tfi_done:
+    add rsp, 0x40
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_strip_ref_addr: // rdi=当前地址槽偏移, rsi=当前原始类型节点 -> rax=新地址槽偏移, rdx=新类型节点
+{
+    alias SRA_SLOT = rsp
+    alias SRA_TYPE = rsp + 0x8
+    alias SRA_NODE = rsp + 0x10
+    alias SRA_INNER = rsp + 0x18
+    push rbx
+    sub rsp, 0x20
+    mov [SRA_SLOT], rdi
+    mov [SRA_TYPE], rsi
+cg_sra_loop:
+    mov rsi, [SRA_TYPE]
+    test rsi, rsi
+    je cg_sra_done
+    mov rdi, rsi
+    call cg_type_unwrap
+    test rax, rax
+    je cg_sra_done
+    mov rbx, rax
+    shl rbx, 6
+    add rbx, [AST_BUF + RB_PTR]
+    cmp qword [rbx + AN_KIND], AN_TYPE_REF
+    jne cg_sra_done
+    mov rax, [rbx + AN_FIRST]
+    mov [SRA_INNER], rax
+    mov rdi, 8
+    mov rsi, [SRA_SLOT]
+    call cg_emit_load_ptr_reg_off
+    lea rdi, [rel cg_si_mov_rax_r11]
+    lea rsi, [rel cg_si_mov_rax_r11_end]
+    call out_static
+    mov rdi, 0
+    mov rdx, 8
+    mov rsi, [SRA_SLOT]
+    call cg_emit_store_reg_off
+    mov rax, [SRA_INNER]
+    mov [SRA_TYPE], rax
+    jmp cg_sra_loop
+cg_sra_done:
+    mov rax, [SRA_SLOT]
+    mov rdx, [SRA_TYPE]
+    add rsp, 0x20
+    pop rbx
+    ret
+}
+
+cg_expr_value_addr_raw: // rdi=表达式节点 -> rax=保存原始值内存地址的槽偏移
+{
+    alias EVR_NODE = rsp
+    alias EVR_KIND = rsp + 0x8
+    alias EVR_SLOT = rsp + 0x10
+    alias EVR_LEFT = rsp + 0x18
+    alias EVR_RIGHT = rsp + 0x20
+    alias EVR_BASE = rsp + 0x28
+    alias EVR_OFF = rsp + 0x30
+    push rbx
+    sub rsp, 0x38
+    mov [EVR_NODE], rdi
+    call ast_ptr
+    mov rcx, [rax + AN_KIND]
+    mov [EVR_KIND], rcx
+    cmp rcx, AN_EXPR_IDENT
+    je cg_evr_ident
+    cmp rcx, AN_EXPR_OP
+    jne cg_evr_fallback
+    mov rdi, [EVR_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_OP_ID]
+    cmp rcx, OP_DEREF
+    je cg_evr_deref
+    cmp rcx, OP_DOT
+    je cg_evr_dot
+    cmp rcx, OP_INDEX
+    je cg_evr_index
+    jmp cg_evr_fallback
+cg_evr_ident:
+    mov rdi, [EVR_NODE]
+    call cg_ident_value_addr
+    jmp cg_evr_done
+cg_evr_deref:
+    mov rdi, [EVR_NODE]
+    xor esi, esi
+    call cg_expr_operand
+    mov rdi, rax
+    call cg_eval_slot
+    jmp cg_evr_done
+cg_evr_dot:
+    mov rdi, [EVR_NODE]
+    xor esi, esi
+    call cg_expr_operand
+    mov [EVR_LEFT], rax
+    mov rdi, [EVR_NODE]
+    mov esi, 1
+    call cg_expr_operand
+    mov [EVR_RIGHT], rax
+    mov rdi, [EVR_LEFT]
+    call cg_expr_type
+    mov rdi, rax
+    call cg_type_eval_node
+    mov rbx, rax
+    mov rdi, [EVR_RIGHT]
+    call cg_node_name
+    mov rdi, rax
+    mov rsi, rdx
+    call cg_parse_int
+    mov rdi, rbx
+    mov rsi, rax
+    call cg_tuple_field_info
+    mov [EVR_OFF], rax
+    mov rdi, [EVR_LEFT]
+    call cg_eval_value_addr
+    mov [EVR_BASE], rax
+    mov rdi, 0
+    mov rsi, [EVR_BASE]
+    call cg_emit_load_reg_off
+    mov rdi, 1
+    mov rsi, [EVR_OFF]
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_add_rax_rcx]
+    lea rsi, [rel cg_add_rax_rcx_end]
+    mov rdi, 0
+    mov rdx, 8
+    mov rsi, [EVR_BASE]
+    call cg_emit_store_reg_off
+    mov rax, [EVR_BASE]
+    jmp cg_evr_done
+cg_evr_index:
+cg_evr_fallback:
+    mov rdi, [EVR_NODE]
+    call cg_expr_raw
+    mov [EVR_SLOT], rax
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [EVR_BASE], rax
+    mov rdi, 0
+    mov rsi, [EVR_SLOT]
+    call cg_emit_lea_reg_off
+    mov rdi, 0
+    mov rdx, 8
+    mov rsi, [EVR_BASE]
+    call cg_emit_store_reg_off
+    mov rax, [EVR_BASE]
+cg_evr_done:
+    add rsp, 0x38
+    pop rbx
+    ret
+}
+
+cg_lvalue_addr: // rdi=表达式节点 -> rax=保存位置地址的槽偏移
+{
+    alias LVA_NODE = rsp
+    alias LVA_KIND = rsp + 0x8
+    alias LVA_BASE = rsp + 0x10
+    alias LVA_TYPE = rsp + 0x18
+    push rbx
+    sub rsp, 0x20
+    mov [LVA_NODE], rdi
+    call ast_ptr
+    mov rcx, [rax + AN_KIND]
+    cmp rcx, AN_EXPR_IDENT
+    je cg_lva_base_raw
+    cmp rcx, AN_EXPR_OP
+    jne cg_lva_base_raw
+    mov rdi, [LVA_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_OP_ID]
+    cmp rcx, OP_DEREF
+    jne cg_lva_base_raw
+    mov rdi, [LVA_NODE]
+    xor esi, esi
+    call cg_expr_operand
+    mov rdi, rax
+    call cg_eval_slot
+    mov [LVA_BASE], rax
+    jmp cg_lva_strip
+cg_lva_base_raw:
+    mov rdi, [LVA_NODE]
+    call cg_expr_value_addr_raw
+    mov [LVA_BASE], rax
+cg_lva_strip:
+    mov rdi, [LVA_NODE]
+    call cg_expr_type
+    mov [LVA_TYPE], rax
+    mov rdi, [LVA_BASE]
+    mov rsi, [LVA_TYPE]
+    call cg_strip_ref_addr
+    add rsp, 0x20
+    pop rbx
+    ret
+}
+
+cg_eval_value_addr: // rdi=表达式节点 -> rax=保存求值结果内存地址的槽偏移
+{
+    alias EVA_NODE = rsp
+    alias EVA_BASE = rsp + 0x8
+    alias EVA_TYPE = rsp + 0x10
+    push rbx
+    sub rsp, 0x18
+    mov [EVA_NODE], rdi
+    call cg_expr_value_addr_raw
+    mov [EVA_BASE], rax
+    mov rdi, [EVA_NODE]
+    call cg_expr_type
+    mov [EVA_TYPE], rax
+    mov rdi, [EVA_BASE]
+    mov rsi, [EVA_TYPE]
+    call cg_strip_ref_addr
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_si_mov_rax_r11:
+    .str "    mov rax, [r11]\n"
+cg_si_mov_rax_r11_end:

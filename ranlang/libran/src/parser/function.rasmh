@@ -1,11 +1,136 @@
-parse_function: // rdi=父 AST, rsi=fn 所在 tt 节点 -> rax=函数之后的 tt 节点
+parse_calling_convention: // rdi=fn 关键字 tt 节点 -> rax=名称前 tt, rdx=约定编码, rcx=是否显式
+{
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r13, rdi
+    mov rdi, r13
+    call tt_ptr
+    mov rbx, [rax + TT_NEXT]
+    mov rdi, rbx
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je pcc_none
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne pcc_none
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_LITERAL
+    jne pcc_none
+    mov rcx, [rax + TK_SUB]
+    cmp rcx, SU_LIT_STRING
+    jne pcc_none
+    mov r12, [rax + TK_PTR]
+    mov r14, [rax + TK_LEN]
+    cmp r14, 0x3
+    je pcc_try_c
+    cmp r14, 0x9
+    je pcc_try_len9
+    jmp pcc_invalid
+pcc_try_c:
+    movzx ecx, byte [r12 + 0x1]
+    cmp ecx, 0x43
+    jne pcc_invalid
+    mov rdx, AN_CONV_C
+    jmp pcc_explicit
+pcc_try_len9:
+    movzx ecx, byte [r12 + 0x1]
+    cmp ecx, 0x72
+    je pcc_try_ranlang
+    cmp ecx, 0x73
+    je pcc_try_stdcall
+    jmp pcc_invalid
+pcc_try_ranlang:
+    cmp byte [r12 + 0x2], 0x61
+    jne pcc_invalid
+    cmp byte [r12 + 0x3], 0x6e
+    jne pcc_invalid
+    cmp byte [r12 + 0x4], 0x6c
+    jne pcc_invalid
+    cmp byte [r12 + 0x5], 0x61
+    jne pcc_invalid
+    cmp byte [r12 + 0x6], 0x6e
+    jne pcc_invalid
+    cmp byte [r12 + 0x7], 0x67
+    jne pcc_invalid
+    mov rdx, AN_CONV_RANLANG
+    jmp pcc_explicit
+pcc_try_stdcall:
+    cmp byte [r12 + 0x2], 0x74
+    jne pcc_invalid
+    cmp byte [r12 + 0x3], 0x64
+    jne pcc_invalid
+    cmp byte [r12 + 0x4], 0x63
+    jne pcc_invalid
+    cmp byte [r12 + 0x5], 0x61
+    jne pcc_invalid
+    cmp byte [r12 + 0x6], 0x6c
+    jne pcc_invalid
+    cmp byte [r12 + 0x7], 0x6c
+    jne pcc_invalid
+    mov rdx, AN_CONV_STDCALL
+    jmp pcc_explicit
+pcc_explicit:
+    mov rax, rbx
+    mov rcx, 1
+    jmp pcc_done
+pcc_none:
+    mov rax, r13
+    xor edx, edx
+    xor ecx, ecx
+    jmp pcc_done
+pcc_invalid:
+    mov rdi, r15
+    lea rsi, [rel pmsg_invalid_calling_convention]
+    lea rdx, [rel pmsg_invalid_calling_convention_end]
+    call die_tok
+pcc_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+parse_decl_flags: // rdi=基础 flags, rsi=约定编码, rdx=是否显式 -> rax=完整 flags
+    mov rax, rdi
+    mov rcx, rsi
+    shl rcx, 3
+    or rax, rcx
+    test rdx, rdx
+    je pdf_effective
+    or rax, AN_FLAG_CONV_EXPLICIT
+pdf_effective:
+    mov r8, rsi
+    cmp rsi, AN_CONV_RANLANG
+    jne pdf_shift
+    mov r9, 3
+    test rdi, r9
+    je pdf_shift
+    mov r8, AN_CONV_C
+pdf_shift:
+    shl r8, 5
+    or rax, r8
+    ret
+
+parse_function: // rdi=父 AST, rsi=fn 所在 tt 节点, rdx=是否 export -> rax=函数之后的 tt 节点
 {
     alias PF_FNTOK = rsp
     alias PF_NAME = rsp + 0x8
-    alias PF_RET = rsp + 0x10
-    alias PF_PREV_END = rsp + 0x18
-    alias PF_NEXT = rsp + 0x20
-    alias PF_GT_TOK = rsp + 0x28
+    alias PF_EXPORT = rsp + 0x10
+    alias PF_CONV = rsp + 0x18
+    alias PF_EXPLICIT = rsp + 0x20
+    alias PF_FLAGS = rsp + 0x28
     push rbx
     push r12
     push r13
@@ -14,6 +139,7 @@ parse_function: // rdi=父 AST, rsi=fn 所在 tt 节点 -> rax=函数之后的 t
     sub rsp, 0x30
     mov r12, rdi
     mov r13, rsi
+    mov [PF_EXPORT], rdx
     mov rdi, AN_FUNC
     call ast_new_node
     mov r14, rax
@@ -22,10 +148,22 @@ parse_function: // rdi=父 AST, rsi=fn 所在 tt 节点 -> rax=函数之后的 t
     call ast_append_child
     mov rdi, r13
     call tt_ptr
-    mov rbx, [rax + TT_NEXT]
     mov r15, [rax + TT_TOKIDX]
     mov [PF_FNTOK], r15
-    mov r13, rbx
+    mov rdi, r13
+    call parse_calling_convention
+    mov [PF_CONV], rdx
+    mov [PF_EXPLICIT], rcx
+    mov r13, rax
+    xor edi, edi
+    cmp qword [PF_EXPORT], 0
+    je pf_flags_ready
+    mov edi, AN_FLAG_EXPORT
+pf_flags_ready:
+    mov rsi, [PF_CONV]
+    mov rdx, [PF_EXPLICIT]
+    call parse_decl_flags
+    mov [PF_FLAGS], rax
     mov rdi, r13
     call parse_skip_trivia
     mov r13, rax
@@ -50,6 +188,8 @@ parse_function: // rdi=父 AST, rsi=fn 所在 tt 节点 -> rax=函数之后的 t
     mov rdi, r14
     call ast_ptr
     mov [rax + AN_TOKIDX], r15
+    mov rcx, [PF_FLAGS]
+    mov [rax + AN_DECL_FLAGS], rcx
     mov r13, rbx
     mov rdi, r13
     call parse_skip_trivia
@@ -75,80 +215,13 @@ parse_function: // rdi=父 AST, rsi=fn 所在 tt 节点 -> rax=函数之后的 t
     mov rdi, r13
     call parse_skip_trivia
     mov r13, rax
-    mov rdi, AN_RETURNTYPE
-    call ast_new_node
-    mov r15, rax
-    mov [PF_RET], r15
     mov rdi, r14
-    mov rsi, r15
-    call ast_append_child
-    test r13, r13
-    je pf_default_ret
-    mov rdi, r13
-    call tt_ptr
-    mov rcx, [rax + TT_KIND]
-    cmp rcx, TTG_TOKEN
-    jne pf_default_ret
-    mov rbx, [rax + TT_NEXT]
-    mov r15, [rax + TT_TOKIDX]
-    mov rdi, r15
-    call tok1_ptr
-    mov rcx, [rax + TK_KIND]
-    cmp rcx, TK_PUNCT
-    jne pf_default_ret
-    mov rcx, [rax + TK_SUB]
-    test rcx, rcx
-    jne pf_default_ret
-    mov rdx, [rax + TK_PTR]
-    movzx edx, byte [rdx]
-    cmp edx, 0x2d
-    jne pf_default_ret
-    mov rcx, [rax + TK_PTR]
-    add rcx, [rax + TK_LEN]
-    mov [PF_PREV_END], rcx
-    test rbx, rbx
-    je pf_default_ret
-    mov rdi, rbx
-    call tt_ptr
-    mov rcx, [rax + TT_KIND]
-    cmp rcx, TTG_TOKEN
-    jne pf_default_ret
-    mov r15, [rax + TT_TOKIDX]
-    mov [PF_GT_TOK], r15
-    mov rcx, [rax + TT_NEXT]
-    mov [PF_NEXT], rcx
-    mov rdi, r15
-    call tok1_ptr
-    mov rcx, [rax + TK_KIND]
-    cmp rcx, TK_PUNCT
-    jne pf_default_ret
-    mov rcx, [rax + TK_SUB]
-    test rcx, rcx
-    jne pf_default_ret
-    mov rdx, [rax + TK_PTR]
-    movzx edx, byte [rdx]
-    cmp edx, 0x3e
-    jne pf_default_ret
-    mov rcx, [rax + TK_PTR]
-    cmp rcx, [PF_PREV_END]
-    jne pf_default_ret
-    mov r13, [PF_NEXT]
-    mov rdi, r13
-    call parse_skip_trivia
-    mov r13, rax
-    mov rdi, [PF_RET]
     mov rsi, r13
-    mov rdx, [PF_GT_TOK]
-    call parse_type
+    call parse_return_type
     mov r13, rax
     mov rdi, r13
     call parse_skip_trivia
     mov r13, rax
-    jmp pf_expect_brace
-pf_default_ret:
-    mov rdi, [PF_RET]
-    xor esi, esi
-    call type_append_node
 pf_expect_brace:
     test r13, r13
     je pf_missing_brace
@@ -201,4 +274,184 @@ pf_missing_brace:
     lea rsi, [rel pmsg_expected_lbrace]
     lea rdx, [rel pmsg_expected_lbrace_end]
     call die_tok
+}
+
+parse_export_decl: // rdi=父 AST, rsi=export 关键字所在 tt 节点 -> rax=声明之后 tt 节点
+{
+    alias PEX_PARENT = rsp
+    alias PEX_TOK = rsp + 0x8
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x10
+    mov [PEX_PARENT], rdi
+    mov r13, rsi
+    mov rdi, r13
+    call tt_ptr
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov [PEX_TOK], r15
+    mov rdi, rbx
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je pex_expected_fn
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne pex_expected_fn
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_IDENT
+    jne pex_expected_fn
+    cmp qword [rax + TK_SUB], 0
+    jne pex_expected_fn
+    mov rcx, [rax + TK_LEN]
+    mov rdx, [rax + TK_PTR]
+    cmp rcx, 0x2
+    je pex_try_fn
+    cmp rcx, 0x6
+    je pex_try_extern
+    jmp pex_expected_fn
+pex_try_fn:
+    cmp byte [rdx], 0x66
+    jne pex_expected_fn
+    cmp byte [rdx + 0x1], 0x6e
+    jne pex_expected_fn
+    mov rdi, [PEX_PARENT]
+    mov rsi, r13
+    mov edx, 1
+    call parse_function
+    jmp pex_done
+pex_try_extern:
+    cmp byte [rdx], 0x65
+    jne pex_expected_fn
+    cmp byte [rdx + 0x1], 0x78
+    jne pex_expected_fn
+    cmp byte [rdx + 0x2], 0x74
+    jne pex_expected_fn
+    cmp byte [rdx + 0x3], 0x65
+    jne pex_expected_fn
+    cmp byte [rdx + 0x4], 0x72
+    jne pex_expected_fn
+    cmp byte [rdx + 0x5], 0x6e
+    jne pex_expected_fn
+    mov rdi, r15
+    lea rsi, [rel pmsg_export_on_extern]
+    lea rdx, [rel pmsg_export_on_extern_end]
+    call die_tok
+pex_expected_fn:
+    mov rdi, [PEX_TOK]
+    lea rsi, [rel pmsg_expected_export_fn]
+    lea rdx, [rel pmsg_expected_export_fn_end]
+    call die_tok
+pex_done:
+    add rsp, 0x10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+parse_return_type: // rdi=函数声明 AST, rsi=参数列表之后的 tt 节点 -> rax=返回值类型之后的 tt 节点
+{
+    alias PRT_FUNC = rsp
+    alias PRT_RET = rsp + 0x8
+    alias PRT_PREV_END = rsp + 0x10
+    alias PRT_GT_TOK = rsp + 0x18
+    alias PRT_NEXT = rsp + 0x20
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x28
+    mov [PRT_FUNC], rdi
+    mov r13, rsi
+    mov rdi, AN_RETURNTYPE
+    call ast_new_node
+    mov [PRT_RET], rax
+    mov rdi, [PRT_FUNC]
+    mov rsi, rax
+    call ast_append_child
+    test r13, r13
+    je prt_default
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne prt_default
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne prt_default
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne prt_default
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2d
+    jne prt_default
+    mov rcx, [rax + TK_PTR]
+    add rcx, [rax + TK_LEN]
+    mov [PRT_PREV_END], rcx
+    test rbx, rbx
+    je prt_default
+    mov rdi, rbx
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne prt_default
+    mov r15, [rax + TT_TOKIDX]
+    mov [PRT_GT_TOK], r15
+    mov rcx, [rax + TT_NEXT]
+    mov [PRT_NEXT], rcx
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne prt_default
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne prt_default
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3e
+    jne prt_default
+    mov rcx, [rax + TK_PTR]
+    cmp rcx, [PRT_PREV_END]
+    jne prt_default
+    mov r13, [PRT_NEXT]
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    mov rdi, [PRT_RET]
+    mov rsi, r13
+    mov rdx, [PRT_GT_TOK]
+    call parse_type
+    jmp prt_done
+prt_default:
+    mov rdi, [PRT_RET]
+    xor esi, esi
+    call type_append_node
+    mov rax, r13
+prt_done:
+    add rsp, 0x28
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
 }

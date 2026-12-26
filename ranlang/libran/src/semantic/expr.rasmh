@@ -1,0 +1,3647 @@
+sem_type_attach_to_expr: // rdi=AST 表达式节点, rsi=类型描述 -> rax=挂接的 Type 节点索引或 0
+{
+    alias SATE_NODE = rsp
+    alias SATE_DESC = rsp + 0x8
+    push rbx
+    sub rsp, 0x18
+    mov [SATE_NODE], rdi
+    mov [SATE_DESC], rsi
+    test rsi, rsi
+    je sate_none
+    mov rdi, rsi
+    call sem_type_clone
+    mov rbx, rax
+    mov rdi, [SATE_NODE]
+    mov rsi, rbx
+    call ast_append_child
+    mov rax, rbx
+    jmp sate_done
+sate_none:
+    xor eax, eax
+sate_done:
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+sem_expr_type_node: // rdi=AST 表达式节点 -> rax=首子 Type 节点索引或 0
+{
+    push rbx
+    call ast_ptr
+    mov rbx, [rax + AN_FIRST]
+    test rbx, rbx
+    je setn_none
+    mov rdi, rbx
+    call ast_ptr
+    mov rcx, [rax + AN_KIND]
+    cmp rcx, AN_TYPE_BUILTIN
+    je setn_yes
+    cmp rcx, AN_TYPE_ALIAS
+    je setn_yes
+    cmp rcx, AN_TYPE
+    je setn_yes
+    cmp rcx, AN_TYPE_FUNC
+    je setn_yes
+    cmp rcx, AN_TYPE_PTR
+    je setn_yes
+    cmp rcx, AN_TYPE_REF
+    je setn_yes
+    cmp rcx, AN_TYPE_INT_LIT
+    je setn_yes
+    cmp rcx, AN_TYPE_ARRAY
+    je setn_yes
+    je setn_yes
+setn_none:
+    xor eax, eax
+    pop rbx
+    ret
+setn_yes:
+    mov rax, rbx
+    pop rbx
+    ret
+}
+
+sem_type_fix_expr: // rdi=AST 表达式节点, rsi=具体类型描述
+{
+    alias TFE_EXPR = rsp
+    alias TFE_TYPE = rsp + 0x8
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x10
+    mov [TFE_EXPR], rdi
+    mov [TFE_TYPE], rsi
+    test rdi, rdi
+    je tfe_done
+    test rsi, rsi
+    je tfe_done
+    mov rdi, rsi
+    call sem_type_unwrap_alias
+    mov [TFE_TYPE], rax
+    test rax, rax
+    je tfe_done
+    mov rdi, [TFE_EXPR]
+    call ast_ptr
+    mov r14, rax
+    mov r12, [r14 + AN_FIRST]
+    mov r13, 0
+    test r12, r12
+    je tfe_done
+    mov rdi, r12
+    call ast_ptr
+    mov r13, rax
+    cmp qword [r13 + AN_KIND], AN_TYPE_INT_LIT
+    jne tfe_children
+    mov rdi, [TFE_TYPE]
+    call ast_ptr
+    mov r15, rax
+    mov rax, [r15 + AN_KIND]
+    mov [r13 + AN_KIND], rax
+    mov rax, [r15 + AN_TEXT_PTR]
+    mov [r13 + AN_TEXT_PTR], rax
+    mov rax, [r15 + AN_TEXT_LEN]
+    mov [r13 + AN_TEXT_LEN], rax
+    mov rax, [r15 + AN_TOKIDX]
+    mov [r13 + AN_TOKIDX], rax
+    mov rax, [r15 + AN_OP_ID]
+    shl rax, 1
+    shr rax, 1
+    mov [r13 + AN_OP_ID], rax
+    mov qword [r13 + AN_FIRST], 0
+    mov qword [r13 + AN_LAST], 0
+tfe_children:
+    mov rax, [r14 + AN_KIND]
+    cmp rax, AN_EXPR_OP
+    je tfe_op
+    cmp rax, AN_EXPR_PAREN
+    je tfe_paren
+    cmp rax, AN_EXPR_CALL
+    je tfe_call
+    cmp rax, AN_EXPR_IF
+    je tfe_if
+    cmp rax, AN_EXPR_SCOPE
+    je tfe_scope
+    jmp tfe_done
+tfe_op:
+    mov r12, [r13 + AN_NEXT]
+tfe_op_loop:
+    test r12, r12
+    je tfe_done
+    mov rdi, r12
+    mov rsi, [TFE_TYPE]
+    call sem_type_fix_expr
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    jmp tfe_op_loop
+tfe_paren:
+    mov r12, [r13 + AN_NEXT]
+    test r12, r12
+    je tfe_done
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_FIRST]
+tfe_list_loop:
+    test r12, r12
+    je tfe_done
+    mov rdi, r12
+    mov rsi, [TFE_TYPE]
+    call sem_type_fix_expr
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    jmp tfe_list_loop
+tfe_call:
+    mov r12, [r13 + AN_NEXT]
+    test r12, r12
+    je tfe_done
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_FIRST]
+    test r12, r12
+    je tfe_call_args
+    mov rdi, r12
+    mov rsi, [TFE_TYPE]
+    call sem_type_fix_expr
+tfe_call_args:
+    mov rdi, [r13 + AN_NEXT]
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    test r12, r12
+    je tfe_done
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_FIRST]
+    jmp tfe_list_loop
+tfe_if:
+    mov r12, [r13 + AN_NEXT]
+    test r12, r12
+    je tfe_done
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+tfe_if_loop:
+    test r12, r12
+    je tfe_done
+    mov rdi, r12
+    mov rsi, [TFE_TYPE]
+    call sem_type_fix_expr
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    jmp tfe_if_loop
+tfe_scope:
+    mov r12, [r13 + AN_NEXT]
+    test r12, r12
+    je tfe_done
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_FIRST]
+tfe_scope_loop:
+    test r12, r12
+    je tfe_done
+    mov rdi, r12
+    call ast_ptr
+    mov rcx, [rax + AN_KIND]
+    cmp rcx, AN_EXPR_IDENT
+    je tfe_scope_fix
+    cmp rcx, AN_EXPR_LITERAL
+    je tfe_scope_fix
+    cmp rcx, AN_EXPR_SCOPE
+    je tfe_scope_fix
+    cmp rcx, AN_EXPR_PAREN
+    je tfe_scope_fix
+    cmp rcx, AN_EXPR_OP
+    je tfe_scope_fix
+    cmp rcx, AN_EXPR_CALL
+    je tfe_scope_fix
+    cmp rcx, AN_EXPR_IF
+    je tfe_scope_fix
+    jmp tfe_scope_next
+tfe_scope_fix:
+    mov rdi, r12
+    mov rsi, [TFE_TYPE]
+    call sem_type_fix_expr
+tfe_scope_next:
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    jmp tfe_scope_loop
+tfe_done:
+    add rsp, 0x10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_finalize_expr: // rdi=AST 表达式节点, rsi=未定类型描述 -> rax=具体内置类型描述
+{
+    alias TFE2_EXPR = rsp
+    alias TFE2_TYPE = rsp + 0x8
+    push rbx
+    sub rsp, 0x18
+    mov [TFE2_EXPR], rdi
+    mov [TFE2_TYPE], rsi
+    mov rdi, rsi
+    call sem_type_is_signed
+    test eax, eax
+    jne tfe2_signed
+    lea rdi, [rel sem_b_usize]
+    mov esi, 0x5
+    jmp tfe2_make
+tfe2_signed:
+    lea rdi, [rel sem_b_isize]
+    mov esi, 0x5
+tfe2_make:
+    call sem_type_builtin_by_name
+    mov rbx, rax
+    mov rdi, [TFE2_EXPR]
+    mov rsi, rbx
+    call sem_type_fix_expr
+    mov rax, rbx
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+sem_expr_finalize_if_flex: // rdi=AST 表达式节点, rsi=类型描述 -> rax=类型描述
+{
+    test rsi, rsi
+    je seff_same
+    mov rdi, rdi
+    push rsi
+    mov rdi, rdi
+    push rdi
+    mov rdi, rsi
+    call sem_type_is_flex
+    pop rdi
+    pop rsi
+    test eax, eax
+    je seff_same
+    jmp sem_type_finalize_expr
+seff_same:
+    mov rax, rsi
+    ret
+}
+
+sem_type_expected_int: // rdi=期望类型 -> rax=具体整数类型描述或 0
+{
+    push rbx
+    mov rbx, rdi
+    test rbx, rbx
+    je stei_none
+    mov rdi, rbx
+    call sem_type_eval
+    mov rbx, rax
+    test rbx, rbx
+    je stei_none
+    mov rdi, rbx
+    call sem_type_is_concrete_int
+    test eax, eax
+    je stei_none
+    mov rax, rbx
+    pop rbx
+    ret
+stei_none:
+    xor eax, eax
+    pop rbx
+    ret
+}
+
+sem_type_expected_ptr: // rdi=期望类型 -> rax=原始指针类型或 0
+{
+    push rbx
+    mov rbx, rdi
+    test rbx, rbx
+    je sep_none
+    mov rdi, rbx
+    call sem_type_resolve_info
+    test rax, rax
+    je sep_none
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_PTR
+    jne sep_none
+    mov rax, rbx
+    pop rbx
+    ret
+sep_none:
+    xor eax, eax
+    pop rbx
+    ret
+}
+
+sem_type_bool_desc: // -> rax=bool 类型描述
+    lea rdi, [rel sem_b_bool]
+    mov esi, 0x4
+    jmp sem_type_builtin_by_name
+
+sem_type_usize_desc: // -> rax=usize 类型描述
+    lea rdi, [rel sem_b_usize]
+    mov esi, 0x5
+    jmp sem_type_builtin_by_name
+
+sem_type_isize_desc: // -> rax=isize 类型描述
+    lea rdi, [rel sem_b_isize]
+    mov esi, 0x5
+    jmp sem_type_builtin_by_name
+
+sem_int_suffix_split: // rdi=文本指针, rsi=长度 -> rax=后缀指针或 0, rdx=后缀长度
+    xor r10d, r10d
+    mov r9d, 10
+    cmp rsi, 2
+    jb siss_scan
+    cmp byte [rdi], 0x30
+    jne siss_scan
+    movzx ecx, byte [rdi + 0x1]
+    cmp ecx, 0x78
+    je siss_hex
+    cmp ecx, 0x58
+    je siss_hex
+    cmp ecx, 0x62
+    je siss_bin
+    cmp ecx, 0x42
+    je siss_bin
+    cmp ecx, 0x6f
+    je siss_oct
+    cmp ecx, 0x4f
+    je siss_oct
+    jmp siss_scan
+siss_hex:
+    mov r9d, 16
+    mov r10d, 2
+    jmp siss_scan
+siss_bin:
+    mov r9d, 2
+    mov r10d, 2
+    jmp siss_scan
+siss_oct:
+    mov r9d, 8
+    mov r10d, 2
+siss_scan:
+    cmp r10, rsi
+    jae siss_none
+    movzx ecx, byte [rdi + r10]
+    cmp ecx, 0x30
+    jb siss_suffix
+    cmp ecx, 0x39
+    ja siss_check_hex
+    mov edx, ecx
+    sub edx, 0x30
+    cmp edx, r9d
+    jb siss_digit
+    jmp siss_suffix
+siss_check_hex:
+    cmp r9d, 16
+    jne siss_suffix
+    cmp ecx, 0x41
+    jb siss_suffix
+    cmp ecx, 0x46
+    jbe siss_digit
+    cmp ecx, 0x61
+    jb siss_suffix
+    cmp ecx, 0x66
+    jbe siss_digit
+    jmp siss_suffix
+siss_digit:
+    inc r10
+    jmp siss_scan
+siss_suffix:
+    lea rax, [rdi + r10]
+    mov rdx, rsi
+    sub rdx, r10
+    ret
+siss_none:
+    xor eax, eax
+    xor edx, edx
+    ret
+
+sem_dot_index_parse: // rdi=字面量文本, rsi=长度 -> rax=序号值, rdx=有效标志
+{
+    alias DIP_PTR = rsp
+    alias DIP_LEN = rsp + 0x8
+    alias DIP_SUFLEN = rsp + 0x10
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x20
+    mov [DIP_PTR], rdi
+    mov [DIP_LEN], rsi
+    call sem_int_suffix_split
+    mov [DIP_SUFLEN], rdx
+    test rdx, rdx
+    je dip_suffix_ok
+    cmp rdx, 5
+    jne dip_invalid
+    cmp byte [rax], 0x75
+    jne dip_invalid
+    cmp byte [rax + 0x1], 0x73
+    jne dip_invalid
+    cmp byte [rax + 0x2], 0x69
+    jne dip_invalid
+    cmp byte [rax + 0x3], 0x7a
+    jne dip_invalid
+    cmp byte [rax + 0x4], 0x65
+    jne dip_invalid
+dip_suffix_ok:
+    mov r12d, 10
+    xor ebx, ebx
+    mov rcx, [DIP_LEN]
+    cmp rcx, 2
+    jb dip_prefix_done
+    mov rdx, [DIP_PTR]
+    cmp byte [rdx], 0x30
+    jne dip_prefix_done
+    movzx eax, byte [rdx + 0x1]
+    cmp eax, 0x78
+    je dip_hex
+    cmp eax, 0x58
+    je dip_hex
+    cmp eax, 0x62
+    je dip_bin
+    cmp eax, 0x42
+    je dip_bin
+    cmp eax, 0x6f
+    je dip_oct
+    cmp eax, 0x4f
+    je dip_oct
+    jmp dip_prefix_done
+dip_hex:
+    mov r12d, 16
+    mov ebx, 2
+    jmp dip_prefix_done
+dip_bin:
+    mov r12d, 2
+    mov ebx, 2
+    jmp dip_prefix_done
+dip_oct:
+    mov r12d, 8
+    mov ebx, 2
+dip_prefix_done:
+    mov rax, [DIP_PTR]
+    lea r13, [rax + rbx]
+    mov rdx, [DIP_LEN]
+    sub rdx, [DIP_SUFLEN]
+    lea r14, [rax + rdx]
+    xor r15d, r15d
+dip_loop:
+    cmp r13, r14
+    jae dip_valid
+    movzx ecx, byte [r13]
+    cmp ecx, 0x30
+    jb dip_invalid
+    cmp ecx, 0x39
+    jbe dip_digit_dec
+    cmp ecx, 0x41
+    jb dip_invalid
+    cmp ecx, 0x46
+    jbe dip_digit_upper
+    cmp ecx, 0x61
+    jb dip_invalid
+    cmp ecx, 0x66
+    ja dip_invalid
+    sub ecx, 0x61
+    add ecx, 10
+    jmp dip_digit_have
+dip_digit_upper:
+    sub ecx, 0x41
+    add ecx, 10
+    jmp dip_digit_have
+dip_digit_dec:
+    sub ecx, 0x30
+dip_digit_have:
+    cmp ecx, r12d
+    jae dip_invalid
+    mov rax, r15
+    xor edx, edx
+    mul r12
+    test rdx, rdx
+    jne dip_overflow
+    add rax, rcx
+    jc dip_overflow
+    mov r15, rax
+    inc r13
+    jmp dip_loop
+dip_overflow:
+    mov r15, -1
+dip_valid:
+    mov rax, r15
+    mov edx, 1
+    jmp dip_done
+dip_invalid:
+    xor eax, eax
+    xor edx, edx
+dip_done:
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+sem_index_check_bounds: // rdi=数组类型, rsi=索引 AST 节点, rdx=错误定位 RST 节点
+{
+    alias SICB_RIGHT = rsp
+    alias SICB_RST = rsp + 0x8
+    alias SICB_LEN = rsp + 0x10
+    push rbx
+    sub rsp, 0x20
+    mov [SICB_RIGHT], rsi
+    mov [SICB_RST], rdx
+    call sem_type_array_info
+    test rax, rax
+    je sicb_done
+    mov [SICB_LEN], rcx
+    mov rdi, [SICB_RIGHT]
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_EXPR_LITERAL
+    jne sicb_done
+    mov rbx, rax
+    mov rdi, [rbx + AN_TOKIDX]
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_LITERAL
+    jne sicb_done
+    mov rcx, [rax + TK_SUB]
+    cmp rcx, SU_LIT_DEC
+    je sicb_literal
+    cmp rcx, SU_LIT_RADIX
+    jne sicb_done
+sicb_literal:
+    mov rdi, [rbx + AN_TEXT_PTR]
+    mov rsi, [rbx + AN_TEXT_LEN]
+    call sem_int_suffix_split
+    mov rsi, [rbx + AN_TEXT_LEN]
+    sub rsi, rdx
+    mov rdi, [rbx + AN_TEXT_PTR]
+    call sem_dot_index_parse
+    test rdx, rdx
+    je sicb_done
+    cmp rax, [SICB_LEN]
+    jb sicb_done
+    mov rdi, [SICB_RST]
+    lea rsi, [rel sem_msg_array_index_range]
+    lea rdx, [rel sem_msg_array_index_range_end]
+    call sem_error_expr
+sicb_done:
+    add rsp, 0x20
+    pop rbx
+    ret
+}
+
+sem_copy_expr_attrs: // rdi=RST 表达式节点, rsi=AST 表达式节点
+{
+    alias CEA_RST = rsp
+    alias CEA_AST = rsp + 0x8
+    push rbx
+    push r12
+    sub rsp, 0x10
+    mov [CEA_RST], rdi
+    mov [CEA_AST], rsi
+    call ast_ptr
+    mov rbx, rax
+    mov rdi, [CEA_AST]
+    call ast_ptr
+    mov r12, rax
+    mov rcx, [rbx + AN_TEXT_PTR]
+    mov [r12 + AN_TEXT_PTR], rcx
+    mov rcx, [rbx + AN_TEXT_LEN]
+    mov [r12 + AN_TEXT_LEN], rcx
+    mov rcx, [rbx + AN_TOKIDX]
+    mov [r12 + AN_TOKIDX], rcx
+    mov rcx, [rbx + AN_OP_ID]
+    mov [r12 + AN_OP_ID], rcx
+    add rsp, 0x10
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_error_expr: // rdi=RST 表达式节点, rsi=消息指针, rdx=消息长度
+    call ast_ptr
+    mov rdi, [rax + AN_TOKIDX]
+    jmp die_tok
+
+sem_expr_attach_return: // rdi=AST 表达式节点, rsi=类型描述 -> rax=AST 节点, rdx=挂接类型节点或 0
+{
+    alias SEAR_NODE = rsp
+    sub rsp, 0x10
+    mov [SEAR_NODE], rdi
+    call sem_type_attach_to_expr
+    mov rdx, rax
+    mov rax, [SEAR_NODE]
+    add rsp, 0x10
+    ret
+}
+
+sem_lookup_symbol_type: // rdi=RST 名称表达式节点 -> rax=类型描述或 0
+{
+    alias SLST_TOK = rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x8
+    call sem_node_name
+    mov r15, rcx
+    xor r12d, r12d
+    xor r9d, r9d
+slst_scan:
+    cmp r9, rdx
+    jae slst_scanned
+    cmp byte [rax + r9], 0x3a
+    jne slst_next
+    mov r12d, 1
+    jmp slst_scanned
+slst_next:
+    inc r9
+    jmp slst_scan
+slst_scanned:
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, r15
+    call sem_path_canonical
+    mov rdi, rax
+    mov rsi, rdx
+    test r12, r12
+    jne slst_root
+    call sem_find_var
+    jmp slst_found
+slst_root:
+    call sem_find_var_root
+slst_found:
+    cmp rax, -1
+    je slst_none
+    mov r11, [SEM_VAR_BUF + RB_PTR]
+    add r11, rax
+    mov rax, [r11 + VE_TYPE]
+    jmp slst_done
+slst_none:
+    mov rdi, r15
+    lea rsi, [rel sem_msg_unknown_name]
+    lea rdx, [rel sem_msg_unknown_name_end]
+    call die_tok
+slst_done:
+    add rsp, 0x8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_try_lookup_var_type: // rdi=RST 名称表达式节点 -> rax=变量类型或 0
+{
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x8
+    call sem_node_name
+    mov r15, rcx
+    xor r12d, r12d
+    xor r9d, r9d
+tlv_scan:
+    cmp r9, rdx
+    jae tlv_scanned
+    cmp byte [rax + r9], 0x3a
+    jne tlv_next
+    mov r12d, 1
+    jmp tlv_scanned
+tlv_next:
+    inc r9
+    jmp tlv_scan
+tlv_scanned:
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, r15
+    call sem_path_canonical
+    mov rdi, rax
+    mov rsi, rdx
+    test r12, r12
+    jne tlv_root
+    call sem_find_var
+    jmp tlv_found
+tlv_root:
+    call sem_find_var_root
+tlv_found:
+    cmp rax, -1
+    je tlv_none
+    mov r11, [SEM_VAR_BUF + RB_PTR]
+    add r11, rax
+    mov rax, [r11 + VE_TYPE]
+    jmp tlv_done
+tlv_none:
+    xor eax, eax
+tlv_done:
+    add rsp, 0x8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_try_resolve_type_name: // rdi=RST 名称表达式节点 -> rax=类型描述或 0
+{
+    alias TRTN_NAME = rsp
+    alias TRTN_LEN = rsp + 0x8
+    alias TRTN_TOK = rsp + 0x10
+    alias TRTN_NODE = rsp + 0x18
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x28
+    call sem_node_name
+    mov [TRTN_NAME], rax
+    mov [TRTN_LEN], rdx
+    mov [TRTN_TOK], rcx
+    mov r15, rcx
+    xor r12d, r12d
+    xor r9d, r9d
+trtn_scan:
+    cmp r9, rdx
+    jae trtn_scanned
+    cmp byte [rax + r9], 0x3a
+    jne trtn_next
+    mov r12d, 1
+    jmp trtn_scanned
+trtn_next:
+    inc r9
+    jmp trtn_scan
+trtn_scanned:
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, r15
+    call sem_path_canonical
+    mov rdi, rax
+    mov rsi, rdx
+    test r12, r12
+    jne trtn_root
+    call sem_find_type
+    jmp trtn_found
+trtn_root:
+    call sem_find_type_root
+trtn_found:
+    cmp rax, -1
+    je trtn_none
+    mov rdi, AN_TYPE
+    call ast_new_node
+    mov [TRTN_NODE], rax
+    mov rdi, rax
+    call ast_ptr
+    mov rcx, [TRTN_TOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rcx, [TRTN_NAME]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [TRTN_LEN]
+    mov [rax + AN_TEXT_LEN], rcx
+    mov rdi, [TRTN_NODE]
+    call sem_resolve_type
+    jmp trtn_done
+trtn_none:
+    xor eax, eax
+trtn_done:
+    add rsp, 0x28
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_try_expr_as_type: // rdi=RST 表达式节点 -> rax=按类型语法解释的类型描述或 0
+{
+    alias TET_NODE = rsp
+    alias TET_CHILD = rsp + 0x8
+    alias TET_LIST = rsp + 0x10
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x20
+    mov [TET_NODE], rdi
+    call ast_ptr
+    mov r14, rax
+    mov rax, [r14 + AN_KIND]
+    cmp rax, AN_EXPR_IDENT
+    je tet_ident
+    cmp rax, AN_EXPR_OP
+    je tet_op
+    cmp rax, AN_EXPR_PAREN
+    je tet_paren
+    cmp rax, AN_TYPE_ARRAY
+    je tet_array
+    jmp tet_no
+tet_ident:
+    mov rdi, [TET_NODE]
+    call sem_try_lookup_var_type
+    test rax, rax
+    jne tet_no
+    mov rdi, [TET_NODE]
+    call sem_try_resolve_type_name
+    jmp tet_done
+tet_op:
+    mov rcx, [r14 + AN_OP_ID]
+    cmp rcx, OP_DEREF
+    je tet_deref
+    cmp rcx, OP_ADDR
+    je tet_addr
+    jmp tet_no
+tet_deref:
+    mov rdi, [r14 + AN_FIRST]
+    call sem_try_expr_as_type
+    test rax, rax
+    je tet_no
+    mov [TET_CHILD], rax
+    mov rdi, AN_TYPE_PTR
+    jmp tet_wrap
+tet_addr:
+    mov rdi, [r14 + AN_FIRST]
+    call sem_try_expr_as_type
+    test rax, rax
+    je tet_no
+    mov [TET_CHILD], rax
+    mov rdi, AN_TYPE_REF
+tet_wrap:
+    call ast_new_node
+    mov r12, rax
+    mov rdi, r12
+    mov rsi, [TET_CHILD]
+    call ast_append_child
+    mov rax, r12
+    jmp tet_done
+tet_paren:
+    mov rdi, [r14 + AN_FIRST]
+    test rdi, rdi
+    je tet_unit
+    call ast_ptr
+    mov rbx, rax
+    mov r12, [rbx + AN_FIRST]
+    test r12, r12
+    je tet_unit
+    mov r13, r12
+    xor r15d, r15d
+tet_count:
+    test r13, r13
+    je tet_count_done
+    inc r15
+    mov rdi, r13
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    jmp tet_count
+tet_count_done:
+    cmp r15, 1
+    jne tet_tuple
+    mov rdi, r12
+    call sem_try_expr_as_type
+    jmp tet_done
+tet_unit:
+    call sem_type_unit_new
+    jmp tet_done
+tet_tuple:
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov [TET_LIST], rax
+    mov r12, [rbx + AN_FIRST]
+tet_tuple_loop:
+    test r12, r12
+    je tet_tuple_done
+    mov rdi, r12
+    call sem_try_expr_as_type
+    test rax, rax
+    je tet_no
+    mov rdi, [TET_LIST]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    jmp tet_tuple_loop
+tet_tuple_done:
+    mov rdi, AN_TYPE
+    call ast_new_node
+    mov r13, rax
+    mov rdi, r13
+    mov rsi, [TET_LIST]
+    call ast_append_child
+    mov rax, r13
+    jmp tet_done
+tet_array:
+    mov rdi, [TET_NODE]
+    call sem_resolve_type
+    jmp tet_done
+tet_no:
+    xor eax, eax
+tet_done:
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_ident_expr: // rdi=RST 节点, rsi=期望类型 -> rax=AST 节点, rdx=类型描述节点
+{
+    alias EIE_RST = rsp
+    alias EIE_EXP = rsp + 0x8
+    push rbx
+    push r12
+    sub rsp, 0x10
+    mov [EIE_RST], rdi
+    mov [EIE_EXP], rsi
+    mov rdi, AN_EXPR_IDENT
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [EIE_RST]
+    mov rsi, r12
+    call sem_copy_expr_attrs
+    mov rdi, [EIE_RST]
+    call sem_lookup_symbol_type
+    mov rbx, rax
+    mov rdi, r12
+    mov rsi, rbx
+    call sem_expr_attach_return
+    add rsp, 0x10
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_literal_expr: // rdi=RST 节点, rsi=期望类型 -> rax=AST 节点, rdx=类型描述节点
+{
+    alias ELE_RST = rsp
+    alias ELE_EXP = rsp + 0x8
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x10
+    mov [ELE_RST], rdi
+    mov [ELE_EXP], rsi
+    mov rdi, AN_EXPR_LITERAL
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [ELE_RST]
+    mov rsi, r12
+    call sem_copy_expr_attrs
+    mov rdi, [ELE_RST]
+    call ast_ptr
+    mov r14, rax
+    mov rdi, [r14 + AN_TOKIDX]
+    call tok1_ptr
+    mov r15, rax
+    mov rcx, [r15 + TK_KIND]
+    cmp rcx, TK_IDENT
+    je ele_ident_literal
+    mov rcx, [r15 + TK_SUB]
+    cmp rcx, SU_LIT_STRING
+    je ele_str
+    cmp rcx, SU_LIT_RAWSTRING
+    je ele_str
+    cmp rcx, SU_LIT_CHAR
+    je ele_char
+    mov rdi, [r14 + AN_TEXT_PTR]
+    mov rsi, [r14 + AN_TEXT_LEN]
+    call sem_int_suffix_split
+    test rdx, rdx
+    jne ele_suffix
+    mov rdi, [ELE_EXP]
+    call sem_type_expected_int
+    test rax, rax
+    je ele_flex
+    mov r13, rax
+    jmp ele_have_type
+ele_suffix:
+    mov rbx, rax
+    mov r13, rdx
+    mov rdi, rbx
+    mov rsi, r13
+    call sem_type_builtin_by_name
+    test rax, rax
+    je ele_bad_suffix
+    mov rbx, rax
+    mov rdi, rbx
+    call sem_type_is_concrete_int
+    test eax, eax
+    je ele_bad_suffix
+    mov r13, rbx
+    jmp ele_have_type
+ele_bad_suffix:
+    mov rdi, [ELE_RST]
+    lea rsi, [rel sem_msg_bad_suffix]
+    lea rdx, [rel sem_msg_bad_suffix_end]
+    call sem_error_expr
+ele_flex:
+    xor edi, edi
+    call sem_type_flex_new
+    mov r13, rax
+    jmp ele_have_type
+ele_ident_literal:
+    cmp qword [r15 + TK_LEN], 7
+    je ele_nullptr_check
+    cmp qword [r15 + TK_LEN], 8
+    je ele_nullchar_check
+    jmp ele_bool
+ele_nullptr_check:
+    mov rdx, [r15 + TK_PTR]
+    cmp byte [rdx], 0x6e
+    jne ele_bool
+    cmp byte [rdx + 0x1], 0x75
+    jne ele_bool
+    cmp byte [rdx + 0x2], 0x6c
+    jne ele_bool
+    cmp byte [rdx + 0x3], 0x6c
+    jne ele_bool
+    cmp byte [rdx + 0x4], 0x70
+    jne ele_bool
+    cmp byte [rdx + 0x5], 0x74
+    jne ele_bool
+    cmp byte [rdx + 0x6], 0x72
+    jne ele_bool
+    mov rdi, [ELE_EXP]
+    call sem_type_expected_ptr
+    test rax, rax
+    je ele_nullptr_type
+    mov r13, rax
+    jmp ele_have_type
+ele_nullptr_type:
+    lea rdi, [rel sem_b_nullptr]
+    mov esi, 0x7
+    call sem_type_builtin_by_name
+    mov r13, rax
+    jmp ele_have_type
+ele_nullchar_check:
+    mov rdx, [r15 + TK_PTR]
+    cmp byte [rdx], 0x6e
+    jne ele_bool
+    cmp byte [rdx + 0x1], 0x75
+    jne ele_bool
+    cmp byte [rdx + 0x2], 0x6c
+    jne ele_bool
+    cmp byte [rdx + 0x3], 0x6c
+    jne ele_bool
+    cmp byte [rdx + 0x4], 0x63
+    jne ele_bool
+    cmp byte [rdx + 0x5], 0x68
+    jne ele_bool
+    cmp byte [rdx + 0x6], 0x61
+    jne ele_bool
+    cmp byte [rdx + 0x7], 0x72
+    jne ele_bool
+    lea rdi, [rel sem_b_char]
+    mov esi, 0x4
+    call sem_type_builtin_by_name
+    mov r13, rax
+    jmp ele_have_type
+ele_bool:
+    call sem_type_bool_desc
+    mov r13, rax
+    jmp ele_have_type
+ele_str:
+    lea rdi, [rel sem_b_str]
+    mov esi, 0x3
+    call sem_type_builtin_by_name
+    mov r13, rax
+    jmp ele_have_type
+ele_char:
+    lea rdi, [rel sem_b_char]
+    mov esi, 0x4
+    call sem_type_builtin_by_name
+    mov r13, rax
+ele_have_type:
+    mov rdi, r12
+    mov rsi, r13
+    call sem_expr_attach_return
+    add rsp, 0x10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_scope_expr: // rdi=RST 节点, rsi=期望类型 -> rax=AST 节点, rdx=类型描述节点
+{
+    alias ESE_RST = rsp
+    alias ESE_EXP = rsp + 0x8
+    alias ESE_SAVE_TYPE = rsp + 0x10
+    alias ESE_SAVE_VAR = rsp + 0x18
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x20
+    mov [ESE_RST], rdi
+    mov [ESE_EXP], rsi
+    mov rdi, AN_SCOPE
+    call ast_new_node
+    mov r12, rax
+    mov rax, [SEM_TYPE_BUF + RB_LEN]
+    mov [ESE_SAVE_TYPE], rax
+    mov rax, [SEM_VAR_BUF + RB_LEN]
+    mov [ESE_SAVE_VAR], rax
+    mov rdi, [ESE_RST]
+    mov rsi, r12
+    mov edx, 0x1
+    mov rcx, [ESE_EXP]
+    call sem_process_block_contents
+    mov r13, rax
+    mov rax, [ESE_SAVE_TYPE]
+    mov [SEM_TYPE_BUF + RB_LEN], rax
+    mov rax, [ESE_SAVE_VAR]
+    mov [SEM_VAR_BUF + RB_LEN], rax
+    mov rdi, AN_EXPR_SCOPE
+    call ast_new_node
+    mov r14, rax
+    mov rdi, [ESE_RST]
+    mov rsi, r14
+    call sem_copy_expr_attrs
+    mov rdi, r14
+    mov rsi, r13
+    call sem_type_attach_to_expr
+    mov r15, rax
+    mov rdi, r14
+    mov rsi, r12
+    call ast_append_child
+    mov rax, r14
+    mov rdx, r15
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_paren_expr: // rdi=RST 节点, rsi=期望类型 -> rax=AST 节点, rdx=类型描述节点
+{
+    alias EPE_RST = rsp
+    alias EPE_EXP = rsp + 0x8
+    alias EPE_ARGS_RST = rsp + 0x10
+    alias EPE_ARGS_AST = rsp + 0x18
+    alias EPE_COUNT = rsp + 0x20
+    alias EPE_UNKNOWN = rsp + 0x28
+    alias EPE_TYPE = rsp + 0x30
+    alias EPE_TUPLE_CUR = rsp + 0x38
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x48
+    mov [EPE_RST], rdi
+    mov [EPE_EXP], rsi
+    mov rdi, [EPE_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [EPE_ARGS_RST], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov r13, [rax + AN_FIRST]
+    xor r12d, r12d
+epe_count_loop:
+    test r13, r13
+    je epe_count_done
+    inc r12
+    mov rdi, r13
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    jmp epe_count_loop
+epe_count_done:
+    mov [EPE_COUNT], r12
+    mov qword [EPE_TUPLE_CUR], 0
+    cmp qword [EPE_COUNT], 1
+    jbe epe_no_tuple_exp
+    mov rdi, [EPE_EXP]
+    test rdi, rdi
+    je epe_no_tuple_exp
+    call sem_type_eval
+    mov rbx, rax
+    test rbx, rbx
+    je epe_no_tuple_exp
+    mov rdi, rbx
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_TYPE
+    jne epe_no_tuple_exp
+    mov rcx, [rax + AN_FIRST]
+    test rcx, rcx
+    je epe_no_tuple_exp
+    mov rdi, rcx
+    call ast_ptr
+    mov r15, [rax + AN_FIRST]
+    mov r14, r15
+    xor r12d, r12d
+epe_tcount:
+    test r14, r14
+    je epe_tcount_done
+    inc r12
+    mov rdi, r14
+    call ast_ptr
+    mov r14, [rax + AN_NEXT]
+    jmp epe_tcount
+epe_tcount_done:
+    cmp r12, [EPE_COUNT]
+    jne epe_no_tuple_exp
+    mov [EPE_TUPLE_CUR], r15
+epe_no_tuple_exp:
+    mov rdi, AN_ARGS
+    call ast_new_node
+    mov [EPE_ARGS_AST], rax
+    mov rdi, [EPE_ARGS_RST]
+    call ast_ptr
+    mov r13, [rax + AN_FIRST]
+epe_arg_loop:
+    test r13, r13
+    je epe_args_done
+    mov r14, 0
+    cmp qword [EPE_COUNT], 1
+    jne epe_arg_tuple
+    mov r14, [EPE_EXP]
+    jmp epe_arg_emit
+epe_arg_tuple:
+    mov rax, [EPE_TUPLE_CUR]
+    test rax, rax
+    je epe_arg_emit
+    mov r14, rax
+    mov rdi, rax
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EPE_TUPLE_CUR], rcx
+epe_arg_emit:
+    mov rdi, r13
+    mov rsi, r14
+    call sem_emit_expr
+    mov rdi, [EPE_ARGS_AST]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, r13
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    jmp epe_arg_loop
+epe_args_done:
+    mov qword [EPE_UNKNOWN], 0
+    mov r12, [EPE_COUNT]
+    test r12, r12
+    jne epe_check_one
+    call sem_type_unit_new
+    mov [EPE_TYPE], rax
+    jmp epe_build
+epe_check_one:
+    cmp r12, 1
+    jne epe_tuple
+    mov rdi, [EPE_ARGS_AST]
+    call ast_ptr
+    mov rdi, [rax + AN_FIRST]
+    call sem_expr_type_node
+    test rax, rax
+    je epe_unknown_result
+    mov [EPE_TYPE], rax
+    jmp epe_build
+epe_tuple:
+    mov rdi, AN_TYPE
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov r15, rax
+    mov rdi, rbx
+    mov rsi, r15
+    call ast_append_child
+    mov rdi, [EPE_ARGS_AST]
+    call ast_ptr
+    mov r13, [rax + AN_FIRST]
+epe_tuple_loop:
+    test r13, r13
+    je epe_tuple_done
+    mov rdi, r13
+    call sem_expr_type_node
+    test rax, rax
+    jne epe_tuple_have
+    mov qword [EPE_UNKNOWN], 1
+    jmp epe_tuple_next
+epe_tuple_have:
+    mov rdi, r13
+    mov rsi, rax
+    call sem_expr_finalize_if_flex
+    mov rdi, rax
+    call sem_type_clone
+    mov rdi, r15
+    mov rsi, rax
+    call ast_append_child
+epe_tuple_next:
+    mov rdi, r13
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    jmp epe_tuple_loop
+epe_tuple_done:
+    cmp qword [EPE_UNKNOWN], 0
+    jne epe_unknown_result
+    mov [EPE_TYPE], rbx
+    jmp epe_build
+epe_unknown_result:
+    mov qword [EPE_TYPE], 0
+epe_build:
+    mov rdi, AN_EXPR_PAREN
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [EPE_RST]
+    mov rsi, r12
+    call sem_copy_expr_attrs
+    mov rdi, r12
+    mov rsi, [EPE_TYPE]
+    call sem_type_attach_to_expr
+    mov r14, rax
+    mov rdi, r12
+    mov rsi, [EPE_ARGS_AST]
+    call ast_append_child
+    mov rax, r12
+    mov rdx, r14
+    add rsp, 0x48
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_if_expr: // rdi=RST if 节点, rsi=期望类型 -> rax=AST 节点, rdx=类型描述节点
+{
+    alias EIF_RST = rsp
+    alias EIF_EXP = rsp + 0x8
+    alias EIF_COND_RST = rsp + 0x10
+    alias EIF_THEN_RST = rsp + 0x18
+    alias EIF_ELSE_RST = rsp + 0x20
+    alias EIF_COND_AST = rsp + 0x28
+    alias EIF_THEN_AST = rsp + 0x30
+    alias EIF_ELSE_AST = rsp + 0x38
+    alias EIF_COND_T = rsp + 0x40
+    alias EIF_THEN_T = rsp + 0x48
+    alias EIF_ELSE_T = rsp + 0x50
+    alias EIF_TYPE = rsp + 0x58
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x60
+    mov [EIF_RST], rdi
+    mov [EIF_EXP], rsi
+    call ast_ptr
+    mov r14, rax
+    mov rcx, [r14 + AN_FIRST]
+    mov [EIF_COND_RST], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EIF_THEN_RST], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EIF_ELSE_RST], rcx
+    mov rdi, [EIF_COND_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EIF_COND_AST], rax
+    mov [EIF_COND_T], rdx
+    test rdx, rdx
+    je eif_cond_ok
+    mov rdi, rdx
+    call sem_type_is_bool
+    test eax, eax
+    jne eif_cond_ok
+    mov rdi, [EIF_RST]
+    lea rsi, [rel sem_msg_if_cond_bool]
+    lea rdx, [rel sem_msg_if_cond_bool_end]
+    call sem_error_expr
+eif_cond_ok:
+    mov rdi, [EIF_THEN_RST]
+    mov rsi, [EIF_EXP]
+    call sem_emit_expr
+    mov [EIF_THEN_AST], rax
+    mov [EIF_THEN_T], rdx
+    mov rdi, rdx
+    call sem_type_eval
+    mov [EIF_THEN_T], rax
+    cmp qword [EIF_ELSE_RST], 0
+    je eif_no_else
+    mov rdi, [EIF_ELSE_RST]
+    mov rsi, [EIF_EXP]
+    call sem_emit_expr
+    mov [EIF_ELSE_AST], rax
+    mov [EIF_ELSE_T], rdx
+    mov rdi, rdx
+    call sem_type_eval
+    mov [EIF_ELSE_T], rax
+    jmp eif_unify
+eif_no_else:
+    mov rdi, AN_SCOPE
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, AN_EXPR_SCOPE
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [EIF_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_TOKIDX]
+    mov rdi, r12
+    call ast_ptr
+    mov [rax + AN_TOKIDX], rcx
+    call sem_type_unit_new
+    mov rdi, r12
+    mov rsi, rax
+    call sem_type_attach_to_expr
+    mov [EIF_ELSE_T], rax
+    mov rdi, r12
+    mov rsi, rbx
+    call ast_append_child
+    mov [EIF_ELSE_AST], r12
+eif_unify:
+    mov qword [EIF_TYPE], 0
+    mov r12, [EIF_THEN_T]
+    mov r13, [EIF_ELSE_T]
+    test r12, r12
+    je eif_unknown
+    test r13, r13
+    je eif_unknown
+    mov rdi, r12
+    call sem_type_is_flex
+    mov r14d, eax
+    mov rdi, r13
+    call sem_type_is_flex
+    mov r15d, eax
+    test r14d, r14d
+    je eif_then_concrete
+    test r15d, r15d
+    je eif_then_flex_only
+    mov rdi, r12
+    call sem_type_is_signed
+    mov ebx, eax
+    mov rdi, r13
+    call sem_type_is_signed
+    or ebx, eax
+    test ebx, ebx
+    jne eif_flex_signed
+    lea rdi, [rel sem_b_usize]
+    mov esi, 0x5
+    jmp eif_flex_make
+eif_flex_signed:
+    lea rdi, [rel sem_b_isize]
+    mov esi, 0x5
+eif_flex_make:
+    call sem_type_builtin_by_name
+    mov rbx, rax
+    mov rdi, [EIF_THEN_AST]
+    mov rsi, rbx
+    call sem_type_fix_expr
+    mov rdi, [EIF_ELSE_AST]
+    mov rsi, rbx
+    call sem_type_fix_expr
+    mov [EIF_TYPE], rbx
+    jmp eif_build
+eif_then_concrete:
+    test r15d, r15d
+    je eif_both_concrete
+    mov rdi, r12
+    call sem_type_is_concrete_int
+    test eax, eax
+    je eif_branch_error
+    mov rdi, r12
+    call sem_type_unwrap_alias
+    mov rdi, [EIF_ELSE_AST]
+    mov rsi, rax
+    call sem_type_fix_expr
+    mov [EIF_TYPE], r12
+    jmp eif_build
+eif_then_flex_only:
+    mov rdi, r13
+    call sem_type_is_concrete_int
+    test eax, eax
+    je eif_branch_error
+    mov rdi, r13
+    call sem_type_unwrap_alias
+    mov rdi, [EIF_THEN_AST]
+    mov rsi, rax
+    call sem_type_fix_expr
+    mov [EIF_TYPE], r13
+    jmp eif_build
+eif_both_concrete:
+    mov rdi, r12
+    mov rsi, r13
+    call sem_type_equal
+    test eax, eax
+    jne eif_equal
+    mov rdi, [EIF_RST]
+    lea rsi, [rel sem_msg_if_branch]
+    lea rdx, [rel sem_msg_if_branch_end]
+    call sem_error_expr
+eif_equal:
+    mov [EIF_TYPE], r12
+    jmp eif_build
+eif_branch_error:
+    mov rdi, [EIF_RST]
+    lea rsi, [rel sem_msg_if_branch]
+    lea rdx, [rel sem_msg_if_branch_end]
+    call sem_error_expr
+eif_unknown:
+    mov rdi, [EIF_THEN_AST]
+    mov rsi, [EIF_THEN_T]
+    call sem_expr_finalize_if_flex
+    mov rdi, [EIF_ELSE_AST]
+    mov rsi, [EIF_ELSE_T]
+    call sem_expr_finalize_if_flex
+    mov qword [EIF_TYPE], 0
+eif_build:
+    mov rdi, AN_EXPR_IF
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [EIF_RST]
+    mov rsi, r12
+    call sem_copy_expr_attrs
+    mov rdi, r12
+    mov rsi, [EIF_TYPE]
+    call sem_type_attach_to_expr
+    mov r15, rax
+    mov rdi, r12
+    mov rsi, [EIF_COND_AST]
+    call ast_append_child
+    mov rdi, r12
+    mov rsi, [EIF_THEN_AST]
+    call ast_append_child
+    mov rdi, r12
+    mov rsi, [EIF_ELSE_AST]
+    call ast_append_child
+    mov rax, r12
+    mov rdx, r15
+    add rsp, 0x60
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_call_expr: // rdi=RST call 节点, rsi=期望类型 -> rax=AST 节点, rdx=类型描述节点
+{
+    alias ECA_RST = rsp
+    alias ECA_EXP = rsp + 0x8
+    alias ECA_CALLEE_RST = rsp + 0x10
+    alias ECA_ARGS_RST = rsp + 0x18
+    alias ECA_CALLEE_AST = rsp + 0x20
+    alias ECA_ARGS_AST = rsp + 0x28
+    alias ECA_FUNC_T = rsp + 0x30
+    alias ECA_RET_T = rsp + 0x38
+    alias ECA_PARAM_T = rsp + 0x40
+    alias ECA_ARG_RST = rsp + 0x48
+    alias ECA_ARG_AST = rsp + 0x50
+    alias ECA_ARG_TYPE = rsp + 0x58
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x60
+    mov [ECA_RST], rdi
+    mov [ECA_EXP], rsi
+    call ast_ptr
+    mov r14, rax
+    mov rcx, [r14 + AN_FIRST]
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [ECA_CALLEE_RST], rcx
+    mov rdi, [ECA_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [ECA_ARGS_RST], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [ECA_ARG_RST], rcx
+    mov rdi, [ECA_CALLEE_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov r14, rax
+    mov r15, rdx
+    mov rdi, AN_CALLEE
+    call ast_new_node
+    mov r12, rax
+    mov rdi, r12
+    mov rsi, r14
+    call ast_append_child
+    mov [ECA_CALLEE_AST], r12
+    mov qword [ECA_FUNC_T], 0
+    mov qword [ECA_RET_T], 0
+    mov qword [ECA_PARAM_T], 0
+    test r15, r15
+    je eca_callee_unknown
+    mov rdi, r15
+    call sem_type_eval
+    mov r12, rax
+    test r12, r12
+    je eca_callee_unknown
+    mov rdi, r12
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_TYPE_FUNC
+    je eca_callee_func
+    cmp qword [rax + AN_KIND], AN_TYPE_PTR
+    jne eca_callee_not_callable
+    mov rdi, [rax + AN_FIRST]
+    call sem_type_resolve_info
+    test rax, rax
+    je eca_callee_not_callable
+    mov r12, rax
+    mov rdi, r12
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_TYPE_FUNC
+    je eca_callee_func
+eca_callee_not_callable:
+    mov rdi, [ECA_RST]
+    lea rsi, [rel sem_msg_not_callable]
+    lea rdx, [rel sem_msg_not_callable_end]
+    call sem_error_expr
+eca_callee_func:
+    mov [ECA_FUNC_T], r12
+    mov rcx, [rax + AN_FIRST]
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [ECA_RET_T], rcx
+    mov rax, [rax + AN_FIRST]
+    mov [ECA_PARAM_T], rax
+    jmp eca_args_setup
+eca_callee_unknown:
+    mov qword [ECA_RET_T], 0
+    mov qword [ECA_PARAM_T], 0
+eca_args_setup:
+    mov rdi, AN_ARGS
+    call ast_new_node
+    mov [ECA_ARGS_AST], rax
+eca_arg_loop:
+    cmp qword [ECA_ARG_RST], 0
+    je eca_args_done
+    cmp qword [ECA_FUNC_T], 0
+    je eca_arg_no_expected
+    mov rdi, [ECA_PARAM_T]
+    test rdi, rdi
+    je eca_bad_count
+    mov rsi, rdi
+    jmp eca_arg_emit
+eca_arg_no_expected:
+    xor esi, esi
+eca_arg_emit:
+    inc qword [SEM_EXPECT_CHAIN]
+    mov rdi, [ECA_ARG_RST]
+    call sem_emit_expr
+    dec qword [SEM_EXPECT_CHAIN]
+    mov [ECA_ARG_AST], rax
+    mov [ECA_ARG_TYPE], rdx
+    mov rdi, [ECA_ARGS_AST]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [ECA_ARG_AST]
+    mov rsi, [ECA_ARG_TYPE]
+    call sem_expr_finalize_if_flex
+    mov [ECA_ARG_TYPE], rax
+eca_arg_step:
+    // 推进实参
+    mov rdi, [ECA_ARG_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [ECA_ARG_RST], rcx
+    // 推进参数类型游标
+    cmp qword [ECA_PARAM_T], 0
+    je eca_arg_loop
+    mov rdi, [ECA_PARAM_T]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [ECA_PARAM_T], rcx
+    jmp eca_arg_loop
+eca_args_done:
+    // 如果还有参数剩余，说明实参不足
+    cmp qword [ECA_FUNC_T], 0
+    je eca_build
+    cmp qword [ECA_PARAM_T], 0
+    jne eca_bad_count
+    jmp eca_build
+eca_bad_count:
+    mov rdi, [ECA_RST]
+    lea rsi, [rel sem_msg_arg_count]
+    lea rdx, [rel sem_msg_arg_count_end]
+    call sem_error_expr
+eca_build:
+    mov rdi, AN_EXPR_CALL
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [ECA_RST]
+    mov rsi, r12
+    call sem_copy_expr_attrs
+    mov rdi, r12
+    mov rsi, [ECA_RET_T]
+    call sem_type_attach_to_expr
+    mov r15, rax
+    mov rdi, r12
+    mov rsi, [ECA_CALLEE_AST]
+    call ast_append_child
+    mov rdi, r12
+    mov rsi, [ECA_ARGS_AST]
+    call ast_append_child
+    mov rax, r12
+    mov rdx, r15
+    add rsp, 0x60
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_unify_int_operands: // rdi=左 AST, rsi=左类型, rdx=右 AST, rcx=右类型, r8=RST 运算符节点 -> rax=统一类型或 0
+{
+    alias UIO_LA = rsp
+    alias UIO_LT = rsp + 0x8
+    alias UIO_RA = rsp + 0x10
+    alias UIO_RT = rsp + 0x18
+    alias UIO_OP = rsp + 0x20
+    alias UIO_LF = rsp + 0x28
+    alias UIO_RF = rsp + 0x30
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x38
+    mov [UIO_LA], rdi
+    mov [UIO_LT], rsi
+    mov [UIO_RA], rdx
+    mov [UIO_RT], rcx
+    mov [UIO_OP], r9
+    mov rdi, rsi
+    call sem_type_eval
+    mov [UIO_LT], rax
+    mov rdi, [UIO_RT]
+    call sem_type_eval
+    mov [UIO_RT], rax
+    mov r12, [UIO_LT]
+    mov r13, [UIO_RT]
+    test r12, r12
+    je uio_unknown
+    test r13, r13
+    je uio_unknown
+    mov rdi, r12
+    call sem_type_is_flex
+    mov [UIO_LF], rax
+    mov rdi, r13
+    call sem_type_is_flex
+    mov [UIO_RF], rax
+    cmp qword [UIO_LF], 0
+    jne uio_left_ok
+    mov rdi, r12
+    call sem_type_is_concrete_int
+    test eax, eax
+    je uio_err_int
+uio_left_ok:
+    cmp qword [UIO_RF], 0
+    jne uio_right_ok
+    mov rdi, r13
+    call sem_type_is_concrete_int
+    test eax, eax
+    je uio_err_int
+uio_right_ok:
+    cmp qword [UIO_LF], 0
+    je uio_left_concrete
+    cmp qword [UIO_RF], 0
+    je uio_left_flex_only
+    mov rdi, r12
+    call sem_type_is_signed
+    mov ebx, eax
+    mov rdi, r13
+    call sem_type_is_signed
+    or ebx, eax
+    test ebx, ebx
+    jne uio_flex_signed
+    lea rdi, [rel sem_b_usize]
+    mov esi, 0x5
+    jmp uio_flex_make
+uio_flex_signed:
+    lea rdi, [rel sem_b_isize]
+    mov esi, 0x5
+uio_flex_make:
+    call sem_type_builtin_by_name
+    mov rbx, rax
+    mov rdi, [UIO_LA]
+    mov rsi, rbx
+    call sem_type_fix_expr
+    mov rdi, [UIO_RA]
+    mov rsi, rbx
+    call sem_type_fix_expr
+    mov rax, rbx
+    jmp uio_done
+uio_left_concrete:
+    cmp qword [UIO_RF], 0
+    je uio_both_concrete
+    mov rdi, r12
+    call sem_type_unwrap_alias
+    mov rbx, rax
+    mov rdi, [UIO_RA]
+    mov rsi, rbx
+    call sem_type_fix_expr
+    mov rax, [UIO_LT]
+    jmp uio_done
+uio_left_flex_only:
+    mov rdi, r13
+    call sem_type_unwrap_alias
+    mov rbx, rax
+    mov rdi, [UIO_LA]
+    mov rsi, rbx
+    call sem_type_fix_expr
+    mov rax, [UIO_RT]
+    jmp uio_done
+uio_both_concrete:
+    mov rdi, [UIO_LT]
+    mov rsi, [UIO_RT]
+    call sem_type_equal
+    test eax, eax
+    jne uio_equal
+    mov rdi, [UIO_OP]
+    lea rsi, [rel sem_msg_type_mismatch]
+    lea rdx, [rel sem_msg_type_mismatch_end]
+    call sem_error_expr
+uio_equal:
+    mov rax, [UIO_LT]
+    jmp uio_done
+uio_unknown:
+    mov rdi, [UIO_LA]
+    mov rsi, [UIO_LT]
+    call sem_expr_finalize_if_flex
+    mov rdi, [UIO_RA]
+    mov rsi, [UIO_RT]
+    call sem_expr_finalize_if_flex
+    xor eax, eax
+    jmp uio_done
+uio_err_int:
+    mov rdi, [UIO_OP]
+    lea rsi, [rel sem_msg_op_int]
+    lea rdx, [rel sem_msg_op_int_end]
+    call sem_error_expr
+uio_done:
+    add rsp, 0x38
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_op_expr: // rdi=RST 运算符节点, rsi=期望类型 -> rax=AST 节点, rdx=类型描述节点
+{
+    alias EO_RST = rsp
+    alias EO_EXP = rsp + 0x8
+    alias EO_OP = rsp + 0x10
+    alias EO_LEFT_RST = rsp + 0x18
+    alias EO_RIGHT_RST = rsp + 0x20
+    alias EO_LEFT_AST = rsp + 0x28
+    alias EO_LEFT_T = rsp + 0x30
+    alias EO_RIGHT_AST = rsp + 0x38
+    alias EO_RIGHT_T = rsp + 0x40
+    alias EO_RESULT_T = rsp + 0x48
+    alias EO_CAND = rsp + 0x50
+    alias EO_LEFT_EVAL = rsp + 0x58
+    alias EO_RIGHT_EVAL = rsp + 0x60
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x68
+    mov [EO_RST], rdi
+    mov [EO_EXP], rsi
+    call ast_ptr
+    mov r14, rax
+    mov rcx, [r14 + AN_OP_ID]
+    mov [EO_OP], rcx
+    mov rcx, [r14 + AN_FIRST]
+    mov [EO_LEFT_RST], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EO_RIGHT_RST], rcx
+    mov rax, [EO_OP]
+    cmp rax, OP_ASSIGN
+    je eo_assign
+    cmp rax, OP_DOT
+    je eo_dot
+    cmp rax, OP_INDEX
+    je eo_index
+    cmp rax, OP_DEREF
+    je eo_deref
+    cmp rax, OP_ADDR
+    je eo_addr
+    cmp rax, OP_CAST
+    je eo_cast
+    cmp rax, OP_SIZEOF
+    je eo_sizeof
+    cmp rax, OP_LNOT
+    je eo_lnot
+    cmp rax, OP_NEG
+    je eo_unary_int
+    cmp rax, OP_POS
+    je eo_unary_int
+    cmp rax, OP_BNOT
+    je eo_unary_int
+    cmp rax, OP_SHL
+    je eo_shift
+    cmp rax, OP_SHR
+    je eo_shift
+    cmp rax, OP_LAND
+    je eo_logical
+    cmp rax, OP_LOR
+    je eo_logical
+    cmp rax, OP_ADD
+    je eo_addsub
+    cmp rax, OP_SUB
+    je eo_addsub
+    cmp rax, OP_EQ
+    jb eo_arith
+    cmp rax, OP_GE
+    jbe eo_cmp
+    jmp eo_arith
+eo_cast:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    mov [EO_LEFT_T], rax
+    mov rdi, [EO_RIGHT_RST]
+    call sem_resolve_type
+    mov [EO_RIGHT_T], rax
+    mov [EO_RESULT_T], rax
+    mov rdi, rax
+    call sem_type_resolve_info
+    mov [EO_RIGHT_EVAL], rax
+    test rax, rax
+    je eo_cast_err
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rax, [rcx + AN_KIND]
+    cmp rax, AN_TYPE_PTR
+    je eo_cast_tgt_ptr
+    cmp rax, AN_TYPE
+    je eo_cast_tgt_tuple
+    cmp rax, AN_TYPE_BUILTIN
+    jne eo_cast_err
+    mov rax, [rcx + AN_OP_ID]
+    cmp rax, BI_I8
+    jb eo_cast_err
+    cmp rax, BI_USIZE
+    ja eo_cast_err
+    xor edx, edx
+    cmp rax, BI_USIZE
+    jne eo_cast_check_u32
+    mov edx, 0x1
+    jmp eo_cast_tgt_int_saved
+eo_cast_check_u32:
+    cmp rax, BI_U32
+    jne eo_cast_tgt_int_saved
+    mov edx, 0x2
+eo_cast_tgt_int_saved:
+    mov [EO_CAND], rdx
+    mov rdi, [EO_LEFT_T]
+    call sem_type_eval
+    mov [EO_LEFT_EVAL], rax
+    test rax, rax
+    je eo_cast_unknown
+    mov rdi, rax
+    call sem_type_is_int_operand
+    test eax, eax
+    jne eo_cast_build
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_char
+    test eax, eax
+    je eo_cast_not_char
+    cmp qword [EO_CAND], 2
+    je eo_cast_build
+    jmp eo_cast_err
+eo_cast_not_char:
+    cmp qword [EO_CAND], 1
+    jne eo_cast_err
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_ptr
+    test eax, eax
+    jne eo_cast_build
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_nullptr
+    test eax, eax
+    jne eo_cast_build
+    jmp eo_cast_err
+eo_cast_tgt_ptr:
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_usize
+    test eax, eax
+    jne eo_cast_build
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_nullptr
+    test eax, eax
+    jne eo_cast_build
+    jmp eo_cast_err
+eo_cast_tgt_tuple:
+    mov rcx, [EO_RIGHT_EVAL]
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rdi, [rcx + AN_FIRST]
+    test rdi, rdi
+    je eo_cast_err
+    call ast_ptr
+    mov rdx, [rax + AN_FIRST]
+    test rdx, rdx
+    je eo_cast_err
+    mov [EO_LEFT_EVAL], rdx
+    mov rdi, rdx
+    call ast_ptr
+    mov rsi, [rax + AN_NEXT]
+    test rsi, rsi
+    je eo_cast_err
+    mov [EO_CAND], rsi
+    mov rdi, rsi
+    call ast_ptr
+    cmp qword [rax + AN_NEXT], 0
+    jne eo_cast_err
+    mov rdi, [EO_LEFT_EVAL]
+    call sem_type_is_usize
+    test eax, eax
+    je eo_cast_err
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_str
+    test eax, eax
+    je eo_cast_tgt_tuple_array
+    mov rdi, [EO_CAND]
+    call sem_type_is_ptr_u8
+    test eax, eax
+    je eo_cast_err
+    jmp eo_cast_build
+eo_cast_tgt_tuple_array:
+    mov rdi, [EO_LEFT_T]
+    call sem_type_array_elem
+    test rax, rax
+    je eo_cast_err
+    mov [EO_LEFT_EVAL], rax
+    mov rdi, AN_TYPE_PTR
+    call ast_new_node
+    mov r15, rax
+    mov rdi, r15
+    mov rsi, [EO_LEFT_EVAL]
+    call ast_append_child
+    mov rdi, r15
+    mov rsi, [EO_CAND]
+    call sem_type_equal
+    test eax, eax
+    je eo_cast_err
+    jmp eo_cast_build
+eo_cast_unknown:
+    mov qword [EO_RESULT_T], 0
+    jmp eo_cast_build
+eo_cast_err:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_cast]
+    lea rdx, [rel sem_msg_cast_end]
+    call sem_error_expr
+eo_cast_build:
+    mov rdi, AN_EXPR_OP
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [EO_RST]
+    mov rsi, r12
+    call sem_copy_expr_attrs
+    mov rdi, r12
+    mov rsi, [EO_RESULT_T]
+    call sem_type_attach_to_expr
+    mov r15, rax
+    mov rdi, r12
+    mov rsi, [EO_LEFT_AST]
+    call ast_append_child
+    jmp eo_done
+eo_sizeof:
+    mov rdi, [EO_LEFT_RST]
+    call sem_try_expr_as_type
+    test rax, rax
+    je eo_sizeof_expr
+    mov [EO_LEFT_T], rax
+    mov qword [EO_RESULT_T], 0
+    mov rdi, rax
+    call sem_type_is_sized
+    test eax, eax
+    je eo_sizeof_err
+    call sem_type_usize_desc
+    mov [EO_RESULT_T], rax
+    mov rdi, [EO_LEFT_T]
+    call sem_type_clone
+    mov [EO_LEFT_AST], rax
+    jmp eo_build_unary
+eo_sizeof_expr:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    mov [EO_LEFT_T], rax
+    mov qword [EO_RESULT_T], 0
+    test rax, rax
+    je eo_build_unary
+    mov rdi, rax
+    call sem_type_is_sized
+    test eax, eax
+    je eo_sizeof_err
+    call sem_type_usize_desc
+    mov [EO_RESULT_T], rax
+    jmp eo_build_unary
+eo_sizeof_err:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_sizeof_unsized]
+    lea rdx, [rel sem_msg_sizeof_unsized_end]
+    call sem_error_expr
+eo_assign:
+    mov rdi, [EO_LEFT_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_KIND]
+    cmp rcx, AN_EXPR_IDENT
+    je eo_assign_syntax_ok
+    cmp rcx, AN_EXPR_LITERAL
+    je eo_assign_syntax_ok
+    cmp rcx, AN_EXPR_OP
+    jne eo_assign_err_expr
+    mov rcx, [rax + AN_OP_ID]
+    cmp rcx, OP_DEREF
+    je eo_assign_syntax_ok
+    cmp rcx, OP_DOT
+    je eo_assign_syntax_ok
+    cmp rcx, OP_INDEX
+    jne eo_assign_err_expr
+eo_assign_syntax_ok:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    mov qword [EO_RESULT_T], 0
+    mov qword [EO_CAND], 0
+    mov r12, [EO_LEFT_T]
+    test r12, r12
+    je eo_assign_right
+    mov rdi, r12
+    call sem_type_place
+    test rax, rax
+    je eo_assign_err_nonmut
+    mov [EO_RESULT_T], rax
+    mov [EO_CAND], rdx
+eo_assign_right:
+    mov rdi, [EO_RIGHT_RST]
+    mov rsi, [EO_CAND]
+    call sem_emit_expr
+    mov [EO_RIGHT_AST], rax
+    mov [EO_RIGHT_T], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    cmp qword [EO_CAND], 0
+    je eo_build_binary
+    mov r12, [EO_RIGHT_T]
+    test r12, r12
+    je eo_build_binary
+    mov rdi, r12
+    mov rsi, [EO_CAND]
+    call sem_type_chain_match
+    test eax, eax
+    jne eo_build_binary
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_type_mismatch]
+    lea rdx, [rel sem_msg_type_mismatch_end]
+    call sem_error_expr
+eo_assign_err_nonmut:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_place_nonmut]
+    lea rdx, [rel sem_msg_place_nonmut_end]
+    call sem_error_expr
+eo_assign_err_expr:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_place_expr]
+    lea rdx, [rel sem_msg_place_expr_end]
+    call sem_error_expr
+eo_dot:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    mov rdi, [EO_RIGHT_RST]
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_EXPR_LITERAL
+    jne eo_dot_err_index
+    mov rdi, [rax + AN_TOKIDX]
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_LITERAL
+    jne eo_dot_err_index
+    mov rcx, [rax + TK_SUB]
+    cmp rcx, SU_LIT_DEC
+    je eo_dot_lit_ok
+    cmp rcx, SU_LIT_RADIX
+    jne eo_dot_err_index
+eo_dot_lit_ok:
+    mov rdi, [rax + TK_PTR]
+    mov rsi, [rax + TK_LEN]
+    call sem_dot_index_parse
+    test rdx, rdx
+    je eo_dot_err_index
+    mov [EO_CAND], rax
+    call sem_type_usize_desc
+    mov rdi, [EO_RIGHT_RST]
+    mov rsi, rax
+    call sem_emit_expr
+    mov [EO_RIGHT_AST], rax
+    mov [EO_RIGHT_T], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    mov qword [EO_RESULT_T], 0
+    mov rdi, [EO_LEFT_T]
+    call sem_type_eval
+    test rax, rax
+    je eo_build_binary
+    mov rdi, rax
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_TYPE
+    jne eo_dot_err_tuple
+    mov rcx, [rax + AN_FIRST]
+    test rcx, rcx
+    je eo_dot_err_range
+    mov rdi, rcx
+    call ast_ptr
+    mov r13, [rax + AN_FIRST]
+    mov r14, [EO_CAND]
+eo_dot_elem_loop:
+    test r13, r13
+    je eo_dot_err_range
+    test r14, r14
+    je eo_dot_elem_found
+    mov rdi, r13
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    dec r14
+    jmp eo_dot_elem_loop
+eo_dot_elem_found:
+    mov [EO_RESULT_T], r13
+    mov rdi, [EO_LEFT_T]
+    call sem_type_place
+    test rax, rax
+    je eo_dot_plain
+    mov rdi, r13
+    call sem_type_unwrap_alias
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_REF
+    je eo_dot_plain
+    mov rdi, r13
+    call sem_type_clone
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rdx, [rcx + AN_OP_ID]
+    mov r9, 1
+    shl r9, 63
+    or rdx, r9
+    mov [rcx + AN_OP_ID], rdx
+    mov [EO_RESULT_T], rax
+eo_dot_plain:
+    jmp eo_build_binary
+eo_dot_err_tuple:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_dot_tuple]
+    lea rdx, [rel sem_msg_dot_tuple_end]
+    call sem_error_expr
+eo_dot_err_index:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_dot_index]
+    lea rdx, [rel sem_msg_dot_index_end]
+    call sem_error_expr
+eo_dot_err_range:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_dot_range]
+    lea rdx, [rel sem_msg_dot_range_end]
+    call sem_error_expr
+eo_index:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    mov [EO_LEFT_T], rax
+    mov rdi, [EO_RIGHT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_RIGHT_AST], rax
+    mov [EO_RIGHT_T], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    mov [EO_RIGHT_T], rax
+    mov qword [EO_RESULT_T], 0
+    test rax, rax
+    je eo_index_check_array
+    mov rdi, rax
+    call sem_type_is_unsigned_int
+    test eax, eax
+    jne eo_index_check_array
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_array_index_int]
+    lea rdx, [rel sem_msg_array_index_int_end]
+    call sem_error_expr
+eo_index_check_array:
+    mov rdi, [EO_LEFT_T]
+    test rdi, rdi
+    je eo_build_binary
+    call sem_type_array_elem
+    test rax, rax
+    je eo_index_err_array
+    mov r12, rax
+    mov rdi, [EO_LEFT_T]
+    mov rsi, [EO_RIGHT_AST]
+    mov rdx, [EO_RST]
+    call sem_index_check_bounds
+    mov rdi, AN_TYPE_REF
+    call ast_new_node
+    mov r13, rax
+    mov rdi, r13
+    mov rsi, r12
+    call ast_append_child
+    mov [EO_RESULT_T], r13
+    jmp eo_build_binary
+eo_index_err_array:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_array_index_type]
+    lea rdx, [rel sem_msg_array_index_type_end]
+    call sem_error_expr
+eo_unknown_binary:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov rdi, [EO_LEFT_AST]
+    mov rsi, [EO_LEFT_T]
+    call sem_expr_finalize_if_flex
+    mov rdi, [EO_RIGHT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_RIGHT_AST], rax
+    mov [EO_RIGHT_T], rdx
+    mov rdi, [EO_RIGHT_AST]
+    mov rsi, [EO_RIGHT_T]
+    call sem_expr_finalize_if_flex
+    mov qword [EO_RESULT_T], 0
+    jmp eo_build_binary
+eo_unary_unknown:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    mov qword [EO_RESULT_T], 0
+eo_deref:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov qword [EO_RESULT_T], 0
+    test rdx, rdx
+    je eo_build_unary
+    mov rdi, rdx
+    call sem_type_eval
+    mov [EO_LEFT_EVAL], rax
+    test rax, rax
+    je eo_build_unary
+    mov rdi, rax
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_TYPE_PTR
+    jne eo_err_deref
+    mov rcx, [rax + AN_FIRST]
+    mov [EO_RESULT_T], rcx
+    jmp eo_build_unary
+eo_err_deref:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_deref_ptr]
+    lea rdx, [rel sem_msg_deref_ptr_end]
+    call sem_error_expr
+eo_addr:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    mov [EO_LEFT_T], rax
+    test rax, rax
+    je eo_addr_unknown
+    mov rdi, rax
+    call sem_type_clone
+    mov [EO_CAND], rax
+    mov rdi, AN_TYPE_PTR
+    call ast_new_node
+    mov r12, rax
+    mov rdi, r12
+    mov rsi, [EO_CAND]
+    call ast_append_child
+    mov [EO_RESULT_T], r12
+    jmp eo_build_unary
+eo_addr_unknown:
+    mov qword [EO_RESULT_T], 0
+    jmp eo_build_unary
+eo_lnot:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov qword [EO_RESULT_T], 0
+    test rdx, rdx
+    je eo_build_unary
+    mov rdi, rdx
+    call sem_type_is_bool
+    test eax, eax
+    jne eo_lnot_ok
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_op_bool]
+    lea rdx, [rel sem_msg_op_bool_end]
+    call sem_error_expr
+eo_lnot_ok:
+    call sem_type_bool_desc
+    mov [EO_RESULT_T], rax
+    jmp eo_build_unary
+eo_unary_int:
+    mov rdi, [EO_EXP]
+    call sem_type_expected_int
+    mov [EO_CAND], rax
+    mov rdi, [EO_LEFT_RST]
+    mov rsi, rax
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov qword [EO_RESULT_T], 0
+    test rdx, rdx
+    je eo_build_unary
+    mov rdi, rdx
+    call sem_type_eval
+    mov [EO_LEFT_EVAL], rax
+    test rax, rax
+    je eo_build_unary
+    mov rdi, rax
+    call sem_type_is_flex
+    test eax, eax
+    jne eo_unary_flex
+    mov rdi, [EO_LEFT_EVAL]
+    call sem_type_is_concrete_int
+    test eax, eax
+    je eo_err_op_int
+    mov rax, [EO_LEFT_EVAL]
+    mov [EO_RESULT_T], rax
+    jmp eo_build_unary
+eo_unary_flex:
+    mov rax, [EO_OP]
+    cmp rax, OP_NEG
+    je eo_mark_signed
+    cmp rax, OP_POS
+    jne eo_unary_flex_done
+eo_mark_signed:
+    mov rdi, [EO_LEFT_T]
+    call ast_ptr
+    mov qword [rax + AN_OP_ID], 0x1
+eo_unary_flex_done:
+    mov rax, [EO_LEFT_EVAL]
+    mov [EO_RESULT_T], rax
+    jmp eo_build_unary
+eo_err_op_int:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_op_int]
+    lea rdx, [rel sem_msg_op_int_end]
+    call sem_error_expr
+eo_shift:
+    mov rdi, [EO_EXP]
+    call sem_type_expected_int
+    mov [EO_CAND], rax
+    mov rdi, [EO_LEFT_RST]
+    mov rsi, rax
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov rdi, [EO_RIGHT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_RIGHT_AST], rax
+    mov [EO_RIGHT_T], rdx
+    mov rdi, [EO_LEFT_T]
+    call sem_type_eval
+    mov [EO_LEFT_EVAL], rax
+    mov rdi, [EO_RIGHT_T]
+    call sem_type_eval
+    mov [EO_RIGHT_EVAL], rax
+    mov rdi, [EO_LEFT_EVAL]
+    test rdi, rdi
+    je eo_shift_left_done
+    call sem_type_is_flex
+    test eax, eax
+    je eo_shift_left_done
+    mov rdi, [EO_LEFT_AST]
+    mov rsi, [EO_LEFT_EVAL]
+    call sem_type_finalize_expr
+    mov [EO_LEFT_EVAL], rax
+eo_shift_left_done:
+    mov rdi, [EO_RIGHT_EVAL]
+    test rdi, rdi
+    je eo_shift_right_done
+    call sem_type_is_flex
+    test eax, eax
+    je eo_shift_right_done
+    call sem_type_usize_desc
+    mov rbx, rax
+    mov rdi, [EO_RIGHT_AST]
+    mov rsi, rbx
+    call sem_type_fix_expr
+    mov [EO_RIGHT_EVAL], rbx
+eo_shift_right_done:
+    mov qword [EO_RESULT_T], 0
+    mov rdx, [EO_LEFT_EVAL]
+    test rdx, rdx
+    je eo_build_binary
+    mov rdx, [EO_RIGHT_EVAL]
+    test rdx, rdx
+    je eo_build_binary
+    mov rdi, [EO_LEFT_EVAL]
+    call sem_type_is_concrete_int
+    test eax, eax
+    je eo_err_op_int
+    mov rdi, [EO_RIGHT_EVAL]
+    call sem_type_is_usize
+    test eax, eax
+    jne eo_shift_ok
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_shift_usize]
+    lea rdx, [rel sem_msg_shift_usize_end]
+    call sem_error_expr
+eo_shift_ok:
+    mov rax, [EO_LEFT_EVAL]
+    mov [EO_RESULT_T], rax
+    jmp eo_build_binary
+eo_logical:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov rdi, [EO_RIGHT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_RIGHT_AST], rax
+    mov [EO_RIGHT_T], rdx
+    mov rdi, [EO_LEFT_T]
+    test rdi, rdi
+    je eo_log_left_ok
+    call sem_type_is_bool
+    test eax, eax
+    je eo_err_op_bool
+eo_log_left_ok:
+    mov rdi, [EO_RIGHT_T]
+    test rdi, rdi
+    je eo_log_right_ok
+    call sem_type_is_bool
+    test eax, eax
+    je eo_err_op_bool
+eo_log_right_ok:
+    mov qword [EO_RESULT_T], 0
+    cmp qword [EO_LEFT_T], 0
+    je eo_build_binary
+    cmp qword [EO_RIGHT_T], 0
+    je eo_build_binary
+    call sem_type_bool_desc
+    mov [EO_RESULT_T], rax
+    jmp eo_build_binary
+eo_err_op_bool:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_op_bool]
+    lea rdx, [rel sem_msg_op_bool_end]
+    call sem_error_expr
+eo_cmp:
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov qword [EO_CAND], 0
+    test rdx, rdx
+    je eo_cmp_right
+    mov rdi, rdx
+    call sem_type_is_concrete_int
+    test eax, eax
+    je eo_cmp_check_ptr
+    mov rax, [EO_LEFT_T]
+    mov [EO_CAND], rax
+    jmp eo_cmp_right
+eo_cmp_check_ptr:
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_ptr
+    test eax, eax
+    je eo_cmp_right
+    mov rax, [EO_LEFT_T]
+    mov [EO_CAND], rax
+eo_cmp_right:
+    mov rdi, [EO_RIGHT_RST]
+    mov rsi, [EO_CAND]
+    call sem_emit_expr
+    mov [EO_RIGHT_AST], rax
+    mov [EO_RIGHT_T], rdx
+    mov rax, [EO_OP]
+    cmp rax, OP_EQ
+    je eo_cmp_try_char
+    cmp rax, OP_NE
+    jne eo_cmp_int
+eo_cmp_try_char:
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_char
+    test eax, eax
+    je eo_cmp_try_ptr
+    mov rdi, [EO_RIGHT_T]
+    call sem_type_is_char
+    test eax, eax
+    je eo_cmp_try_ptr
+    jmp eo_cmp_bool
+eo_cmp_try_ptr:
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_ptr
+    mov [EO_LEFT_EVAL], rax
+    mov rdi, [EO_RIGHT_T]
+    call sem_type_is_ptr
+    mov [EO_RIGHT_EVAL], rax
+    cmp qword [EO_LEFT_EVAL], 0
+    je eo_cmp_ptr_left_no
+    cmp qword [EO_RIGHT_EVAL], 0
+    je eo_cmp_ptr_right_no
+    mov rdi, [EO_LEFT_T]
+    call sem_type_eval
+    mov [EO_CAND], rax
+    mov rdi, [EO_RIGHT_T]
+    call sem_type_eval
+    mov rdi, [EO_CAND]
+    mov rsi, rax
+    call sem_type_equal
+    test eax, eax
+    je eo_cmp_ptr_mismatch
+    jmp eo_cmp_bool
+eo_cmp_ptr_right_no:
+    mov rdi, [EO_RIGHT_T]
+    call sem_type_is_nullptr
+    test eax, eax
+    jne eo_cmp_bool
+    jmp eo_cmp_int
+eo_cmp_ptr_left_no:
+    cmp qword [EO_RIGHT_EVAL], 0
+    je eo_cmp_ptr_none
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_nullptr
+    test eax, eax
+    jne eo_cmp_bool
+    jmp eo_cmp_int
+eo_cmp_ptr_none:
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_nullptr
+    test eax, eax
+    je eo_cmp_int
+    mov rdi, [EO_RIGHT_T]
+    call sem_type_is_nullptr
+    test eax, eax
+    je eo_cmp_int
+    jmp eo_cmp_bool
+eo_cmp_ptr_mismatch:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_type_mismatch]
+    lea rdx, [rel sem_msg_type_mismatch_end]
+    call sem_error_expr
+eo_cmp_bool:
+    mov qword [EO_RESULT_T], 0
+    call sem_type_bool_desc
+    mov [EO_RESULT_T], rax
+    jmp eo_build_binary
+eo_cmp_int:
+    mov rdi, [EO_LEFT_AST]
+    mov rsi, [EO_LEFT_T]
+    mov rdx, [EO_RIGHT_AST]
+    mov rcx, [EO_RIGHT_T]
+    mov r9, [EO_RST]
+    call sem_unify_int_operands
+    mov qword [EO_RESULT_T], 0
+    test rax, rax
+    je eo_build_binary
+    call sem_type_bool_desc
+    mov [EO_RESULT_T], rax
+    jmp eo_build_binary
+eo_addsub:
+    mov rdi, [EO_EXP]
+    call sem_type_expected_int
+    mov [EO_CAND], rax
+    mov rdi, [EO_LEFT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov rdi, rdx
+    call sem_type_eval
+    mov [EO_LEFT_EVAL], rax
+    test rax, rax
+    je eo_addsub_left_unknown
+    mov rdi, rax
+    call sem_type_is_ptr
+    test eax, eax
+    jne eo_addsub_left_ptr
+    mov rdi, [EO_RIGHT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_RIGHT_AST], rax
+    mov [EO_RIGHT_T], rdx
+    mov rdi, rdx
+    call sem_type_eval
+    mov [EO_RIGHT_EVAL], rax
+    mov rdi, [EO_LEFT_EVAL]
+    call sem_type_is_char
+    test eax, eax
+    jne eo_addsub_left_char
+    mov rdi, [EO_RIGHT_EVAL]
+    call sem_type_is_char
+    test eax, eax
+    jne eo_addsub_right_char
+    jmp eo_addsub_char_done
+eo_addsub_left_char:
+    mov rdi, [EO_RIGHT_EVAL]
+    test rdi, rdi
+    je eo_addsub_char_unknown
+    call sem_type_is_int_operand
+    test eax, eax
+    je eo_err_op_int
+    mov rdi, [EO_RIGHT_AST]
+    mov rsi, [EO_RIGHT_T]
+    call sem_expr_finalize_if_flex
+    mov rax, [EO_LEFT_EVAL]
+    mov [EO_RESULT_T], rax
+    jmp eo_build_binary
+eo_addsub_right_char:
+    mov rax, [EO_OP]
+    cmp rax, OP_ADD
+    jne eo_err_op_int
+    mov rdi, [EO_LEFT_EVAL]
+    test rdi, rdi
+    je eo_addsub_char_unknown
+    call sem_type_is_int_operand
+    test eax, eax
+    je eo_err_op_int
+    mov rdi, [EO_LEFT_AST]
+    mov rsi, [EO_LEFT_T]
+    call sem_expr_finalize_if_flex
+    mov rax, [EO_RIGHT_EVAL]
+    mov [EO_RESULT_T], rax
+    jmp eo_build_binary
+eo_addsub_char_unknown:
+    mov qword [EO_RESULT_T], 0
+    jmp eo_build_binary
+eo_addsub_char_done:
+    mov rax, [EO_OP]
+    cmp rax, OP_ADD
+    jne eo_addsub_both_int
+    mov rdi, [EO_RIGHT_EVAL]
+    call sem_type_is_ptr
+    test eax, eax
+    jne eo_addsub_ptr_right
+eo_addsub_both_int:
+    mov rdi, [EO_CAND]
+    test rdi, rdi
+    je eo_addsub_unify
+    mov rdi, [EO_LEFT_EVAL]
+    call sem_type_is_int_operand
+    test eax, eax
+    je eo_addsub_left_mismatch
+    mov rdi, [EO_LEFT_EVAL]
+    call sem_type_is_flex
+    test eax, eax
+    je eo_addsub_exp_left_check
+    mov rdi, [EO_LEFT_AST]
+    mov rsi, [EO_CAND]
+    call sem_type_fix_expr
+    mov rax, [EO_CAND]
+    mov [EO_LEFT_T], rax
+    mov [EO_LEFT_EVAL], rax
+    jmp eo_addsub_exp_right
+eo_addsub_exp_left_check:
+    mov rdi, [EO_LEFT_EVAL]
+    mov rsi, [EO_CAND]
+    call sem_type_equal
+    test eax, eax
+    jne eo_addsub_exp_right
+eo_addsub_left_mismatch:
+    mov rdi, [EO_LEFT_RST]
+    lea rsi, [rel sem_msg_type_mismatch]
+    lea rdx, [rel sem_msg_type_mismatch_end]
+    call sem_error_expr
+eo_addsub_exp_right:
+    mov rdi, [EO_RIGHT_EVAL]
+    test rdi, rdi
+    je eo_addsub_unify
+    call sem_type_is_flex
+    test eax, eax
+    je eo_addsub_exp_right_check
+    mov rdi, [EO_RIGHT_AST]
+    mov rsi, [EO_CAND]
+    call sem_type_fix_expr
+    mov rax, [EO_CAND]
+    mov [EO_RIGHT_T], rax
+    mov [EO_RIGHT_EVAL], rax
+    jmp eo_addsub_unify
+eo_addsub_exp_right_check:
+    mov rdi, [EO_RIGHT_EVAL]
+    call sem_type_is_int_operand
+    test eax, eax
+    je eo_addsub_right_mismatch
+    mov rdi, [EO_RIGHT_EVAL]
+    mov rsi, [EO_CAND]
+    call sem_type_equal
+    test eax, eax
+    jne eo_addsub_unify
+eo_addsub_right_mismatch:
+    mov rdi, [EO_RIGHT_RST]
+    lea rsi, [rel sem_msg_type_mismatch]
+    lea rdx, [rel sem_msg_type_mismatch_end]
+    call sem_error_expr
+eo_addsub_unify:
+    mov rdi, [EO_LEFT_AST]
+    mov rsi, [EO_LEFT_T]
+    mov rdx, [EO_RIGHT_AST]
+    mov rcx, [EO_RIGHT_T]
+    mov r9, [EO_RST]
+    call sem_unify_int_operands
+    mov [EO_RESULT_T], rax
+    jmp eo_build_binary
+eo_addsub_left_unknown:
+    mov rdi, [EO_RIGHT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_RIGHT_AST], rax
+    mov [EO_RIGHT_T], rdx
+    mov rdi, [EO_LEFT_AST]
+    mov rsi, [EO_LEFT_T]
+    call sem_expr_finalize_if_flex
+    mov rdi, [EO_RIGHT_AST]
+    mov rsi, [EO_RIGHT_T]
+    call sem_expr_finalize_if_flex
+    mov qword [EO_RESULT_T], 0
+    jmp eo_build_binary
+eo_addsub_left_ptr:
+    mov rdi, [EO_RIGHT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EO_RIGHT_AST], rax
+    mov [EO_RIGHT_T], rdx
+    mov rdi, rdx
+    call sem_type_eval
+    mov [EO_RIGHT_EVAL], rax
+    test rax, rax
+    je eo_addsub_ptr_unknown
+    mov rdi, rax
+    call sem_type_is_ptr
+    test eax, eax
+    jne eo_addsub_ptr_right_ptr
+    mov rdi, [EO_RIGHT_EVAL]
+    call sem_type_is_int_operand
+    test eax, eax
+    je eo_err_op_int
+    mov rdi, [EO_RIGHT_AST]
+    mov rsi, [EO_RIGHT_T]
+    call sem_expr_finalize_if_flex
+    mov rax, [EO_LEFT_EVAL]
+    mov [EO_RESULT_T], rax
+    jmp eo_build_binary
+eo_addsub_ptr_right:
+    mov rdi, [EO_LEFT_EVAL]
+    call sem_type_is_int_operand
+    test eax, eax
+    je eo_err_op_int
+    mov rdi, [EO_LEFT_AST]
+    mov rsi, [EO_LEFT_T]
+    call sem_expr_finalize_if_flex
+    mov rax, [EO_RIGHT_EVAL]
+    mov [EO_RESULT_T], rax
+    jmp eo_build_binary
+eo_addsub_ptr_right_ptr:
+    mov rax, [EO_OP]
+    cmp rax, OP_SUB
+    je eo_addsub_ptr_diff
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_ptr_add]
+    lea rdx, [rel sem_msg_ptr_add_end]
+    call sem_error_expr
+eo_addsub_ptr_diff:
+    call sem_type_isize_desc
+    mov [EO_RESULT_T], rax
+    jmp eo_build_binary
+eo_addsub_ptr_unknown:
+    mov qword [EO_RESULT_T], 0
+    jmp eo_build_binary
+eo_arith:
+    mov rdi, [EO_EXP]
+    call sem_type_expected_int
+    mov [EO_CAND], rax
+    mov rdi, [EO_LEFT_RST]
+    mov rsi, rax
+    call sem_emit_expr
+    mov [EO_LEFT_AST], rax
+    mov [EO_LEFT_T], rdx
+    mov qword [EO_CAND], 0
+    test rdx, rdx
+    je eo_arith_right
+    mov rdi, rdx
+    call sem_type_is_concrete_int
+    test eax, eax
+    je eo_arith_right
+    mov rax, [EO_LEFT_T]
+    mov [EO_CAND], rax
+eo_arith_right:
+    mov rdi, [EO_RIGHT_RST]
+    mov rsi, [EO_CAND]
+    call sem_emit_expr
+    mov [EO_RIGHT_AST], rax
+    mov [EO_RIGHT_T], rdx
+    mov rdi, [EO_LEFT_AST]
+    mov rsi, [EO_LEFT_T]
+    mov rdx, [EO_RIGHT_AST]
+    mov rcx, [EO_RIGHT_T]
+    mov r9, [EO_RST]
+    call sem_unify_int_operands
+    mov [EO_RESULT_T], rax
+    jmp eo_build_binary
+eo_build_unary:
+    mov rdi, AN_EXPR_OP
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [EO_RST]
+    mov rsi, r12
+    call sem_copy_expr_attrs
+    mov rdi, r12
+    mov rsi, [EO_RESULT_T]
+    call sem_type_attach_to_expr
+    mov r15, rax
+    mov rdi, r12
+    mov rsi, [EO_LEFT_AST]
+    call ast_append_child
+    jmp eo_done
+eo_build_binary:
+    mov rdi, AN_EXPR_OP
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [EO_RST]
+    mov rsi, r12
+    call sem_copy_expr_attrs
+    mov rdi, r12
+    mov rsi, [EO_RESULT_T]
+    call sem_type_attach_to_expr
+    mov r15, rax
+    mov rdi, r12
+    mov rsi, [EO_LEFT_AST]
+    call ast_append_child
+    mov rdi, r12
+    mov rsi, [EO_RIGHT_AST]
+    call ast_append_child
+eo_done:
+    mov rax, r12
+    mov rdx, r15
+    add rsp, 0x68
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_array_expr: // rdi=RST array 节点, rsi=期望类型 -> rax=AST 节点, rdx=类型描述节点
+{
+    alias EAE_RST = rsp
+    alias EAE_EXP = rsp + 0x8
+    alias EAE_AST = rsp + 0x10
+    alias EAE_TARGET = rsp + 0x18
+    alias EAE_COUNT = rsp + 0x20
+    alias EAE_TYPE = rsp + 0x28
+    alias EAE_AST_TYPE = rsp + 0x30
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x38
+    mov [EAE_RST], rdi
+    mov [EAE_EXP], rsi
+    mov qword [EAE_TARGET], 0
+    mov qword [EAE_COUNT], 0
+    mov qword [EAE_TYPE], 0
+    mov qword [EAE_AST_TYPE], 0
+    mov rdi, [EAE_RST]
+    call ast_ptr
+    mov r12, [rax + AN_FIRST]
+    xor r13d, r13d
+eae_count_loop:
+    test r12, r12
+    je eae_count_done
+    inc r13
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    jmp eae_count_loop
+eae_count_done:
+    mov [EAE_COUNT], r13
+    mov rdi, [EAE_EXP]
+    test rdi, rdi
+    je eae_no_exp
+    call sem_type_eval
+    test rax, rax
+    je eae_no_exp
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_ARRAY
+    jne eae_no_exp
+    mov rdx, [rcx + AN_FIRST]
+    mov [EAE_TARGET], rdx
+    mov rdi, rdx
+    mov rsi, [EAE_COUNT]
+    call sem_type_array_new
+    mov [EAE_TYPE], rax
+    mov rdi, AN_EXPR_ARRAY
+    call ast_new_node
+    mov [EAE_AST], rax
+    mov rdi, [EAE_RST]
+    mov rsi, rax
+    call sem_copy_expr_attrs
+    mov rdi, [EAE_AST]
+    mov rsi, [EAE_TYPE]
+    call sem_type_attach_to_expr
+    mov [EAE_AST_TYPE], rax
+    mov rdi, [EAE_RST]
+    call ast_ptr
+    mov r12, [rax + AN_FIRST]
+    jmp eae_loop_children
+eae_no_exp:
+    cmp qword [EAE_COUNT], 0
+    jne eae_no_exp_first
+    mov rdi, AN_EXPR_ARRAY
+    call ast_new_node
+    mov [EAE_AST], rax
+    mov rdi, [EAE_RST]
+    mov rsi, rax
+    call sem_copy_expr_attrs
+    mov rax, [EAE_AST]
+    xor edx, edx
+    jmp eae_done
+eae_no_exp_first:
+    mov rdi, [EAE_RST]
+    call ast_ptr
+    mov r12, [rax + AN_FIRST]
+    mov rdi, r12
+    xor esi, esi
+    call sem_emit_expr
+    mov r13, rax
+    mov r14, rdx
+    mov rdi, r13
+    mov rsi, r14
+    call sem_expr_finalize_if_flex
+    mov rdi, rax
+    call sem_type_eval
+    mov [EAE_TARGET], rax
+    test rax, rax
+    je eae_no_exp_no_type
+    mov rdi, rax
+    mov rsi, [EAE_COUNT]
+    call sem_type_array_new
+    mov [EAE_TYPE], rax
+eae_no_exp_no_type:
+    mov rdi, AN_EXPR_ARRAY
+    call ast_new_node
+    mov [EAE_AST], rax
+    mov rdi, [EAE_RST]
+    mov rsi, rax
+    call sem_copy_expr_attrs
+    mov rsi, [EAE_TYPE]
+    test rsi, rsi
+    je eae_no_exp_no_attach
+    mov rdi, [EAE_AST]
+    call sem_type_attach_to_expr
+    mov [EAE_AST_TYPE], rax
+eae_no_exp_no_attach:
+    mov rdi, [EAE_AST]
+    mov rsi, r13
+    call ast_append_child
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+eae_loop_children:
+    test r12, r12
+    je eae_loop_done
+    inc qword [SEM_EXPECT_CHAIN]
+    mov rdi, r12
+    mov rsi, [EAE_TARGET]
+    call sem_emit_expr
+    dec qword [SEM_EXPECT_CHAIN]
+    mov r13, rax
+    mov r14, rdx
+    mov rdi, [EAE_AST]
+    mov rsi, r13
+    call ast_append_child
+    mov rdi, r13
+    mov rsi, r14
+    call sem_expr_finalize_if_flex
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    jmp eae_loop_children
+eae_loop_done:
+    mov rax, [EAE_AST]
+    mov rdx, [EAE_AST_TYPE]
+eae_done:
+    add rsp, 0x38
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_expr_inner: // rdi=RST 表达式, rsi=期望类型 -> rax=AST 表达式节点, rdx=类型描述节点
+{
+    alias SEI_RST = rsp
+    alias SEI_EXP = rsp + 0x8
+    push rbx
+    push r12
+    sub rsp, 0x10
+    mov [SEI_RST], rdi
+    mov [SEI_EXP], rsi
+    call ast_ptr
+    mov rcx, [rax + AN_KIND]
+    cmp rcx, AN_EXPR_IDENT
+    je sei_ident
+    cmp rcx, AN_EXPR_LITERAL
+    je sei_literal
+    cmp rcx, AN_EXPR_SCOPE
+    je sei_scope
+    cmp rcx, AN_EXPR_PAREN
+    je sei_paren
+    cmp rcx, AN_EXPR_CALL
+    je sei_call
+    cmp rcx, AN_EXPR_OP
+    je sei_op
+    cmp rcx, AN_EXPR_IF
+    je sei_if
+    cmp rcx, AN_EXPR_ARRAY
+    je sei_array
+    xor eax, eax
+    xor edx, edx
+    jmp sei_done
+sei_ident:
+    mov rdi, [SEI_RST]
+    mov rsi, [SEI_EXP]
+    call sem_emit_ident_expr
+    jmp sei_done
+sei_literal:
+    mov rdi, [SEI_RST]
+    mov rsi, [SEI_EXP]
+    call sem_emit_literal_expr
+    jmp sei_done
+sei_scope:
+    mov rdi, [SEI_RST]
+    mov rsi, [SEI_EXP]
+    call sem_emit_scope_expr
+    jmp sei_done
+sei_paren:
+    mov rdi, [SEI_RST]
+    mov rsi, [SEI_EXP]
+    call sem_emit_paren_expr
+    jmp sei_done
+sei_call:
+    mov rdi, [SEI_RST]
+    mov rsi, [SEI_EXP]
+    call sem_emit_call_expr
+    jmp sei_done
+sei_op:
+    mov rdi, [SEI_RST]
+    mov rsi, [SEI_EXP]
+    call sem_emit_op_expr
+    jmp sei_done
+sei_if:
+    mov rdi, [SEI_RST]
+    mov rsi, [SEI_EXP]
+    call sem_emit_if_expr
+    jmp sei_done
+sei_array:
+    mov rdi, [SEI_RST]
+    mov rsi, [SEI_EXP]
+    call sem_emit_array_expr
+sei_done:
+    add rsp, 0x10
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_expr: // rdi=RST 表达式, rsi=期望类型 -> rax=AST 表达式节点, rdx=类型描述节点
+{
+    alias SEE_RST = rsp
+    alias SEE_EXP = rsp + 0x8
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x10
+    xor r14d, r14d
+    mov [SEE_RST], rdi
+    mov [SEE_EXP], rsi
+    call sem_emit_expr_inner
+    mov rbx, rax
+    mov r12, rdx
+    mov r13, [SEE_EXP]
+    test r13, r13
+    je see_done
+    mov rdi, r13
+    call sem_type_eval
+    mov r14, rax
+    test r14, r14
+    je see_done
+    test r12, r12
+    je see_done
+    mov rdi, r12
+    call sem_type_is_flex
+    test eax, eax
+    je see_check
+    mov rdi, r14
+    call sem_type_is_concrete_int
+    test eax, eax
+    je see_check
+    mov rdi, rbx
+    mov rsi, r14
+    call sem_type_fix_expr
+see_check:
+    cmp qword [SEM_EXPECT_CHAIN], 0
+    je see_check_eval
+    mov rdi, r12
+    mov rsi, [SEE_EXP]
+    call sem_type_chain_match
+    test eax, eax
+    jne see_done
+    jmp see_error
+see_check_eval:
+    mov rdi, r12
+    call sem_type_eval
+    mov r15, rax
+    test r15, r15
+    je see_done
+    mov rdi, r15
+    mov rsi, r14
+    call sem_type_equal
+    test eax, eax
+    jne see_done
+    mov rdi, r15
+    mov rsi, r14
+    call sem_type_can_degrade_array
+    test eax, eax
+    jne see_done
+see_error:
+    mov rdi, [SEE_RST]
+    lea rsi, [rel sem_msg_type_mismatch]
+    lea rdx, [rel sem_msg_type_mismatch_end]
+    call sem_error_expr
+see_done:
+    test r12, r12
+    je see_return
+    test r14, r14
+    je see_return
+    mov rcx, r14
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_ARRAY
+    jne see_return
+    mov rdi, r12
+    mov rsi, r14
+    call sem_type_degrade_for_expected
+    test rax, rax
+    je see_return
+    mov r12, rax
+    mov rdi, rbx
+    call sem_expr_type_node
+    test rax, rax
+    je see_return
+    mov rdi, rax
+    mov rsi, r14
+    call sem_type_degrade_root
+see_return:
+    mov rax, rbx
+    mov rdx, r12
+    add rsp, 0x10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_var_register_node: // rdi=声明/参数 RST 节点, rsi=类型描述, rdx=模式(0=全局,1=局部)
+{
+    alias VRN_NODE = rsp
+    alias VRN_TYPE = rsp + 0x8
+    alias VRN_MODE = rsp + 0x10
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x18
+    mov [VRN_NODE], rdi
+    mov [VRN_TYPE], rsi
+    mov [VRN_MODE], rdx
+    call sem_node_name
+    mov r12, rax
+    mov r13, rdx
+    mov r14, rcx
+    cmp qword [VRN_MODE], 0
+    je vrn_global
+    mov rdi, r12
+    mov rsi, r13
+    call sem_var_entry_new
+    mov [rax + VE_NAME_PTR], r12
+    mov [rax + VE_NAME_LEN], r13
+    mov [rax + VE_TOK], r14
+    mov rcx, [VRN_TYPE]
+    mov [rax + VE_TYPE], rcx
+    jmp vrn_done
+vrn_global:
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, r14
+    call sem_path_canonical
+    mov r12, rax
+    mov r13, rdx
+    mov rdi, r12
+    mov rsi, r13
+    call sem_find_var_root
+    cmp rax, -1
+    je vrn_global_append
+    mov r11, [SEM_VAR_BUF + RB_PTR]
+    add r11, rax
+    mov rcx, [VRN_TYPE]
+    mov [r11 + VE_TYPE], rcx
+    jmp vrn_done
+vrn_global_append:
+    mov rdi, r12
+    mov rsi, r13
+    call sem_var_entry_new
+    mov [rax + VE_NAME_PTR], r12
+    mov [rax + VE_NAME_LEN], r13
+    mov [rax + VE_TOK], r14
+    mov rcx, [VRN_TYPE]
+    mov [rax + VE_TYPE], rcx
+vrn_done:
+    add rsp, 0x18
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_build_func_type: // rdi=RST 函数节点 -> rax=AN_TYPE_FUNC 类型描述节点
+{
+    alias BFT_RST = rsp
+    alias BFT_CHILD = rsp + 0x8
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x10
+    mov [BFT_RST], rdi
+    mov rdi, [BFT_RST]
+    call ast_ptr
+    mov r15, [rax + AN_DECL_FLAGS]
+    mov rcx, r15
+    shr rcx, 5
+    and ecx, AN_TYPE_CONV_MASK
+    mov rdx, r15
+    shr rdx, 2
+    and edx, 1
+    shl rdx, 2
+    or rcx, rdx
+    mov r15, rcx
+    mov rdi, AN_TYPE_FUNC
+    call ast_new_node
+    mov r12, rax
+    mov rdi, r12
+    call ast_ptr
+    mov [rax + AN_OP_ID], r15
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov r13, rax
+    mov rdi, r12
+    mov rsi, r13
+    call ast_append_child
+    mov rdi, [BFT_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [BFT_CHILD], rcx
+bft_loop:
+    mov rcx, [BFT_CHILD]
+    test rcx, rcx
+    je bft_done
+    mov rdi, rcx
+    call ast_ptr
+    mov r14, rax
+    mov rax, [r14 + AN_KIND]
+    cmp rax, AN_PARAMS
+    je bft_params
+    cmp rax, AN_RETURNTYPE
+    je bft_ret
+bft_next:
+    mov rdi, [BFT_CHILD]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [BFT_CHILD], rcx
+    jmp bft_loop
+bft_params:
+    mov rbx, [r14 + AN_FIRST]
+bft_param_loop:
+    test rbx, rbx
+    je bft_next
+    mov rdi, rbx
+    call ast_ptr
+    mov rdi, [rax + AN_FIRST]
+    call sem_resolve_type
+    mov rdi, r13
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, rbx
+    call ast_ptr
+    mov rbx, [rax + AN_NEXT]
+    jmp bft_param_loop
+bft_ret:
+    mov rdi, [r14 + AN_FIRST]
+    call sem_resolve_type
+    mov rdi, r12
+    mov rsi, rax
+    call ast_append_child
+    jmp bft_next
+bft_done:
+    mov rax, r12
+    add rsp, 0x10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_prepare_global_types: // rdi=RST 根节点
+{
+    alias PGT_ROOT = rsp
+    alias PGT_CHILD = rsp + 0x8
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x10
+    mov [PGT_ROOT], rdi
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [PGT_CHILD], rcx
+pgt_loop:
+    mov rcx, [PGT_CHILD]
+    test rcx, rcx
+    je pgt_done
+    mov rdi, rcx
+    call ast_ptr
+    mov r14, rax
+    mov rax, [r14 + AN_KIND]
+    cmp rax, AN_FUNC
+    je pgt_func
+    cmp rax, AN_LET
+    je pgt_let
+pgt_next:
+    mov rdi, [PGT_CHILD]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [PGT_CHILD], rcx
+    jmp pgt_loop
+pgt_func:
+    mov rdi, [PGT_CHILD]
+    call sem_build_func_type
+    mov r15, rax
+    mov rdi, [PGT_CHILD]
+    mov rsi, r15
+    call sem_check_main_sig
+    mov rdi, [PGT_CHILD]
+    mov rsi, r15
+    xor edx, edx
+    call sem_var_register_node
+    jmp pgt_next
+pgt_let:
+    mov rbx, [r14 + AN_FIRST]
+pgt_let_loop:
+    test rbx, rbx
+    je pgt_next
+    mov rdi, rbx
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_TYPE
+    je pgt_let_found
+    cmp qword [rax + AN_KIND], AN_TYPE_PTR
+    je pgt_let_found
+    cmp qword [rax + AN_KIND], AN_TYPE_REF
+    je pgt_let_found
+    cmp qword [rax + AN_KIND], AN_TYPE_FUNC
+    je pgt_let_found
+    cmp qword [rax + AN_KIND], AN_TYPE_ARRAY
+    je pgt_let_found
+    mov rdi, rbx
+    call ast_ptr
+    mov rbx, [rax + AN_NEXT]
+    jmp pgt_let_loop
+pgt_let_found:
+    mov rdi, rbx
+    call sem_resolve_type
+    mov rsi, rax
+    mov rdi, [PGT_CHILD]
+    xor edx, edx
+    call sem_var_register_node
+    jmp pgt_next
+pgt_done:
+    add rsp, 0x10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}

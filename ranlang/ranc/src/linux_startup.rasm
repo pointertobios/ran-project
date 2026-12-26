@@ -1,0 +1,59 @@
+// Linux ELF 启动代码：把初始栈上的 argc/argv 转成 ranlang 的 (usize, *str) 并调用 main，再用返回值退出进程
+
+    .extern main
+
+    .export _start
+_start:
+{
+    mov r12, rsp
+    mov rax, [r12]
+    mov rcx, rax
+    shl rcx, 4
+    sub rsp, rcx
+
+    mov rdi, rsp
+    lea rsi, [r12 + 8]
+    xor r8d, r8d
+    mov rcx, [r12]
+_start_arg_loop:
+    cmp r8, rcx
+    jae _start_arg_done
+    mov rdx, r8
+    shl rdx, 3
+    add rdx, rsi
+    mov r9, [rdx]
+    xor r10d, r10d
+_start_len_loop:
+    cmp byte [r9 + r10], 0
+    je _start_len_done
+    inc r10
+    jmp _start_len_loop
+_start_len_done:
+    mov rax, r8
+    shl rax, 4
+    add rax, rdi
+    mov qword [rax], r10
+    mov qword [rax + 8], r9
+    inc r8
+    jmp _start_arg_loop
+_start_arg_done:
+    mov rdi, [r12]
+    mov rsi, rsp
+    call main
+    mov edi, eax
+    mov rax, 60
+    syscall
+}
+
+    .export ranlang.panic
+ranlang.panic: // rdi=消息指针, rsi=消息长度
+{
+    mov rdx, rsi
+    mov rsi, rdi
+    mov eax, 1
+    mov edi, 2
+    syscall
+    mov eax, 60
+    mov edi, 1
+    syscall
+}

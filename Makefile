@@ -16,17 +16,17 @@ all:
     $(RMAKE) std
     $(RMAKE) rasm
     $(RMAKE) rld
-    $(RMAKE) texted
     $(RMAKE) rmake
     $(RMAKE) ranlang
+    $(RMAKE) texted
 
 install:
     $(RMAKE) std install
     $(RMAKE) rasm install
     $(RMAKE) rld install
-    $(RMAKE) texted install
     $(RMAKE) rmake install
     $(RMAKE) ranlang install
+    $(RMAKE) texted install
 
 test: install
     $(RMAKE) rld test

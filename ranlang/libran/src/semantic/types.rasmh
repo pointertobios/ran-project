@@ -1,0 +1,377 @@
+sem_apply_rst_mut: // rdi=源 RST Type 节点, rsi=目标描述节点
+{
+    alias SARM_SRC = rsp
+    alias SARM_DST = rsp + 0x8
+    sub rsp, 0x18
+    mov [SARM_SRC], rdi
+    mov [SARM_DST], rsi
+    mov rcx, rdi
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rcx, [rcx + AN_OP_ID]
+    mov r9, rcx
+    shr r9, 62
+    and r9d, 0x1
+    test r9d, r9d
+    jne sarm_dup_err
+    shr rcx, 63
+    test ecx, ecx
+    je sarm_done
+    mov rdi, [SARM_DST]
+    call sem_type_resolve_info
+    test rax, rax
+    je sarm_apply
+    test rdx, rdx
+    jne sarm_dup_err
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_REF
+    je sarm_ref_err
+sarm_apply:
+    mov rcx, [SARM_DST]
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rdx, [rcx + AN_OP_ID]
+    mov r9, 1
+    shl r9, 63
+    or rdx, r9
+    mov [rcx + AN_OP_ID], rdx
+    jmp sarm_done
+sarm_ref_err:
+    mov rdi, [SARM_SRC]
+    shl rdi, 6
+    add rdi, [AST_BUF + RB_PTR]
+    mov rdi, [rdi + AN_TOKIDX]
+    lea rsi, [rel sem_msg_ref_mut]
+    lea rdx, [rel sem_msg_ref_mut_end]
+    call die_tok
+sarm_dup_err:
+    mov rdi, [SARM_SRC]
+    shl rdi, 6
+    add rdi, [AST_BUF + RB_PTR]
+    mov rdi, [rdi + AN_TOKIDX]
+    lea rsi, [rel sem_msg_dup_mut]
+    lea rdx, [rel sem_msg_dup_mut_end]
+    call die_tok
+sarm_done:
+    add rsp, 0x18
+    ret
+}
+
+sem_resolve_type: // rdi=rst Type 节点索引 -> rax=语义 Type 节点索引
+{
+    alias SRF_RET = rsp
+    alias SRF_CUR = rsp + 0x8
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x18
+    mov r13, rdi
+    mov rdi, r13
+    call ast_ptr
+    mov r14, rax
+    mov r15, [r14 + AN_TOKIDX]
+    mov rax, [r14 + AN_KIND]
+    cmp rax, AN_TYPE_PTR
+    je sem_rt_wrap
+    cmp rax, AN_TYPE_REF
+    je sem_rt_wrap
+    cmp rax, AN_TYPE_ARRAY
+    je sem_rt_array
+    cmp rax, AN_TYPE_FUNC
+    je sem_rt_func
+    cmp rax, AN_TYPE
+    jne sem_rt_unknown
+    test r15, r15
+    je sem_rt_tuple
+    mov rdi, r13
+    call sem_node_name
+    xor r12d, r12d
+    xor r9d, r9d
+sem_rt_scan_path:
+    cmp r9, rdx
+    jae sem_rt_scanned
+    cmp byte [rax + r9], 0x3a
+    jne sem_rt_scan_next
+    mov r12d, 1
+    jmp sem_rt_scanned
+sem_rt_scan_next:
+    inc r9
+    jmp sem_rt_scan_path
+sem_rt_scanned:
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, rcx
+    call sem_path_canonical
+    mov rdi, rax
+    mov rsi, rdx
+    test r12, r12
+    jne sem_rt_find_root
+    call sem_find_type
+    jmp sem_rt_found
+sem_rt_find_root:
+    call sem_find_type_root
+sem_rt_found:
+    cmp rax, -1
+    je sem_rt_unknown
+    mov rbx, rax
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, rbx
+    mov rcx, [r11 + TE_KIND]
+    cmp rcx, TE_KIND_BUILTIN
+    je sem_rt_builtin
+    mov rcx, [r11 + TE_STATE]
+    cmp rcx, TE_STATE_RESOLVED
+    je sem_rt_alias_ready
+    mov rdi, rbx
+    call sem_resolve_alias_entry
+sem_rt_alias_ready:
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, rbx
+    mov r12, [r11 + TE_SEM]
+    mov rbx, r13
+    mov rdi, AN_TYPE_ALIAS
+    call ast_new_node
+    mov r13, rax
+    mov rdi, r13
+    call ast_ptr
+    mov r11, rax
+    mov [r11 + AN_TOKIDX], r15
+    mov [r11 + AN_OP_ID], r12
+    mov rdi, rbx
+    call ast_ptr
+    mov rcx, [rax + AN_TEXT_PTR]
+    mov [r11 + AN_TEXT_PTR], rcx
+    mov rcx, [rax + AN_TEXT_LEN]
+    mov [r11 + AN_TEXT_LEN], rcx
+    mov rdi, rbx
+    mov rsi, r13
+    call sem_apply_rst_mut
+    mov rax, r13
+    jmp sem_rt_done
+sem_rt_builtin:
+    mov rdi, rbx
+    mov rsi, [r14 + AN_TEXT_PTR]
+    mov rdx, [r14 + AN_TEXT_LEN]
+    mov rbx, r13
+    call sem_type_builtin_from_entry
+    mov r13, rax
+    mov rdi, r13
+    call ast_ptr
+    mov [rax + AN_TOKIDX], r15
+    mov rdi, rbx
+    mov rsi, r13
+    call sem_apply_rst_mut
+    mov rax, r13
+    jmp sem_rt_done
+sem_rt_tuple:
+    mov rdi, AN_TYPE
+    call ast_new_node
+    mov r12, rax
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, r13
+    call ast_ptr
+    mov r14, rax
+    mov r15, [r14 + AN_FIRST]
+    test r15, r15
+    je sem_rt_tuple_nodes
+    mov rdi, r15
+    call ast_ptr
+    mov r15, [rax + AN_FIRST]
+sem_rt_tuple_nodes:
+    test r15, r15
+    je sem_rt_tuple_done
+    mov rdi, r15
+    call sem_resolve_type
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, r15
+    call ast_ptr
+    mov r15, [rax + AN_NEXT]
+    jmp sem_rt_tuple_nodes
+sem_rt_tuple_done:
+    mov rdi, r12
+    mov rsi, rbx
+    call ast_append_child
+    mov rdi, r13
+    mov rsi, r12
+    call sem_apply_rst_mut
+    mov rax, r12
+    jmp sem_rt_done
+sem_rt_wrap:
+    mov rbx, r13
+    mov r12, [r14 + AN_KIND]
+    mov rdi, [r14 + AN_FIRST]
+    call sem_resolve_type
+    mov r13, rax
+    mov rdi, r12
+    call ast_new_node
+    mov r14, rax
+    mov rdi, r14
+    call ast_ptr
+    mov [rax + AN_TOKIDX], r15
+    mov rdi, rbx
+    mov rsi, r14
+    call sem_apply_rst_mut
+    mov rdi, r14
+    mov rsi, r13
+    call ast_append_child
+    mov rax, r14
+    jmp sem_rt_done
+sem_rt_array:
+    mov rdi, [r14 + AN_TEXT_PTR]
+    mov rsi, [r14 + AN_TEXT_LEN]
+    call sem_dot_index_parse
+    test rdx, rdx
+    je sem_rt_array_bad_len
+    mov rbx, rax
+    mov rdi, [r14 + AN_FIRST]
+    call sem_resolve_type
+    mov r12, rax
+    mov rdi, AN_TYPE_ARRAY
+    call ast_new_node
+    mov [SRF_RET], rax
+    mov rdi, rax
+    call ast_ptr
+    mov [rax + AN_TOKIDX], r15
+    mov rcx, rbx
+    shl rcx, 2
+    shr rcx, 2
+    mov [rax + AN_OP_ID], rcx
+    mov rcx, [r14 + AN_TEXT_PTR]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [r14 + AN_TEXT_LEN]
+    mov [rax + AN_TEXT_LEN], rcx
+    mov rdi, [SRF_RET]
+    mov rsi, r12
+    call ast_append_child
+    mov rdi, r13
+    mov rsi, [SRF_RET]
+    call sem_apply_rst_mut
+    mov rax, [SRF_RET]
+    jmp sem_rt_done
+sem_rt_array_bad_len:
+    mov rdi, r15
+    lea rsi, [rel sem_msg_array_len]
+    lea rdx, [rel sem_msg_array_len_end]
+    call die_tok
+sem_rt_func:
+    mov rdi, AN_TYPE_FUNC
+    call ast_new_node
+    mov r12, rax
+    mov rdi, r12
+    call ast_ptr
+    mov [rax + AN_TOKIDX], r15
+    mov rcx, [r14 + AN_OP_ID]
+    shl rcx, 61
+    shr rcx, 61
+    mov [rax + AN_OP_ID], rcx
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, r12
+    mov rsi, rbx
+    call ast_append_child
+    mov rdi, r13
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [SRF_RET], rdx
+    mov rdx, [rax + AN_FIRST]
+    mov [SRF_CUR], rdx
+sem_rt_func_param:
+    mov rcx, [SRF_CUR]
+    test rcx, rcx
+    je sem_rt_func_ret
+    mov rdi, rcx
+    call sem_resolve_type
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [SRF_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [SRF_CUR], rcx
+    jmp sem_rt_func_param
+sem_rt_func_ret:
+    mov rdi, [SRF_RET]
+    call sem_resolve_type
+    mov rdi, r12
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, r13
+    mov rsi, r12
+    call sem_apply_rst_mut
+    mov rax, r12
+    jmp sem_rt_done
+sem_rt_unknown:
+    mov rdi, r15
+    lea rsi, [rel sem_msg_unknown_type]
+    lea rdx, [rel sem_msg_unknown_type_end]
+    call die_tok
+sem_rt_done:
+    add rsp, 0x18
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_resolve_alias_entry: // rdi=类型条目偏移 -> rax=语义 Type 节点索引
+{
+    alias RA_OFF = rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x8
+    mov [RA_OFF], rdi
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, rdi
+    mov rcx, [r11 + TE_STATE]
+    cmp rcx, TE_STATE_RESOLVED
+    je sem_ra_resolved
+    cmp rcx, TE_STATE_RESOLVING
+    je sem_ra_cycle
+    mov qword [r11 + TE_STATE], TE_STATE_RESOLVING
+    mov r13, [r11 + TE_RST]
+    mov rdi, r13
+    call ast_ptr
+    mov r14, [rax + AN_FIRST]
+    mov rdi, r14
+    call sem_resolve_type
+    mov r12, rax
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, [RA_OFF]
+    mov [r11 + TE_SEM], r12
+    mov qword [r11 + TE_STATE], TE_STATE_RESOLVED
+    mov rax, r12
+    jmp sem_ra_done
+sem_ra_resolved:
+    mov rax, [r11 + TE_SEM]
+    jmp sem_ra_done
+sem_ra_cycle:
+    mov rdi, [r11 + TE_TOK]
+    lea rsi, [rel sem_msg_cycle]
+    lea rdx, [rel sem_msg_cycle_end]
+    call die_tok
+sem_ra_done:
+    add rsp, 0x8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}

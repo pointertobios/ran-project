@@ -1,0 +1,25 @@
+fn f() {}
+fn "ranlang" f_ran() {}
+fn "C" f_c() {}
+fn "stdcall" f_std() {}
+extern fn ::ext() -> ();
+extern fn "C" ::ext_c() -> ();
+extern fn "stdcall" ::ext_std() -> ();
+extern fn "ranlang" ::ext_ran() -> ();
+export fn exp() {}
+export fn "stdcall" exp_std() {}
+export fn "C" exp_c() {}
+export fn "ranlang" exp_ran() {}
+fn nested() { fn "C" inner() {} export fn nested_exp() {} }
+type FnC = fn "C"(i32) -> i32;
+type FnStd = fn "stdcall"(i32) -> i32;
+type FnRan = fn "ranlang"(i32) -> i32;
+type FnDef = fn(i32) -> i32;
+fn inc(x: i32) -> i32 { x }
+fn "C" inc_c(x: i32) -> i32 { x }
+fn use_c(g: fn "C"(i32) -> i32, x: i32) -> i32 { g(x) }
+fn main(args: (usize, *str)) -> i32 {
+    let a: fn "C"(i32) -> i32 = inc_c;
+    let b: FnC = inc_c;
+    use_c(inc_c, 1) + a(2) + b(3)
+}

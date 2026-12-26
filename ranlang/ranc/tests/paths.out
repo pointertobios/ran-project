@@ -1,0 +1,44 @@
+AST
+AstRoot
+  TypeAlias name=A
+    Type builtin=::i32
+  TypeAlias name=B
+    Type alias=p::super::A
+  Let extern name=::root::value
+    Type builtin=::i32
+  Let name=x
+    Type builtin=::i32
+    Expression identifier name=::root::value
+      Type builtin=::i32
+  FunctionDecl name=f
+    Params
+      Param name=a
+        Type alias=A
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Let name=y
+        Type alias=q::super::A
+        Expression .
+          Type builtin=i32
+          Expression identifier name=root
+            Type tuple
+              Types
+                Type builtin=i32
+                Type builtin=i32
+          Expression literal text="0"
+            Type builtin=usize
+  Let extern name=::root
+    Type tuple
+      Types
+        Type builtin=i32
+        Type builtin=i32
+  Let extern name=::mod::gv
+    Type builtin=u8
+  FunctionDecl extern conv=ranlang abi=C name=::mod::gf
+    Params
+      Param name=p
+        Type builtin=::u16
+    ReturnType
+      Type builtin=::u8

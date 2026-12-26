@@ -1,0 +1,516 @@
+// ranc 后端语句与块代码生成
+
+cg_emit_block_items: // rdi=AN_SCOPE/AN_BODY 节点, rsi=结果类型, rdx=结果槽 -> rax=是否有末尾表达式
+{
+    alias BI_NODE = rsp
+    alias BI_RTYPE = rsp + 0x8
+    alias BI_RDST = rsp + 0x10
+    alias BI_SAVE = rsp + 0x18
+    alias BI_CUR = rsp + 0x20
+    alias BI_TRAIL = rsp + 0x28
+    push rbx
+    push r12
+    sub rsp, 0x30
+    mov [BI_NODE], rdi
+    mov [BI_RTYPE], rsi
+    mov [BI_RDST], rdx
+    mov rax, [CG_VAR_BUF + RB_LEN]
+    mov [BI_SAVE], rax
+    mov qword [BI_TRAIL], 0
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [BI_CUR], rcx
+cg_bi_loop:
+    mov rcx, [BI_CUR]
+    test rcx, rcx
+    je cg_bi_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rbx, rax
+    mov rax, [rbx + AN_KIND]
+    cmp rax, AN_LET
+    je cg_bi_let
+    cmp rax, AN_STATEMENT
+    je cg_bi_stmt
+    cmp rax, AN_FUNC
+    je cg_bi_func
+    cmp rax, AN_TYPEALIAS
+    je cg_bi_next
+    cmp rax, AN_FOR
+    je cg_bi_for
+    cmp rax, AN_WHILE
+    je cg_bi_while
+    cmp rax, AN_BREAK
+    je cg_bi_break
+    cmp rax, AN_CONTINUE
+    je cg_bi_continue
+    cmp rax, AN_RETURN
+    je cg_bi_return
+    // 末尾表达式
+    mov rdi, [BI_CUR]
+    mov rsi, [BI_RTYPE]
+    mov rdx, [BI_RDST]
+    call cg_expr_into_slot
+    mov qword [BI_TRAIL], 1
+    jmp cg_bi_next
+cg_bi_let:
+    mov rdi, [BI_CUR]
+    call cg_emit_let
+    jmp cg_bi_next
+cg_bi_stmt:
+    mov rdi, [BI_CUR]
+    xor esi, esi
+    call cg_nth_child
+    test rax, rax
+    je cg_bi_next
+    mov rdi, rax
+    call cg_expr_raw
+    jmp cg_bi_next
+cg_bi_func:
+    mov rdi, [BI_CUR]
+    call cg_emit_nested_function
+    jmp cg_bi_next
+cg_bi_for:
+    mov rdi, [BI_CUR]
+    call cg_emit_for
+    jmp cg_bi_next
+cg_bi_while:
+    mov rdi, [BI_CUR]
+    call cg_emit_while
+    jmp cg_bi_next
+cg_bi_break:
+    mov rdi, 0
+    call cg_emit_loop_control
+    jmp cg_bi_next
+cg_bi_continue:
+    mov rdi, 1
+    call cg_emit_loop_control
+    jmp cg_bi_next
+cg_bi_return:
+    mov rdi, [BI_CUR]
+    call cg_emit_return_stmt
+cg_bi_next:
+    mov rdi, [BI_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [BI_CUR], rcx
+    jmp cg_bi_loop
+cg_bi_done:
+    mov rax, [BI_SAVE]
+    mov [CG_VAR_BUF + RB_LEN], rax
+    mov rax, [BI_TRAIL]
+    add rsp, 0x30
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_find_init_expr: // rdi=声明节点 -> rax=非类型子节点或 0
+{
+    alias FIE_NODE = rsp
+    alias FIE_CUR = rsp + 0x8
+    push rbx
+    sub rsp, 0x18
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [FIE_CUR], rcx
+cg_fie_loop:
+    mov rcx, [FIE_CUR]
+    test rcx, rcx
+    je cg_fie_none
+    mov rdi, rcx
+    call ast_ptr
+    mov rbx, rax
+    mov rdi, [rbx + AN_KIND]
+    call cg_is_type_kind
+    test eax, eax
+    jne cg_fie_next
+    mov rax, [FIE_CUR]
+    jmp cg_fie_done
+cg_fie_next:
+    mov rcx, [FIE_CUR]
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [FIE_CUR], rcx
+    jmp cg_fie_loop
+cg_fie_none:
+    xor eax, eax
+cg_fie_done:
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_emit_let: // rdi=let 声明节点
+{
+    alias EL_NODE = rsp
+    alias EL_PTR = rsp + 0x8
+    alias EL_LEN = rsp + 0x10
+    alias EL_TYPE = rsp + 0x18
+    alias EL_EXPR = rsp + 0x20
+    alias EL_SIZE = rsp + 0x28
+    alias EL_OFF = rsp + 0x30
+    alias EL_ST = rsp + 0x38
+    alias EL_RAW = rsp + 0x40
+    alias EL_CONV = rsp + 0x48
+    alias EL_KIND = rsp + 0x50
+    alias EL_SRCKIND = rsp + 0x58
+    alias EL_ADDR = rsp + 0x60
+    push rbx
+    sub rsp, 0x68
+    mov [EL_NODE], rdi
+    call cg_node_name
+    mov [EL_PTR], rax
+    mov [EL_LEN], rdx
+    mov rdi, [EL_NODE]
+    call cg_find_type_child
+    mov [EL_TYPE], rax
+    mov rdi, [EL_NODE]
+    call cg_find_init_expr
+    mov [EL_EXPR], rax
+    mov rax, [EL_NODE]
+    shl rax, 6
+    add rax, [AST_BUF + RB_PTR]
+    mov rcx, [rax + AN_DECL_FLAGS]
+    test rcx, AN_FLAG_EXTERN
+    je cg_el_local
+    mov rdi, [EL_PTR]
+    mov rsi, [EL_LEN]
+    mov rdx, CVK_GVAR
+    xor ecx, ecx
+    mov r8, [EL_TYPE]
+    call cg_var_add
+    jmp cg_let_done
+cg_el_local:
+    mov rax, [EL_TYPE]
+    test rax, rax
+    jne cg_el_have_type
+    mov rdi, [EL_EXPR]
+    call cg_expr_type
+    mov [EL_TYPE], rax
+cg_el_have_type:
+    mov rdi, [EL_TYPE]
+    call cg_type_size
+    mov [EL_SIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [EL_OFF], rax
+    cmp qword [EL_EXPR], 0
+    je cg_el_register
+    mov rdi, [EL_EXPR]
+    call cg_expr_type
+    mov [EL_ST], rax
+    mov rdi, [EL_TYPE]
+    call cg_type_kind
+    mov [EL_KIND], rax
+    mov rdi, [EL_ST]
+    call cg_type_kind
+    mov [EL_SRCKIND], rax
+    cmp qword [EL_KIND], AN_TYPE_REF
+    jne cg_el_normal
+    cmp qword [EL_SRCKIND], AN_TYPE_REF
+    je cg_el_normal
+    mov rdi, [EL_EXPR]
+    call cg_eval_value_addr
+    mov [EL_ADDR], rax
+    mov rdi, rax
+    mov rsi, [EL_OFF]
+    mov rdx, 8
+    call cg_emit_copy_slot_slot
+    jmp cg_el_register
+cg_el_normal:
+    mov rdi, [EL_EXPR]
+    call cg_expr_raw
+    mov [EL_RAW], rax
+    mov rdi, rax
+    mov rsi, [EL_ST]
+    mov rdx, [EL_TYPE]
+    call cg_convert_slot
+    mov [EL_CONV], rax
+    cmp qword [EL_SIZE], 0
+    je cg_el_register
+    mov rdi, [EL_CONV]
+    mov rsi, [EL_OFF]
+    mov rdx, [EL_TYPE]
+    call cg_emit_value_copy
+cg_el_register:
+    mov rdi, [EL_PTR]
+    mov rsi, [EL_LEN]
+    mov rdx, CVK_LOCAL
+    mov rcx, [EL_OFF]
+    mov r8, [EL_TYPE]
+    call cg_var_add
+cg_let_done:
+    add rsp, 0x68
+    pop rbx
+    ret
+}
+
+cg_emit_return_stmt: // rdi=return 节点
+{
+    alias RT_NODE = rsp
+    alias RT_EXPR = rsp + 0x8
+    alias RT_RAW = rsp + 0x10
+    alias RT_CONV = rsp + 0x18
+    alias RT_SIZE = rsp + 0x20
+    push rbx
+    sub rsp, 0x28
+    mov [RT_NODE], rdi
+    xor esi, esi
+    call cg_nth_child
+    mov [RT_EXPR], rax
+    test rax, rax
+    je cg_rt_jump
+    mov rdi, rax
+    call cg_expr_raw
+    mov [RT_RAW], rax
+    mov rdi, [RT_EXPR]
+    call cg_expr_type
+    mov rdi, [RT_RAW]
+    mov rsi, rax
+    mov rdx, [CG_RET_TYPE]
+    call cg_convert_slot
+    mov [RT_CONV], rax
+    mov rax, [CG_RET_SIZE]
+    mov [RT_SIZE], rax
+    cmp qword [RT_SIZE], 0
+    je cg_rt_jump
+    mov rdi, [RT_CONV]
+    mov rsi, [CG_RET_SLOT]
+    mov rdx, [CG_RET_TYPE]
+    call cg_emit_value_copy
+cg_rt_jump:
+    mov rdi, [CG_RET_LABEL]
+    call cg_emit_jmp_label
+    add rsp, 0x28
+    pop rbx
+    ret
+}
+
+cg_loop_push: // rdi=break 标签, rsi=continue 标签
+{
+    alias LP_BRK = rsp
+    alias LP_CONT = rsp + 0x8
+    alias LP_DEPTH = rsp + 0x10
+    push rbx
+    sub rsp, 0x18
+    mov [LP_BRK], rdi
+    mov [LP_CONT], rsi
+    mov rax, [CG_LOOP_DEPTH]
+    mov [LP_DEPTH], rax
+    inc qword [CG_LOOP_DEPTH]
+    mov rbx, 0x5820b8
+    mov rcx, rax
+    shl rcx, 3
+    add rbx, rcx
+    mov rdx, [LP_BRK]
+    mov [rbx], rdx
+    mov rbx, 0x5822b8
+    add rbx, rcx
+    mov rdx, [LP_CONT]
+    mov [rbx], rdx
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_loop_pop:
+    dec qword [CG_LOOP_DEPTH]
+    ret
+
+cg_emit_loop_control: // rdi=0 break / 1 continue
+{
+    alias LC_KIND = rsp
+    push rbx
+    sub rsp, 0x18
+    mov [LC_KIND], rdi
+    mov rax, [CG_LOOP_DEPTH]
+    test rax, rax
+    je cg_lc_done
+    dec rax
+    shl rax, 3
+    cmp qword [LC_KIND], 0
+    jne cg_lc_cont
+    mov rbx, 0x5820b8
+    jmp cg_lc_load
+cg_lc_cont:
+    mov rbx, 0x5822b8
+cg_lc_load:
+    add rbx, rax
+    mov rdi, [rbx]
+    call cg_emit_jmp_label
+cg_lc_done:
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_emit_for: // rdi=for 节点
+{
+    alias FO_NODE = rsp
+    alias FO_LET = rsp + 0x8
+    alias FO_COND = rsp + 0x10
+    alias FO_STEP = rsp + 0x18
+    alias FO_BODY = rsp + 0x20
+    alias FO_CUR = rsp + 0x28
+    alias FO_SAVE = rsp + 0x30
+    alias FO_CID = rsp + 0x38
+    alias FO_SID = rsp + 0x40
+    alias FO_EID = rsp + 0x48
+    alias FO_CSLOT = rsp + 0x50
+    push rbx
+    sub rsp, 0x58
+    mov [FO_NODE], rdi
+    mov qword [FO_LET], 0
+    mov qword [FO_COND], 0
+    mov qword [FO_STEP], 0
+    mov qword [FO_BODY], 0
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [FO_CUR], rcx
+cg_fo_scan:
+    mov rcx, [FO_CUR]
+    test rcx, rcx
+    je cg_fo_scanned
+    mov rdi, rcx
+    call ast_ptr
+    mov rbx, rax
+    mov rax, [rbx + AN_KIND]
+    cmp rax, AN_LET
+    je cg_fo_scan_let
+    cmp rax, AN_BODY
+    je cg_fo_scan_body
+    cmp qword [FO_COND], 0
+    jne cg_fo_scan_step
+    mov rcx, [FO_CUR]
+    mov [FO_COND], rcx
+    jmp cg_fo_scan_next
+cg_fo_scan_step:
+    mov rcx, [FO_CUR]
+    mov [FO_STEP], rcx
+    jmp cg_fo_scan_next
+cg_fo_scan_let:
+    mov rcx, [FO_CUR]
+    mov [FO_LET], rcx
+    jmp cg_fo_scan_next
+cg_fo_scan_body:
+    mov rcx, [FO_CUR]
+    mov [FO_BODY], rcx
+cg_fo_scan_next:
+    mov rdi, [FO_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [FO_CUR], rcx
+    jmp cg_fo_scan
+cg_fo_scanned:
+    mov rax, [CG_VAR_BUF + RB_LEN]
+    mov [FO_SAVE], rax
+    cmp qword [FO_LET], 0
+    je cg_fo_cond_lbl
+    mov rdi, [FO_LET]
+    call cg_emit_let
+cg_fo_cond_lbl:
+    call cg_new_label
+    mov [FO_CID], rax
+    call cg_new_label
+    mov [FO_SID], rax
+    call cg_new_label
+    mov [FO_EID], rax
+    mov rdi, [FO_EID]
+    mov rsi, [FO_SID]
+    call cg_loop_push
+    mov rdi, [FO_CID]
+    call cg_emit_label
+    mov rdi, [FO_COND]
+    call cg_eval_slot
+    mov [FO_CSLOT], rax
+    mov rdi, 0
+    mov rsi, rax
+    mov rdx, 1
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    lea rdi, [rel cg_expr_test_rax]
+    lea rsi, [rel cg_expr_test_rax_end]
+    call out_static
+    mov rdi, 0
+    mov rsi, [FO_EID]
+    call cg_emit_jcc_label
+    mov rdi, [FO_BODY]
+    xor esi, esi
+    xor edx, edx
+    call cg_emit_block_items
+    mov rdi, [FO_SID]
+    call cg_emit_label
+    cmp qword [FO_STEP], 0
+    je cg_fo_step_done
+    mov rdi, [FO_STEP]
+    call cg_expr_raw
+cg_fo_step_done:
+    mov rdi, [FO_CID]
+    call cg_emit_jmp_label
+    mov rdi, [FO_EID]
+    call cg_emit_label
+    call cg_loop_pop
+    mov rax, [FO_SAVE]
+    mov [CG_VAR_BUF + RB_LEN], rax
+    add rsp, 0x58
+    pop rbx
+    ret
+}
+
+cg_emit_while: // rdi=while 节点
+{
+    alias WH_NODE = rsp
+    alias WH_COND = rsp + 0x8
+    alias WH_BODY = rsp + 0x10
+    alias WH_CID = rsp + 0x18
+    alias WH_EID = rsp + 0x20
+    alias WH_CSLOT = rsp + 0x28
+    alias WH_CUR = rsp + 0x30
+    push rbx
+    sub rsp, 0x38
+    mov [WH_NODE], rdi
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [WH_COND], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [WH_BODY], rcx
+    call cg_new_label
+    mov [WH_CID], rax
+    call cg_new_label
+    mov [WH_EID], rax
+    mov rdi, [WH_EID]
+    mov rsi, [WH_CID]
+    call cg_loop_push
+    mov rdi, [WH_CID]
+    call cg_emit_label
+    mov rdi, [WH_COND]
+    call cg_eval_slot
+    mov [WH_CSLOT], rax
+    mov rdi, 0
+    mov rsi, rax
+    mov rdx, 1
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    lea rdi, [rel cg_expr_test_rax]
+    lea rsi, [rel cg_expr_test_rax_end]
+    call out_static
+    mov rdi, 0
+    mov rsi, [WH_EID]
+    call cg_emit_jcc_label
+    mov rdi, [WH_BODY]
+    xor esi, esi
+    xor edx, edx
+    call cg_emit_block_items
+    mov rdi, [WH_CID]
+    call cg_emit_jmp_label
+    mov rdi, [WH_EID]
+    call cg_emit_label
+    call cg_loop_pop
+    add rsp, 0x38
+    pop rbx
+    ret
+}

@@ -1,0 +1,16 @@
+type RM = &mut i32;
+
+fn f(x: mut i32, y: i32, r: &mut i32, ri: &i32, ar: RM) -> i32 {
+    let a: & = y;
+    let b: & = x;
+    b = 4;
+    let c: & = r;
+    c = 5;
+    let d: & = ri;
+    let e: & = 1;
+    let g: & = ar;
+    g = 6;
+    let h: i32 = a;
+    let k: i32 = c;
+    h + k
+}

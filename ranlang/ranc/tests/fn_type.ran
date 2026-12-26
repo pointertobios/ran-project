@@ -1,0 +1,32 @@
+type F = fn(i32) -> i32;
+type FF = fn(i32) -> fn(i32) -> i32;
+type P = *fn(i32) -> i32;
+
+fn inc(x: i32) -> i32 { x }
+fn curried(x: i32) -> fn(i32) -> i32 { inc }
+fn unit_fn() {}
+
+fn apply(g: fn(i32) -> i32, x: i32) -> i32 { g(x) }
+fn apply_alias(g: F, x: i32) -> i32 { g(x) }
+fn make() -> fn(i32) -> i32 { inc }
+fn call_ptr(p: *fn(i32) -> i32, x: i32) -> i32 { p(x) }
+fn call_ptr_alias(p: P, x: i32) -> i32 { p(x) }
+fn call_ref(r: &fn(i32) -> i32, x: i32) -> i32 { r(x) }
+fn call_mut(g: mut fn(i32) -> i32, x: i32) -> i32 { g(x) }
+fn take_unit(g: fn()) { g() }
+fn take_unit2(g: fn() -> ()) { g() }
+fn call_twice(g: FF, a: i32, b: i32) -> i32 { g(a)(b) }
+fn take_pair(p: (fn(i32) -> i32, i32), x: i32) -> i32 { p.0(x) }
+
+fn main(args: (usize, *str)) -> i32 {
+    let h: F = inc;
+    let h2: fn(i32) -> i32 = h;
+    let a = apply(inc, 1);
+    let b = apply_alias(h2, 2);
+    let c = make()(3);
+    let d = call_twice(curried, 1, 2);
+    let e = take_pair((inc, 0), 4);
+    take_unit(unit_fn);
+    take_unit2(unit_fn);
+    a + b + c + d + e
+}

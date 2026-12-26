@@ -1,0 +1,1032 @@
+// ranc 后端汇编文本输出辅助
+
+cg_out_hex64: // rdi=数值 -> 输出 "0x" 与 16 位小写十六进制
+{
+    alias OH_VALUE = rsp
+    alias OH_SHIFT = rsp + 0x8
+    push rbx
+    push r12
+    sub rsp, 0x10
+    mov [OH_VALUE], rdi
+    lea rdi, [rel cg_s_0x]
+    lea rsi, [rel cg_s_0x_end]
+    call out_static
+    mov qword [OH_SHIFT], 60
+cg_oh_loop:
+    mov rcx, [OH_SHIFT]
+    mov rax, [OH_VALUE]
+    shr rax, cl
+    and eax, 0xf
+    lea rdx, [rel cg_s_hex]
+    add rdx, rax
+    movzx edi, byte [rdx]
+    call out_byte
+    cmp qword [OH_SHIFT], 0
+    je cg_oh_done
+    sub qword [OH_SHIFT], 4
+    jmp cg_oh_loop
+cg_oh_done:
+    add rsp, 0x10
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_patch_hex64: // rdi=输出缓冲偏移, rsi=数值 -> 原地写入 16 位小写十六进制
+{
+    alias PH_PTR = rsp
+    alias PH_VALUE = rsp + 0x8
+    alias PH_I = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov rax, [OUT_BUF + RB_PTR]
+    add rax, rdi
+    mov [PH_PTR], rax
+    mov [PH_VALUE], rsi
+    xor ebx, ebx
+cg_ph_loop:
+    cmp rbx, 16
+    jae cg_ph_done
+    mov rax, rbx
+    shl rax, 2
+    mov rcx, 60
+    sub rcx, rax
+    mov rax, [PH_VALUE]
+    shr rax, cl
+    and eax, 0xf
+    lea rdx, [rel cg_s_hex]
+    add rdx, rax
+    movzx r12d, byte [rdx]
+    mov rax, [PH_PTR]
+    mov byte [rax + rbx], r12b
+    inc rbx
+    jmp cg_ph_loop
+cg_ph_done:
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_emit_indent:
+    lea rdi, [rel cg_s_4sp]
+    lea rsi, [rel cg_s_4sp_end]
+    jmp out_static
+
+cg_emit_nl:
+    lea rdi, [rel cg_s_nl]
+    lea rsi, [rel cg_s_nl_end]
+    jmp out_static
+
+cg_out_reg64: // rdi=寄存器编号
+{
+    push rbx
+    mov rbx, rdi
+    cmp rbx, 0
+    je cg_r64_rax
+    cmp rbx, 1
+    je cg_r64_rcx
+    cmp rbx, 2
+    je cg_r64_rdx
+    cmp rbx, 3
+    je cg_r64_rsi
+    cmp rbx, 4
+    je cg_r64_rdi
+    cmp rbx, 5
+    je cg_r64_r8
+    cmp rbx, 6
+    je cg_r64_r9
+    cmp rbx, 7
+    je cg_r64_r10
+    lea rdi, [rel cg_s_r11]
+    lea rsi, [rel cg_s_r11_end]
+    jmp cg_r64_done
+cg_r64_rax:
+    lea rdi, [rel cg_s_rax]
+    lea rsi, [rel cg_s_rax_end]
+    jmp cg_r64_done
+cg_r64_rcx:
+    lea rdi, [rel cg_s_rcx]
+    lea rsi, [rel cg_s_rcx_end]
+    jmp cg_r64_done
+cg_r64_rdx:
+    lea rdi, [rel cg_s_rdx]
+    lea rsi, [rel cg_s_rdx_end]
+    jmp cg_r64_done
+cg_r64_rsi:
+    lea rdi, [rel cg_s_rsi]
+    lea rsi, [rel cg_s_rsi_end]
+    jmp cg_r64_done
+cg_r64_rdi:
+    lea rdi, [rel cg_s_rdi]
+    lea rsi, [rel cg_s_rdi_end]
+    jmp cg_r64_done
+cg_r64_r8:
+    lea rdi, [rel cg_s_r8]
+    lea rsi, [rel cg_s_r8_end]
+    jmp cg_r64_done
+cg_r64_r9:
+    lea rdi, [rel cg_s_r9]
+    lea rsi, [rel cg_s_r9_end]
+    jmp cg_r64_done
+cg_r64_r10:
+    lea rdi, [rel cg_s_r10]
+    lea rsi, [rel cg_s_r10_end]
+cg_r64_done:
+    call out_static
+    pop rbx
+    ret
+}
+
+cg_out_reg32: // rdi=寄存器编号
+{
+    push rbx
+    mov rbx, rdi
+    cmp rbx, 0
+    je cg_r32_rax
+    cmp rbx, 1
+    je cg_r32_rcx
+    cmp rbx, 2
+    je cg_r32_rdx
+    cmp rbx, 3
+    je cg_r32_rsi
+    cmp rbx, 4
+    je cg_r32_rdi
+    cmp rbx, 5
+    je cg_r32_r8
+    cmp rbx, 6
+    je cg_r32_r9
+    cmp rbx, 7
+    je cg_r32_r10
+    lea rdi, [rel cg_s_r11d]
+    lea rsi, [rel cg_s_r11d_end]
+    jmp cg_r32_done
+cg_r32_rax:
+    lea rdi, [rel cg_s_eax]
+    lea rsi, [rel cg_s_eax_end]
+    jmp cg_r32_done
+cg_r32_rcx:
+    lea rdi, [rel cg_s_ecx]
+    lea rsi, [rel cg_s_ecx_end]
+    jmp cg_r32_done
+cg_r32_rdx:
+    lea rdi, [rel cg_s_edx]
+    lea rsi, [rel cg_s_edx_end]
+    jmp cg_r32_done
+cg_r32_rsi:
+    lea rdi, [rel cg_s_esi]
+    lea rsi, [rel cg_s_esi_end]
+    jmp cg_r32_done
+cg_r32_rdi:
+    lea rdi, [rel cg_s_edi]
+    lea rsi, [rel cg_s_edi_end]
+    jmp cg_r32_done
+cg_r32_r8:
+    lea rdi, [rel cg_s_r8d]
+    lea rsi, [rel cg_s_r8d_end]
+    jmp cg_r32_done
+cg_r32_r9:
+    lea rdi, [rel cg_s_r9d]
+    lea rsi, [rel cg_s_r9d_end]
+    jmp cg_r32_done
+cg_r32_r10:
+    lea rdi, [rel cg_s_r10d]
+    lea rsi, [rel cg_s_r10d_end]
+cg_r32_done:
+    call out_static
+    pop rbx
+    ret
+}
+
+cg_out_reg16: // rdi=寄存器编号
+{
+    push rbx
+    mov rbx, rdi
+    cmp rbx, 0
+    je cg_r16_rax
+    cmp rbx, 1
+    je cg_r16_rcx
+    cmp rbx, 2
+    je cg_r16_rdx
+    cmp rbx, 3
+    je cg_r16_rsi
+    cmp rbx, 4
+    je cg_r16_rdi
+    cmp rbx, 5
+    je cg_r16_r8
+    cmp rbx, 6
+    je cg_r16_r9
+    cmp rbx, 7
+    je cg_r16_r10
+    lea rdi, [rel cg_s_r11w]
+    lea rsi, [rel cg_s_r11w_end]
+    jmp cg_r16_done
+cg_r16_rax:
+    lea rdi, [rel cg_s_ax]
+    lea rsi, [rel cg_s_ax_end]
+    jmp cg_r16_done
+cg_r16_rcx:
+    lea rdi, [rel cg_s_cx]
+    lea rsi, [rel cg_s_cx_end]
+    jmp cg_r16_done
+cg_r16_rdx:
+    lea rdi, [rel cg_s_dx]
+    lea rsi, [rel cg_s_dx_end]
+    jmp cg_r16_done
+cg_r16_rsi:
+    lea rdi, [rel cg_s_si]
+    lea rsi, [rel cg_s_si_end]
+    jmp cg_r16_done
+cg_r16_rdi:
+    lea rdi, [rel cg_s_di]
+    lea rsi, [rel cg_s_di_end]
+    jmp cg_r16_done
+cg_r16_r8:
+    lea rdi, [rel cg_s_r8w]
+    lea rsi, [rel cg_s_r8w_end]
+    jmp cg_r16_done
+cg_r16_r9:
+    lea rdi, [rel cg_s_r9w]
+    lea rsi, [rel cg_s_r9w_end]
+    jmp cg_r16_done
+cg_r16_r10:
+    lea rdi, [rel cg_s_r10w]
+    lea rsi, [rel cg_s_r10w_end]
+cg_r16_done:
+    call out_static
+    pop rbx
+    ret
+}
+
+cg_out_reg8: // rdi=寄存器编号
+{
+    push rbx
+    mov rbx, rdi
+    cmp rbx, 0
+    je cg_r8_rax
+    cmp rbx, 1
+    je cg_r8_rcx
+    cmp rbx, 2
+    je cg_r8_rdx
+    cmp rbx, 3
+    je cg_r8_rsi
+    cmp rbx, 4
+    je cg_r8_rdi
+    cmp rbx, 5
+    je cg_r8_r8
+    cmp rbx, 6
+    je cg_r8_r9
+    cmp rbx, 7
+    je cg_r8_r10
+    lea rdi, [rel cg_s_r11b]
+    lea rsi, [rel cg_s_r11b_end]
+    jmp cg_r8_done
+cg_r8_rax:
+    lea rdi, [rel cg_s_al]
+    lea rsi, [rel cg_s_al_end]
+    jmp cg_r8_done
+cg_r8_rcx:
+    lea rdi, [rel cg_s_cl]
+    lea rsi, [rel cg_s_cl_end]
+    jmp cg_r8_done
+cg_r8_rdx:
+    lea rdi, [rel cg_s_dl]
+    lea rsi, [rel cg_s_dl_end]
+    jmp cg_r8_done
+cg_r8_rsi:
+    lea rdi, [rel cg_s_sil]
+    lea rsi, [rel cg_s_sil_end]
+    jmp cg_r8_done
+cg_r8_rdi:
+    lea rdi, [rel cg_s_dil]
+    lea rsi, [rel cg_s_dil_end]
+    jmp cg_r8_done
+cg_r8_r8:
+    lea rdi, [rel cg_s_r8b]
+    lea rsi, [rel cg_s_r8b_end]
+    jmp cg_r8_done
+cg_r8_r9:
+    lea rdi, [rel cg_s_r9b]
+    lea rsi, [rel cg_s_r9b_end]
+    jmp cg_r8_done
+cg_r8_r10:
+    lea rdi, [rel cg_s_r10b]
+    lea rsi, [rel cg_s_r10b_end]
+cg_r8_done:
+    call out_static
+    pop rbx
+    ret
+}
+
+cg_new_label: // -> rax=新标签编号
+    mov rax, [CG_LABEL_SEQ]
+    mov rcx, rax
+    inc rcx
+    mov [CG_LABEL_SEQ], rcx
+    ret
+
+cg_emit_label_name: // rdi=标签编号 -> 输出 Lcg<编号>
+{
+    alias LN_ID = rsp
+    sub rsp, 0x8
+    mov [LN_ID], rdi
+    lea rdi, [rel cg_s_Lcg]
+    lea rsi, [rel cg_s_Lcg_end]
+    call out_static
+    mov rdi, [LN_ID]
+    call out_dec
+    add rsp, 0x8
+    ret
+}
+
+cg_emit_label: // rdi=标签编号 -> 输出标签定义行
+{
+    alias EL_ID = rsp
+    sub rsp, 0x8
+    mov [EL_ID], rdi
+    mov rdi, [EL_ID]
+    call cg_emit_label_name
+    lea rdi, [rel cg_s_colon_nl]
+    lea rsi, [rel cg_s_colon_nl_end]
+    call out_static
+    add rsp, 0x8
+    ret
+}
+
+cg_emit_jmp_label: // rdi=标签编号
+{
+    alias JL_ID = rsp
+    sub rsp, 0x8
+    mov [JL_ID], rdi
+    lea rdi, [rel cg_s_jmp]
+    lea rsi, [rel cg_s_jmp_end]
+    call out_static
+    mov rdi, [JL_ID]
+    call cg_emit_label_name
+    call cg_emit_nl
+    add rsp, 0x8
+    ret
+}
+
+cg_emit_jcc_label: // rdi=条件码编号(0 je,1 jne,2 jl,3 jle,4 jg,5 jge,6 jb,7 jbe,8 ja,9 jae), rsi=标签编号
+{
+    alias JC_ID = rsp
+    sub rsp, 0x18
+    mov [JC_ID], rsi
+    cmp rdi, 0
+    je cg_jc_je
+    cmp rdi, 1
+    je cg_jc_jne
+    cmp rdi, 2
+    je cg_jc_jl
+    cmp rdi, 3
+    je cg_jc_jle
+    cmp rdi, 4
+    je cg_jc_jg
+    cmp rdi, 5
+    je cg_jc_jge
+    cmp rdi, 6
+    je cg_jc_jb
+    cmp rdi, 7
+    je cg_jc_jbe
+    cmp rdi, 8
+    je cg_jc_ja
+    lea rdi, [rel cg_s_jae]
+    lea rsi, [rel cg_s_jae_end]
+    jmp cg_jc_out
+cg_jc_je:
+    lea rdi, [rel cg_s_je]
+    lea rsi, [rel cg_s_je_end]
+    jmp cg_jc_out
+cg_jc_jne:
+    lea rdi, [rel cg_s_jne]
+    lea rsi, [rel cg_s_jne_end]
+    jmp cg_jc_out
+cg_jc_jl:
+    lea rdi, [rel cg_s_jl]
+    lea rsi, [rel cg_s_jl_end]
+    jmp cg_jc_out
+cg_jc_jle:
+    lea rdi, [rel cg_s_jle]
+    lea rsi, [rel cg_s_jle_end]
+    jmp cg_jc_out
+cg_jc_jg:
+    lea rdi, [rel cg_s_jg]
+    lea rsi, [rel cg_s_jg_end]
+    jmp cg_jc_out
+cg_jc_jge:
+    lea rdi, [rel cg_s_jge]
+    lea rsi, [rel cg_s_jge_end]
+    jmp cg_jc_out
+cg_jc_jb:
+    lea rdi, [rel cg_s_jb]
+    lea rsi, [rel cg_s_jb_end]
+    jmp cg_jc_out
+cg_jc_jbe:
+    lea rdi, [rel cg_s_jbe]
+    lea rsi, [rel cg_s_jbe_end]
+    jmp cg_jc_out
+cg_jc_ja:
+    lea rdi, [rel cg_s_ja]
+    lea rsi, [rel cg_s_ja_end]
+cg_jc_out:
+    call out_static
+    mov rdi, [JC_ID]
+    call cg_emit_label_name
+    call cg_emit_nl
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_lea_r11_off: // rdi=正值偏移 -> "    lea r11, [rbp - <off>]\n"
+{
+    alias LO_OFF = rsp
+    sub rsp, 0x8
+    mov [LO_OFF], rdi
+    lea rdi, [rel cg_s_lea_r11_rbp]
+    lea rsi, [rel cg_s_lea_r11_rbp_end]
+    call out_static
+    mov rdi, [LO_OFF]
+    call out_dec
+    lea rdi, [rel cg_s_rbrack_nl]
+    lea rsi, [rel cg_s_rbrack_nl_end]
+    call out_static
+    add rsp, 0x8
+    ret
+}
+
+cg_emit_add_r11_imm: // rdi=偏移（非负）
+{
+    alias AI_VAL = rsp
+    sub rsp, 0x8
+    mov [AI_VAL], rdi
+    cmp qword [AI_VAL], 0
+    je cg_ai_done
+    lea rdi, [rel cg_s_add_r11]
+    lea rsi, [rel cg_s_add_r11_end]
+    call out_static
+    mov rdi, [AI_VAL]
+    call out_dec
+    call cg_emit_nl
+cg_ai_done:
+    add rsp, 0x8
+    ret
+}
+
+cg_emit_mov_reg_imm: // rdi=寄存器编号, rsi=立即数 -> "    mov <reg64>, 0x...\n"
+{
+    alias MI_REG = rsp
+    alias MI_VAL = rsp + 0x8
+    sub rsp, 0x18
+    mov [MI_REG], rdi
+    mov [MI_VAL], rsi
+    lea rdi, [rel cg_s_mov]
+    lea rsi, [rel cg_s_mov_end]
+    call out_static
+    mov rdi, [MI_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_s_comma]
+    lea rsi, [rel cg_s_comma_end]
+    call out_static
+    mov rdi, [MI_VAL]
+    call cg_out_hex64
+    call cg_emit_nl
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_lea_reg_sym: // rdi=寄存器编号, rsi=符号名指针, rdx=长度
+{
+    alias LS_REG = rsp
+    alias LS_PTR = rsp + 0x8
+    alias LS_LEN = rsp + 0x10
+    sub rsp, 0x18
+    mov [LS_REG], rdi
+    mov [LS_PTR], rsi
+    mov [LS_LEN], rdx
+    lea rdi, [rel cg_s_lea]
+    lea rsi, [rel cg_s_lea_end]
+    call out_static
+    mov rdi, [LS_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_s_rel]
+    lea rsi, [rel cg_s_rel_end]
+    call out_static
+    mov rdi, [LS_PTR]
+    mov rsi, [LS_LEN]
+    call cg_emit_sym
+    lea rdi, [rel cg_s_rbrack_nl]
+    lea rsi, [rel cg_s_rbrack_nl_end]
+    call out_static
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_sym: // rdi=名称指针, rsi=长度 -> 规范化符号名：:: 替换为 . 并去掉开头 .
+{
+    alias SY_PTR = rsp
+    alias SY_LEN = rsp + 0x8
+    alias SY_I = rsp + 0x10
+    alias SY_OUT = rsp + 0x18
+    push rbx
+    push r12
+    sub rsp, 0x20
+    mov [SY_PTR], rdi
+    mov [SY_LEN], rsi
+    mov qword [SY_I], 0
+    mov qword [SY_OUT], 0
+cg_sym_loop:
+    mov rcx, [SY_I]
+    cmp rcx, [SY_LEN]
+    jae cg_sym_done
+    mov rax, [SY_PTR]
+    add rax, rcx
+    movzx ebx, byte [rax]
+    cmp ebx, 0x3a
+    jne cg_sym_byte
+    mov rdx, [SY_I]
+    inc rdx
+    cmp rdx, [SY_LEN]
+    jae cg_sym_byte
+    cmp byte [rax + 0x1], 0x3a
+    jne cg_sym_byte
+    add qword [SY_I], 2
+    cmp qword [SY_OUT], 0
+    je cg_sym_loop
+    mov edi, 0x2e
+    call out_byte
+    inc qword [SY_OUT]
+    jmp cg_sym_loop
+cg_sym_byte:
+    mov edi, ebx
+    call out_byte
+    inc qword [SY_OUT]
+    inc qword [SY_I]
+    jmp cg_sym_loop
+cg_sym_done:
+    add rsp, 0x20
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_load_reg_r11: // rdi=寄存器编号, rsi=大小, rdx=是否有符号 -> 从 [r11] 加载到寄存器（扩展到 64 位）
+{
+    alias LR_REG = rsp
+    alias LR_SIZE = rsp + 0x8
+    alias LR_SIGN = rsp + 0x10
+    push rbx
+    sub rsp, 0x18
+    mov [LR_REG], rdi
+    mov [LR_SIZE], rsi
+    mov [LR_SIGN], rdx
+    cmp qword [LR_SIZE], 8
+    je cg_lr_8
+    cmp qword [LR_SIZE], 4
+    je cg_lr_4
+    cmp qword [LR_SIZE], 2
+    je cg_lr_2
+    cmp qword [LR_SIGN], 0
+    je cg_lr_1u
+    lea rdi, [rel cg_s_movsx]
+    lea rsi, [rel cg_s_movsx_end]
+    call out_static
+    mov rdi, [LR_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_s_comma_byte_r11]
+    lea rsi, [rel cg_s_comma_byte_r11_end]
+    jmp cg_lr_done
+cg_lr_1u:
+    lea rdi, [rel cg_s_movzx]
+    lea rsi, [rel cg_s_movzx_end]
+    call out_static
+    mov rdi, [LR_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_s_comma_byte_r11]
+    lea rsi, [rel cg_s_comma_byte_r11_end]
+    jmp cg_lr_done
+cg_lr_2:
+    cmp qword [LR_SIGN], 0
+    je cg_lr_2u
+    lea rdi, [rel cg_s_movsx]
+    lea rsi, [rel cg_s_movsx_end]
+    call out_static
+    mov rdi, [LR_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_s_comma_word_r11]
+    lea rsi, [rel cg_s_comma_word_r11_end]
+    jmp cg_lr_done
+cg_lr_2u:
+    lea rdi, [rel cg_s_movzx]
+    lea rsi, [rel cg_s_movzx_end]
+    call out_static
+    mov rdi, [LR_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_s_comma_word_r11]
+    lea rsi, [rel cg_s_comma_word_r11_end]
+    jmp cg_lr_done
+cg_lr_4:
+    cmp qword [LR_SIGN], 0
+    je cg_lr_4u
+    lea rdi, [rel cg_s_movsxd]
+    lea rsi, [rel cg_s_movsxd_end]
+    call out_static
+    mov rdi, [LR_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_s_comma_dword_r11]
+    lea rsi, [rel cg_s_comma_dword_r11_end]
+    jmp cg_lr_done
+cg_lr_4u:
+    lea rdi, [rel cg_s_mov]
+    lea rsi, [rel cg_s_mov_end]
+    call out_static
+    mov rdi, [LR_REG]
+    call cg_out_reg32
+    lea rdi, [rel cg_s_comma_dword_r11]
+    lea rsi, [rel cg_s_comma_dword_r11_end]
+    jmp cg_lr_done
+cg_lr_8:
+    lea rdi, [rel cg_s_mov]
+    lea rsi, [rel cg_s_mov_end]
+    call out_static
+    mov rdi, [LR_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_s_comma_qword_r11]
+    lea rsi, [rel cg_s_comma_qword_r11_end]
+cg_lr_done:
+    call out_static
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_store_reg_r11: // rdi=寄存器编号, rsi=大小 -> 把寄存器低 size 字节写入 [r11]
+{
+    alias SR_REG = rsp
+    alias SR_SIZE = rsp + 0x8
+    push rbx
+    sub rsp, 0x18
+    mov [SR_REG], rdi
+    mov [SR_SIZE], rsi
+    lea rdi, [rel cg_s_mov]
+    lea rsi, [rel cg_s_mov_end]
+    call out_static
+    cmp qword [SR_SIZE], 8
+    je cg_sr_8
+    cmp qword [SR_SIZE], 4
+    je cg_sr_4
+    cmp qword [SR_SIZE], 2
+    je cg_sr_2
+    lea rdi, [rel cg_s_byte_r11]
+    lea rsi, [rel cg_s_byte_r11_end]
+    call out_static
+    mov rdi, [SR_REG]
+    call cg_out_reg8
+    jmp cg_sr_done
+cg_sr_2:
+    lea rdi, [rel cg_s_word_r11]
+    lea rsi, [rel cg_s_word_r11_end]
+    call out_static
+    mov rdi, [SR_REG]
+    call cg_out_reg16
+    jmp cg_sr_done
+cg_sr_4:
+    lea rdi, [rel cg_s_dword_r11]
+    lea rsi, [rel cg_s_dword_r11_end]
+    call out_static
+    mov rdi, [SR_REG]
+    call cg_out_reg32
+    jmp cg_sr_done
+cg_sr_8:
+    lea rdi, [rel cg_s_qword_r11]
+    lea rsi, [rel cg_s_qword_r11_end]
+    call out_static
+    mov rdi, [SR_REG]
+    call cg_out_reg64
+cg_sr_done:
+    call cg_emit_nl
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_emit_load_reg_off: // rdi=寄存器编号, rsi=偏移(正值), rdx=大小, rcx=有符号
+{
+    alias LO2_REG = rsp
+    alias LO2_OFF = rsp + 0x8
+    alias LO2_SIZE = rsp + 0x10
+    alias LO2_SIGN = rsp + 0x18
+    sub rsp, 0x20
+    mov [LO2_REG], rdi
+    mov [LO2_OFF], rsi
+    mov [LO2_SIZE], rdx
+    mov [LO2_SIGN], rcx
+    mov rdi, [LO2_OFF]
+    call cg_emit_lea_r11_off
+    mov rdi, [LO2_REG]
+    mov rsi, [LO2_SIZE]
+    mov rdx, [LO2_SIGN]
+    call cg_load_reg_r11
+    call cg_emit_nl
+    add rsp, 0x20
+    ret
+}
+
+cg_emit_store_reg_off: // rdi=寄存器编号, rsi=偏移(正值), rdx=大小
+{
+    alias SO2_REG = rsp
+    alias SO2_OFF = rsp + 0x8
+    alias SO2_SIZE = rsp + 0x10
+    sub rsp, 0x18
+    mov [SO2_REG], rdi
+    mov [SO2_OFF], rsi
+    mov [SO2_SIZE], rdx
+    mov rdi, [SO2_OFF]
+    call cg_emit_lea_r11_off
+    mov rdi, [SO2_REG]
+    mov rsi, [SO2_SIZE]
+    call cg_store_reg_r11
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_push_rax: // 直接压栈 rax
+    lea rdi, [rel cg_s_push_rax]
+    lea rsi, [rel cg_s_push_rax_end]
+    jmp out_static
+
+cg_emit_pop_reg: // rdi=寄存器编号
+{
+    alias PR_REG = rsp
+    sub rsp, 0x8
+    mov [PR_REG], rdi
+    lea rdi, [rel cg_s_pop]
+    lea rsi, [rel cg_s_pop_end]
+    call out_static
+    mov rdi, [PR_REG]
+    call cg_out_reg64
+    call cg_emit_nl
+    add rsp, 0x8
+    ret
+}
+
+cg_emit_mov_reg_reg: // rdi=目标寄存器编号, rsi=源寄存器编号
+{
+    alias MR_DST = rsp
+    alias MR_SRC = rsp + 0x8
+    sub rsp, 0x18
+    mov [MR_DST], rdi
+    mov [MR_SRC], rsi
+    lea rdi, [rel cg_s_mov]
+    lea rsi, [rel cg_s_mov_end]
+    call out_static
+    mov rdi, [MR_DST]
+    call cg_out_reg64
+    lea rdi, [rel cg_s_comma]
+    lea rsi, [rel cg_s_comma_end]
+    call out_static
+    mov rdi, [MR_SRC]
+    call cg_out_reg64
+    call cg_emit_nl
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_mov_reg_r11: // rdi=目标寄存器编号 -> mov reg, [r11]
+{
+    alias MRR_REG = rsp
+    sub rsp, 0x8
+    mov [MRR_REG], rdi
+    lea rdi, [rel cg_s_mov]
+    lea rsi, [rel cg_s_mov_end]
+    call out_static
+    mov rdi, [MRR_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_s_comma_qword_r11]
+    lea rsi, [rel cg_s_comma_qword_r11_end]
+    call out_static
+    call cg_emit_nl
+    add rsp, 0x8
+    ret
+}
+
+
+cg_s_0x:
+    .str "0x"
+cg_s_0x_end:
+cg_s_hex:
+    .str "0123456789abcdef"
+cg_s_4sp:
+    .str "    "
+cg_s_4sp_end:
+cg_s_nl:
+    .str "\n"
+cg_s_nl_end:
+cg_s_rax:
+    .str "rax"
+cg_s_rax_end:
+cg_s_rcx:
+    .str "rcx"
+cg_s_rcx_end:
+cg_s_rdx:
+    .str "rdx"
+cg_s_rdx_end:
+cg_s_rsi:
+    .str "rsi"
+cg_s_rsi_end:
+cg_s_rdi:
+    .str "rdi"
+cg_s_rdi_end:
+cg_s_r8:
+    .str "r8"
+cg_s_r8_end:
+cg_s_r9:
+    .str "r9"
+cg_s_r9_end:
+cg_s_r10:
+    .str "r10"
+cg_s_r10_end:
+cg_s_r11:
+    .str "r11"
+cg_s_r11_end:
+cg_s_eax:
+    .str "eax"
+cg_s_eax_end:
+cg_s_ecx:
+    .str "ecx"
+cg_s_ecx_end:
+cg_s_edx:
+    .str "edx"
+cg_s_edx_end:
+cg_s_esi:
+    .str "esi"
+cg_s_esi_end:
+cg_s_edi:
+    .str "edi"
+cg_s_edi_end:
+cg_s_r8d:
+    .str "r8d"
+cg_s_r8d_end:
+cg_s_r9d:
+    .str "r9d"
+cg_s_r9d_end:
+cg_s_r10d:
+    .str "r10d"
+cg_s_r10d_end:
+cg_s_r11d:
+    .str "r11d"
+cg_s_r11d_end:
+cg_s_ax:
+    .str "ax"
+cg_s_ax_end:
+cg_s_cx:
+    .str "cx"
+cg_s_cx_end:
+cg_s_dx:
+    .str "dx"
+cg_s_dx_end:
+cg_s_si:
+    .str "si"
+cg_s_si_end:
+cg_s_di:
+    .str "di"
+cg_s_di_end:
+cg_s_r8w:
+    .str "r8w"
+cg_s_r8w_end:
+cg_s_r9w:
+    .str "r9w"
+cg_s_r9w_end:
+cg_s_r10w:
+    .str "r10w"
+cg_s_r10w_end:
+cg_s_r11w:
+    .str "r11w"
+cg_s_r11w_end:
+cg_s_al:
+    .str "al"
+cg_s_al_end:
+cg_s_cl:
+    .str "cl"
+cg_s_cl_end:
+cg_s_dl:
+    .str "dl"
+cg_s_dl_end:
+cg_s_sil:
+    .str "sil"
+cg_s_sil_end:
+cg_s_dil:
+    .str "dil"
+cg_s_dil_end:
+cg_s_r8b:
+    .str "r8b"
+cg_s_r8b_end:
+cg_s_r9b:
+    .str "r9b"
+cg_s_r9b_end:
+cg_s_r10b:
+    .str "r10b"
+cg_s_r10b_end:
+cg_s_r11b:
+    .str "r11b"
+cg_s_r11b_end:
+cg_s_Lcg:
+    .str "Lcg"
+cg_s_Lcg_end:
+cg_s_colon_nl:
+    .str ":\n"
+cg_s_colon_nl_end:
+cg_s_jmp:
+    .str "    jmp "
+cg_s_jmp_end:
+cg_s_je:
+    .str "    je "
+cg_s_je_end:
+cg_s_jne:
+    .str "    jne "
+cg_s_jne_end:
+cg_s_jl:
+    .str "    jl "
+cg_s_jl_end:
+cg_s_jle:
+    .str "    jle "
+cg_s_jle_end:
+cg_s_jg:
+    .str "    jg "
+cg_s_jg_end:
+cg_s_jge:
+    .str "    jge "
+cg_s_jge_end:
+cg_s_jb:
+    .str "    jb "
+cg_s_jb_end:
+cg_s_jbe:
+    .str "    jbe "
+cg_s_jbe_end:
+cg_s_ja:
+    .str "    ja "
+cg_s_ja_end:
+cg_s_jae:
+    .str "    jae "
+cg_s_jae_end:
+cg_s_lea_r11_rbp:
+    .str "    lea r11, [rbp - "
+cg_s_lea_r11_rbp_end:
+cg_s_rbrack_nl:
+    .str "]\n"
+cg_s_rbrack_nl_end:
+cg_s_add_r11:
+    .str "    add r11, "
+cg_s_add_r11_end:
+cg_s_mov:
+    .str "    mov "
+cg_s_mov_end:
+cg_s_comma:
+    .str ", "
+cg_s_comma_end:
+cg_s_lea:
+    .str "    lea "
+cg_s_lea_end:
+cg_s_rel:
+    .str ", [rel "
+cg_s_rel_end:
+cg_s_movsx:
+    .str "    movsx "
+cg_s_movsx_end:
+cg_s_movzx:
+    .str "    movzx "
+cg_s_movzx_end:
+cg_s_movsxd:
+    .str "    movsxd "
+cg_s_movsxd_end:
+cg_s_comma_byte_r11:
+    .str ", byte [r11]\n"
+cg_s_comma_byte_r11_end:
+cg_s_comma_word_r11:
+    .str ", word [r11]\n"
+cg_s_comma_word_r11_end:
+cg_s_comma_dword_r11:
+    .str ", dword [r11]\n"
+cg_s_comma_dword_r11_end:
+cg_s_comma_qword_r11:
+    .str ", qword [r11]\n"
+cg_s_comma_qword_r11_end:
+cg_s_byte_r11:
+    .str "byte [r11], "
+cg_s_byte_r11_end:
+cg_s_word_r11:
+    .str "word [r11], "
+cg_s_word_r11_end:
+cg_s_dword_r11:
+    .str "dword [r11], "
+cg_s_dword_r11_end:
+cg_s_qword_r11:
+    .str "qword [r11], "
+cg_s_qword_r11_end:
+cg_s_push_rax:
+    .str "    push rax\n"
+cg_s_push_rax_end:
+cg_s_pop:
+    .str "    pop "
+cg_s_pop_end:

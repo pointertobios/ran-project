@@ -1,6 +1,11 @@
-# texted 文本编辑器构建 Makefile
+# texted 文本编辑器构建 Makefile（ranlang 源码经 ranc 生成 rasm 后汇编链接）
 
 include ../Makefile.common
+
+RANC = $(BUILD_DIR)/ranlang/ranc/ranc
+STARTUP_OBJ = $(BUILD_DIR)/ranlang/ranc/src/linux_startup.obj
+TEXTED_RASM = $(BUILD_DIR)/texted/texted.rasm
+TEXTED_OBJ = $(BUILD_DIR)/texted/texted.obj
 
 .PHONY: texted install clean
 
@@ -12,10 +17,11 @@ install: texted
 clean:
     rm -rf $(BUILD_DIR)/texted
 
-$(BUILD_DIR)/texted/texted: $(BUILD_DIR)/texted/texted.obj $(BUILD_DIR)/std/std.ranlib
+$(BUILD_DIR)/texted/texted: $(TEXTED_OBJ) $(STARTUP_OBJ) $(BUILD_DIR)/std/std.ranlib
     @mkdir -p $(BUILD_DIR)/texted
-    $(RLD) elf $@ $^
+    $(RLD) elf $@ $(STARTUP_OBJ) $(TEXTED_OBJ) $(BUILD_DIR)/std/std.ranlib
 
-$(BUILD_DIR)/texted/%.obj: %.rasm
+$(TEXTED_OBJ): texted.ran $(RANC)
     @mkdir -p $(BUILD_DIR)/texted
-    $(RASM) --include-dir $(STD_INCLUDE_DIR) $< $@
+    $(RANC) -o $(TEXTED_RASM) $<
+    $(RASM) --include-dir $(STD_INCLUDE_DIR) $(TEXTED_RASM) $@

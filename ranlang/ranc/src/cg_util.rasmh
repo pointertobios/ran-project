@@ -1,0 +1,455 @@
+// ranc 后端通用代码生成辅助
+
+cg_scalar_info: // rdi=类型节点 -> rax=大小, rdx=有符号(0/1)
+    push rbx
+    push r12
+    mov rbx, rdi
+    call cg_type_size
+    mov r12, rax
+    mov rdi, rbx
+    call cg_type_is_signed
+    mov rdx, rax
+    mov rax, r12
+    pop r12
+    pop rbx
+    ret
+
+cg_emit_lea_reg_off: // rdi=寄存器编号, rsi=偏移(正值)
+{
+    alias LR2_REG = rsp
+    alias LR2_OFF = rsp + 0x8
+    sub rsp, 0x18
+    mov [LR2_REG], rdi
+    mov [LR2_OFF], rsi
+    lea rdi, [rel cg_lea]
+    lea rsi, [rel cg_lea_end]
+    call out_static
+    mov rdi, [LR2_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_lea_rbp_off]
+    lea rsi, [rel cg_lea_rbp_off_end]
+    call out_static
+    mov rdi, [LR2_OFF]
+    call out_dec
+    lea rdi, [rel cg_rbrack_nl]
+    lea rsi, [rel cg_rbrack_nl_end]
+    call out_static
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_lea_reg_label: // rdi=寄存器编号, rsi=标签编号
+{
+    alias LRL_REG = rsp
+    alias LRL_ID = rsp + 0x8
+    sub rsp, 0x18
+    mov [LRL_REG], rdi
+    mov [LRL_ID], rsi
+    lea rdi, [rel cg_lea]
+    lea rsi, [rel cg_lea_end]
+    call out_static
+    mov rdi, [LRL_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_lea_rel]
+    lea rsi, [rel cg_lea_rel_end]
+    call out_static
+    mov rdi, [LRL_ID]
+    call cg_emit_label_name
+    lea rdi, [rel cg_rbrack_nl]
+    lea rsi, [rel cg_rbrack_nl_end]
+    call out_static
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_lea_reg_strlabel: // rdi=寄存器编号, rsi=字符串标签编号
+{
+    alias LRS_REG = rsp
+    alias LRS_ID = rsp + 0x8
+    sub rsp, 0x18
+    mov [LRS_REG], rdi
+    mov [LRS_ID], rsi
+    lea rdi, [rel cg_lea]
+    lea rsi, [rel cg_lea_end]
+    call out_static
+    mov rdi, [LRS_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_lea_rel_Lstr]
+    lea rsi, [rel cg_lea_rel_Lstr_end]
+    call out_static
+    mov rdi, [LRS_ID]
+    call out_dec
+    lea rdi, [rel cg_rbrack_nl]
+    lea rsi, [rel cg_rbrack_nl_end]
+    call out_static
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_mov_qword_rsp: // rdi=偏移, rsi=寄存器编号 -> mov qword [rsp + off], reg
+{
+    alias MQR_OFF = rsp
+    alias MQR_REG = rsp + 0x8
+    sub rsp, 0x18
+    mov [MQR_OFF], rdi
+    mov [MQR_REG], rsi
+    lea rdi, [rel cg_qword_rsp_plus]
+    lea rsi, [rel cg_qword_rsp_plus_end]
+    call out_static
+    mov rdi, [MQR_OFF]
+    call out_dec
+    lea rdi, [rel cg_comma]
+    lea rsi, [rel cg_comma_end]
+    call out_static
+    mov rdi, [MQR_REG]
+    call cg_out_reg64
+    call cg_emit_nl
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_load_qword_rbp_pos: // rdi=寄存器编号, rsi=偏移 -> mov reg, [rbp + off]
+{
+    alias LQP_REG = rsp
+    alias LQP_OFF = rsp + 0x8
+    sub rsp, 0x18
+    mov [LQP_REG], rdi
+    mov [LQP_OFF], rsi
+    lea rdi, [rel cg_mov]
+    lea rsi, [rel cg_mov_end]
+    call out_static
+    mov rdi, [LQP_REG]
+    call cg_out_reg64
+    lea rdi, [rel cg_rbp_plus]
+    lea rsi, [rel cg_rbp_plus_end]
+    call out_static
+    mov rdi, [LQP_OFF]
+    call out_dec
+    lea rdi, [rel cg_rbrack_nl]
+    lea rsi, [rel cg_rbrack_nl_end]
+    call out_static
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_add_rsp_imm: // rdi=立即数
+    push rbx
+    mov rbx, rdi
+    lea rdi, [rel cg_add_rsp]
+    lea rsi, [rel cg_add_rsp_end]
+    call out_static
+    mov rdi, rbx
+    call out_dec
+    call cg_emit_nl
+    pop rbx
+    ret
+
+cg_emit_sub_rsp_imm: // rdi=立即数
+    push rbx
+    mov rbx, rdi
+    lea rdi, [rel cg_sub_rsp]
+    lea rsi, [rel cg_sub_rsp_end]
+    call out_static
+    mov rdi, rbx
+    call out_dec
+    call cg_emit_nl
+    pop rbx
+    ret
+
+cg_emit_ret_imm: // rdi=栈清理字节数
+    push rbx
+    mov rbx, rdi
+    cmp rbx, 0
+    je cg_ret_plain
+    lea rdi, [rel cg_ret_imm]
+    lea rsi, [rel cg_ret_imm_end]
+    call out_static
+    mov rdi, rbx
+    call out_dec
+    call cg_emit_nl
+    pop rbx
+    ret
+cg_ret_plain:
+    lea rdi, [rel cg_ret]
+    lea rsi, [rel cg_ret_end]
+    call out_static
+    pop rbx
+    ret
+
+cg_emit_ins: // rdi=静态标签起始, rsi=结束 -> 直接输出
+    jmp out_static
+
+cg_emit_lea_r11_off2: // 快捷：lea r11, [rbp - off]
+    jmp cg_emit_lea_r11_off
+
+cg_concat_emit_load_off: // rdi=regid, rsi=off -> 从槽加载 qword
+    mov rdx, 8
+    xor ecx, ecx
+    jmp cg_emit_load_reg_off
+
+cg_lea:
+    .str "    lea "
+cg_lea_end:
+cg_lea_rbp_off:
+    .str ", [rbp - "
+cg_lea_rbp_off_end:
+cg_lea_rel:
+    .str ", [rel "
+cg_lea_rel_end:
+cg_lea_rel_Lstr:
+    .str ", [rel Lstr"
+cg_lea_rel_Lstr_end:
+cg_rbrack_nl:
+    .str "]\n"
+cg_rbrack_nl_end:
+cg_lea_r11_off_alias:
+    .str ""
+cg_lea_r11_off_alias_end:
+cg_qword_rsp_plus:
+    .str "    mov qword [rsp + "
+cg_qword_rsp_plus_end:
+cg_comma:
+    .str ", "
+cg_comma_end:
+cg_mov:
+    .str "    mov "
+cg_mov_end:
+cg_rbp_plus:
+    .str ", [rbp + "
+cg_rbp_plus_end:
+cg_add_rsp:
+    .str "    add rsp, "
+cg_add_rsp_end:
+cg_sub_rsp:
+    .str "    sub rsp, "
+cg_sub_rsp_end:
+cg_ret:
+    .str "    ret\n"
+cg_ret_end:
+cg_ret_imm:
+    .str "    ret "
+cg_ret_imm_end:
+cg_test_rax:
+    .str "    test rax, rax\n"
+cg_test_rax_end:
+cg_test_al:
+    .str "    test al, al\n"
+cg_test_al_end:
+cg_neg_rax:
+    .str "    neg rax\n"
+cg_neg_rax_end:
+cg_not_rax:
+    .str "    not rax\n"
+cg_not_rax_end:
+cg_xor_rax_1:
+    .str "    xor rax, 1\n"
+cg_xor_rax_1_end:
+cg_add_rax_rcx:
+    .str "    add rax, rcx\n"
+cg_add_rax_rcx_end:
+cg_sub_rax_rcx:
+    .str "    sub rax, rcx\n"
+cg_sub_rax_rcx_end:
+cg_imul_rax_rcx:
+    .str "    imul rax, rcx\n"
+cg_imul_rax_rcx_end:
+cg_and_rax_rcx:
+    .str "    and rax, rcx\n"
+cg_and_rax_rcx_end:
+cg_or_rax_rcx:
+    .str "    or rax, rcx\n"
+cg_or_rax_rcx_end:
+cg_xor_rax_rcx:
+    .str "    xor rax, rcx\n"
+cg_xor_rax_rcx_end:
+cg_shl_rax_cl:
+    .str "    shl rax, cl\n"
+cg_shl_rax_cl_end:
+cg_shr_rax_cl:
+    .str "    shr rax, cl\n"
+cg_shr_rax_cl_end:
+cg_sar_rax_cl:
+    .str "    sar rax, cl\n"
+cg_sar_rax_cl_end:
+cg_mov_rdx_rax:
+    .str "    mov rdx, rax\n"
+cg_mov_rdx_rax_end:
+cg_sar_rdx_63:
+    .str "    sar rdx, 63\n"
+cg_sar_rdx_63_end:
+cg_mov_rdx_0:
+    .str "    mov rdx, 0\n"
+cg_mov_rdx_0_end:
+cg_idiv_rcx:
+    .str "    idiv rcx\n"
+cg_idiv_rcx_end:
+cg_div_rcx:
+    .str "    div rcx\n"
+cg_div_rcx_end:
+cg_mov_rax_rdx:
+    .str "    mov rax, rdx\n"
+cg_mov_rax_rdx_end:
+cg_cmp_rax_rcx:
+    .str "    cmp rax, rcx\n"
+cg_cmp_rax_rcx_end:
+cg_mov_rdx_1:
+    .str "    mov rdx, 1\n"
+cg_mov_rdx_1_end:
+cg_jmp_rax:
+    .str "    jmp rax\n"
+cg_jmp_rax_end:
+cg_add_r11_rax:
+    .str "    add r11, rax\n"
+cg_add_r11_rax_end:
+cg_mov_r11_rax:
+    .str "    mov r11, rax\n"
+cg_mov_r11_rax_end:
+cg_mov_rax_r11:
+    .str "    mov rax, [r11]\n"
+cg_mov_rax_r11_end:
+cg_inc_r10:
+    .str "    inc r10\n"
+cg_inc_r10_end:
+cg_inc_r11:
+    .str "    inc r11\n"
+cg_inc_r11_end:
+cg_dec_rcx:
+    .str "    dec rcx\n"
+cg_dec_rcx_end:
+cg_push_rbp:
+    .str "    push rbp\n"
+cg_push_rbp_end:
+cg_mov_rbp_rsp:
+    .str "    mov rbp, rsp\n"
+cg_mov_rbp_rsp_end:
+cg_mov_rsp_rbp:
+    .str "    mov rsp, rbp\n"
+cg_mov_rsp_rbp_end:
+cg_pop_rbp:
+    .str "    pop rbp\n"
+cg_pop_rbp_end:
+cg_align_dot:
+    .str ".align "
+cg_align_dot_end:
+cg_u8_res:
+    .str "    .u8 res("
+cg_u8_res_end:
+cg_u8_prefix:
+    .str "    .u8 "
+cg_u8_prefix_end:
+cg_export_prefix:
+    .str "    .export "
+cg_export_prefix_end:
+cg_extern_prefix:
+    .str "    .extern "
+cg_extern_prefix_end:
+cg_colon_nl:
+    .str ":\n"
+cg_colon_nl_end:
+cg_res_close:
+    .str ")\n"
+cg_res_close_end:
+cg_newline:
+    .str "\n"
+cg_newline_end:
+
+cg_find_child_kind: // rdi=节点索引, rsi=子节点种类 -> rax=子节点索引或 0
+{
+    alias FCK_NODE = rsp
+    alias FCK_KIND = rsp + 0x8
+    alias FCK_CUR = rsp + 0x10
+    push rbx
+    sub rsp, 0x18
+    mov [FCK_NODE], rdi
+    mov [FCK_KIND], rsi
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [FCK_CUR], rcx
+cg_fck_loop:
+    mov rcx, [FCK_CUR]
+    test rcx, rcx
+    je cg_fck_none
+    mov rdi, rcx
+    call ast_ptr
+    mov rbx, rax
+    mov rax, [rbx + AN_KIND]
+    cmp rax, [FCK_KIND]
+    je cg_fck_yes
+    mov rcx, [rbx + AN_NEXT]
+    mov [FCK_CUR], rcx
+    jmp cg_fck_loop
+cg_fck_yes:
+    mov rax, [FCK_CUR]
+    jmp cg_fck_done
+cg_fck_none:
+    xor eax, eax
+cg_fck_done:
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_count_children: // rdi=节点索引 -> rax=直接子节点数
+{
+    push rbx
+    push r12
+    call ast_ptr
+    mov rbx, [rax + AN_FIRST]
+    xor r12d, r12d
+cg_cc_loop:
+    test rbx, rbx
+    je cg_cc_done
+    inc r12
+    mov rdi, rbx
+    call ast_ptr
+    mov rbx, [rax + AN_NEXT]
+    jmp cg_cc_loop
+cg_cc_done:
+    mov rax, r12
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_nth_child: // rdi=节点索引, rsi=序号(0起) -> rax=子节点索引或 0
+{
+    alias NC_NODE = rsp
+    alias NC_IDX = rsp + 0x8
+    alias NC_CUR = rsp + 0x10
+    push rbx
+    sub rsp, 0x18
+    mov [NC_IDX], rsi
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [NC_CUR], rcx
+cg_nc_loop:
+    mov rcx, [NC_CUR]
+    test rcx, rcx
+    je cg_nc_none
+    cmp qword [NC_IDX], 0
+    je cg_nc_done
+    dec qword [NC_IDX]
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [NC_CUR], rcx
+    jmp cg_nc_loop
+cg_nc_done:
+    mov rax, [NC_CUR]
+    jmp cg_nc_exit
+cg_nc_none:
+    xor eax, eax
+cg_nc_exit:
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_unknown_name:
+    lea rdi, [rel cg_msg_unknown]
+    lea rsi, [rel cg_msg_unknown_end]
+    jmp die_simple
+
+cg_msg_unknown:
+    .str "codegen: unknown name"
+cg_msg_unknown_end:

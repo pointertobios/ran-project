@@ -1,0 +1,21 @@
+type P = *i32;
+fn f(i: i32, u: usize, p: *i32, mp: *mut i32, m: mut usize, r: &mut i32, q: mut *i32) {
+    let a = i as u64;
+    let b = u as i8;
+    let c = u as *i32;
+    let d = p as usize;
+    let e = mp as usize;
+    let f = 0usize as *mut i32;
+    let g = 1 as i32;
+    let h = (i + 1) as u8;
+    let j = u as P;
+    let k = p as usize as i32;
+    let n = r as i64;
+    let o = 1 + 2 as u64;
+    let a2: *mut i32 = 0 as *mut i32;
+    let s: usize = mp as usize;
+    let t = m as *i32;
+    let w = q as usize;
+    let x = -1 as isize;
+    let y = 1 * 2 as i32;
+}

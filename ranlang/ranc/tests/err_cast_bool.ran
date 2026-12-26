@@ -1,0 +1,1 @@
+fn f(b: bool) { let x = b as i32; }

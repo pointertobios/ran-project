@@ -1,203 +1,643 @@
-Root
-  FunctionDecl name=f
+AST
+AstRoot
+  FunctionDecl name=g
+    Params
+      Param name=a
+        Type builtin=i32
+      Param name=b
+        Type builtin=i32
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl name=q
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression identifier name=x
+        Type builtin=i32
+  FunctionDecl name=qt
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type tuple
+        Types
+          Type builtin=i32
+          Type builtin=i32
+    Body
+      Expression paren
+        Type tuple
+          Types
+            Type builtin=i32
+            Type builtin=i32
+        Args
+          Expression identifier name=x
+            Type builtin=i32
+          Expression identifier name=x
+            Type builtin=i32
+  FunctionDecl name=chain
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type function
+        Types
+          Type builtin=i32
+        Type builtin=i32
+    Body
+      Expression identifier name=q
+        Type function
+          Types
+            Type builtin=i32
+          Type builtin=i32
+  FunctionDecl name=noop
     Params
     ReturnType
-      Type name=()
+      Type tuple
+        Types
+    Body
+  FunctionDecl name=f
+    Params
+      Param name=a
+        Type builtin=i32 mut
+      Param name=b
+        Type builtin=i32 mut
+      Param name=c
+        Type builtin=i32 mut
+      Param name=d
+        Type builtin=i32 mut
+      Param name=e
+        Type builtin=bool
+      Param name=p
+        Type ptr
+          Type builtin=i32
+      Param name=s
+        Type builtin=usize
+      Param name=t
+        Type builtin=usize
+      Param name=pair
+        Type tuple
+          Types
+            Type builtin=i32
+            Type builtin=i32
+      Param name=tt
+        Type tuple
+          Types
+            Type tuple
+              Types
+                Type builtin=i32
+                Type builtin=i32
+            Type builtin=i32
+      Param name=tail
+        Type tuple
+          Types
+    ReturnType
+      Type tuple
+        Types
     Body
       Let name=x
         Expression +
+          Type builtin=i32
           Expression identifier name=a
+            Type builtin=i32 mut
           Expression *
+            Type builtin=i32
             Expression identifier name=b
+              Type builtin=i32 mut
             Expression identifier name=c
+              Type builtin=i32 mut
+      Let name=tf
+        Expression paren
+          Type tuple
+            Types
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
+              Type builtin=i32
+          Args
+            Expression identifier name=q
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
+            Expression identifier name=x
+              Type builtin=i32
       Statement
         Expression +
+          Type builtin=i32
           Expression identifier name=a
+            Type builtin=i32 mut
           Expression *
+            Type builtin=i32
             Expression identifier name=b
+              Type builtin=i32 mut
             Expression identifier name=c
+              Type builtin=i32 mut
       Statement
         Expression -
+          Type builtin=i32
           Expression identifier name=a
+            Type builtin=i32 mut
           Expression %
+            Type builtin=i32
             Expression /
+              Type builtin=i32
               Expression identifier name=b
+                Type builtin=i32 mut
               Expression identifier name=c
+                Type builtin=i32 mut
             Expression identifier name=d
+              Type builtin=i32 mut
       Statement
         Expression >>
+          Type builtin=i32
           Expression <<
+            Type builtin=i32
             Expression identifier name=a
-            Expression identifier name=b
-          Expression identifier name=c
+              Type builtin=i32 mut
+            Expression identifier name=s
+              Type builtin=usize
+          Expression identifier name=t
+            Type builtin=usize
       Statement
         Expression |
+          Type builtin=i32
           Expression ^
+            Type builtin=i32
             Expression &
+              Type builtin=i32
               Expression identifier name=a
+                Type builtin=i32 mut
               Expression identifier name=b
+                Type builtin=i32 mut
             Expression identifier name=c
+              Type builtin=i32 mut
           Expression identifier name=d
+            Type builtin=i32 mut
       Statement
         Expression <
+          Type builtin=bool
           Expression identifier name=a
+            Type builtin=i32 mut
           Expression identifier name=b
+            Type builtin=i32 mut
       Statement
         Expression >
+          Type builtin=bool
           Expression identifier name=a
+            Type builtin=i32 mut
           Expression identifier name=b
+            Type builtin=i32 mut
       Statement
         Expression <=
+          Type builtin=bool
           Expression identifier name=a
+            Type builtin=i32 mut
           Expression identifier name=b
+            Type builtin=i32 mut
       Statement
         Expression >=
+          Type builtin=bool
           Expression identifier name=a
+            Type builtin=i32 mut
           Expression identifier name=b
+            Type builtin=i32 mut
       Statement
         Expression ||
+          Type builtin=bool
           Expression &&
+            Type builtin=bool
             Expression ==
+              Type builtin=bool
               Expression identifier name=a
+                Type builtin=i32 mut
               Expression identifier name=b
+                Type builtin=i32 mut
             Expression !=
+              Type builtin=bool
               Expression identifier name=c
+                Type builtin=i32 mut
               Expression identifier name=d
+                Type builtin=i32 mut
           Expression !
+            Type builtin=bool
             Expression identifier name=e
+              Type builtin=bool
       Statement
         Expression =
+          Type ref
+            Type builtin=i32 mut
           Expression identifier name=a
+            Type builtin=i32 mut
           Expression =
+            Type ref
+              Type builtin=i32 mut
             Expression identifier name=b
+              Type builtin=i32 mut
             Expression identifier name=c
+              Type builtin=i32 mut
       Statement
         Expression +
+          Type builtin=i32
           Expression -
+            Type builtin=i32
             Expression identifier name=a
+              Type builtin=i32 mut
           Expression *
+            Type builtin=i32
             Expression identifier name=p
+              Type ptr
+                Type builtin=i32
       Statement
         Expression &
+          Type builtin=i32
           Expression ~
+            Type builtin=i32
             Expression identifier name=a
+              Type builtin=i32 mut
           Expression identifier name=b
+            Type builtin=i32 mut
       Statement
         Expression *
+          Type builtin=i32
           Expression paren
+            Type builtin=i32
             Args
               Expression +
+                Type builtin=i32
                 Expression identifier name=a
+                  Type builtin=i32 mut
                 Expression identifier name=b
+                  Type builtin=i32 mut
           Expression identifier name=c
+            Type builtin=i32 mut
       Statement
         Expression paren
+          Type tuple
+            Types
           Args
       Statement
         Expression call
+          Type tuple
+            Types
           Callee
-            Expression identifier name=f
+            Expression identifier name=noop
+              Type function
+                Types
+                Type tuple
+                  Types
           Args
       Statement
         Expression call
+          Type tuple
+            Types
           Callee
             Expression identifier name=g
+              Type function
+                Types
+                  Type builtin=i32
+                  Type builtin=i32
+                Type tuple
+                  Types
           Args
             Expression identifier name=a
+              Type builtin=i32 mut
             Expression identifier name=b
+              Type builtin=i32 mut
       Statement
         Expression call
+          Type builtin=i32
           Callee
             Expression call
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
               Callee
-                Expression identifier name=f
+                Expression identifier name=chain
+                  Type function
+                    Types
+                      Type builtin=i32
+                    Type function
+                      Types
+                        Type builtin=i32
+                      Type builtin=i32
               Args
-                Expression identifier name=a
-          Args
-            Expression identifier name=b
-      Statement
-        Expression call
-          Callee
-            Expression paren
-              Args
-                Expression identifier name=f
-          Args
-            Expression identifier name=a
-      Statement
-        Expression call
-          Callee
-            Expression scope
-              Statement
-                Expression call
-                  Callee
-                    Expression identifier name=g
-                  Args
-                    Expression literal text="1"
+                Expression identifier name=x
+                  Type builtin=i32
           Args
             Expression identifier name=x
-      Statement
-        Expression -
-          Expression call
-            Callee
-              Expression identifier name=f
-            Args
-              Expression identifier name=x
-      Statement
-        Expression paren
-          Args
-            Expression identifier name=a
-            Expression identifier name=b
-      Statement
-        Expression paren
-          Args
-            Expression identifier name=a
-            Expression identifier name=b
-      Statement
-        Expression +
-          Expression identifier name=a
-          Expression *
-            Expression call
-              Callee
-                Expression identifier name=b
-              Args
-                Expression identifier name=c
-            Expression identifier name=d
+              Type builtin=i32
       Statement
         Expression call
+          Type builtin=i32
           Callee
             Expression paren
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
               Args
-                Expression +
-                  Expression identifier name=a
-                  Expression identifier name=b
+                Expression identifier name=q
+                  Type function
+                    Types
+                      Type builtin=i32
+                    Type builtin=i32
           Args
-            Expression identifier name=c
+            Expression identifier name=a
+              Type builtin=i32 mut
       Statement
-      Statement
-        Expression scope
-          TypeAlias name=E
-            Type name=F
-          Let name=y
-            Expression identifier name=qux
-          Statement
-            Expression identifier name=qux
-          Statement
+        Expression call
+          Type builtin=i32
+          Callee
             Expression scope
-              Statement
-                Expression identifier name=baz
-          Expression identifier name=last
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
+              Scope
+                Expression identifier name=q
+                  Type function
+                    Types
+                      Type builtin=i32
+                    Type builtin=i32
+          Args
+            Expression identifier name=x
+              Type builtin=i32
       Statement
-        Expression scope
-      Statement
-        Expression +
-          Expression +
-            Expression +
-              Expression +
-                Expression literal text="\"a\\\"b\\n\""
-                Expression literal text="0x1Fu8"
-              Expression literal text="##\"raw\"##"
-            Expression literal text="'c'"
-          Expression paren
+        Expression -
+          Type builtin=i32
+          Expression call
+            Type builtin=i32
+            Callee
+              Expression identifier name=q
+                Type function
+                  Types
+                    Type builtin=i32
+                  Type builtin=i32
             Args
               Expression identifier name=x
+                Type builtin=i32
+      Statement
+        Expression paren
+          Type tuple
+            Types
+              Type builtin=i32 mut
+              Type builtin=i32 mut
+          Args
+            Expression identifier name=a
+              Type builtin=i32 mut
+            Expression identifier name=b
+              Type builtin=i32 mut
+      Statement
+        Expression paren
+          Type tuple
+            Types
+              Type builtin=i32 mut
+              Type builtin=i32 mut
+          Args
+            Expression identifier name=a
+              Type builtin=i32 mut
+            Expression identifier name=b
+              Type builtin=i32 mut
+      Statement
+        Expression +
+          Type builtin=i32
+          Expression identifier name=a
+            Type builtin=i32 mut
+          Expression *
+            Type builtin=i32
+            Expression call
+              Type builtin=i32
+              Callee
+                Expression identifier name=q
+                  Type function
+                    Types
+                      Type builtin=i32
+                    Type builtin=i32
+              Args
+                Expression identifier name=x
+                  Type builtin=i32
+            Expression identifier name=d
+              Type builtin=i32 mut
+      Statement
+        Expression call
+          Type builtin=i32
+          Callee
+            Expression paren
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
+              Args
+                Expression paren
+                  Type function
+                    Types
+                      Type builtin=i32
+                    Type builtin=i32
+                  Args
+                    Expression identifier name=q
+                      Type function
+                        Types
+                          Type builtin=i32
+                        Type builtin=i32
+          Args
+            Expression identifier name=x
+              Type builtin=i32
+      Statement
+        Expression .
+          Type builtin=i32
+          Expression .
+            Type tuple
+              Types
+                Type builtin=i32
+                Type builtin=i32
+            Expression identifier name=tt
+              Type tuple
+                Types
+                  Type tuple
+                    Types
+                      Type builtin=i32
+                      Type builtin=i32
+                  Type builtin=i32
+            Expression literal text="0"
+              Type builtin=usize
+          Expression literal text="1"
+            Type builtin=usize
+      Statement
+        Expression call
+          Type builtin=i32
+          Callee
+            Expression .
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
+              Expression identifier name=tf
+                Type tuple
+                  Types
+                    Type function
+                      Types
+                        Type builtin=i32
+                      Type builtin=i32
+                    Type builtin=i32
+              Expression literal text="0"
+                Type builtin=usize
+          Args
+            Expression identifier name=x
+              Type builtin=i32
+      Statement
+        Expression .
+          Type builtin=i32
+          Expression call
+            Type tuple
+              Types
+                Type builtin=i32
+                Type builtin=i32
+            Callee
+              Expression identifier name=qt
+                Type function
+                  Types
+                    Type builtin=i32
+                  Type tuple
+                    Types
+                      Type builtin=i32
+                      Type builtin=i32
+            Args
+              Expression identifier name=x
+                Type builtin=i32
+          Expression literal text="0"
+            Type builtin=usize
+      Statement
+        Expression -
+          Type builtin=i32
+          Expression .
+            Type builtin=i32
+            Expression identifier name=pair
+              Type tuple
+                Types
+                  Type builtin=i32
+                  Type builtin=i32
+            Expression literal text="0"
+              Type builtin=usize
+      Statement
+        Expression +
+          Type builtin=i32
+          Expression .
+            Type builtin=i32
+            Expression identifier name=pair
+              Type tuple
+                Types
+                  Type builtin=i32
+                  Type builtin=i32
+            Expression literal text="0"
+              Type builtin=usize
+          Expression identifier name=c
+            Type builtin=i32 mut
+      Statement
+        Expression .
+          Type builtin=i32
+          Expression paren
+            Type tuple
+              Types
+                Type builtin=i32
+                Type builtin=i32
+            Args
+              Expression identifier name=pair
+                Type tuple
+                  Types
+                    Type builtin=i32
+                    Type builtin=i32
+          Expression literal text="0"
+            Type builtin=usize
+      Statement
+        Expression .
+          Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+                Type builtin=i32
+                Type builtin=usize
+            Scope
+              Expression paren
+                Type tuple
+                  Types
+                    Type builtin=i32
+                    Type builtin=usize
+                Args
+                  Expression call
+                    Type builtin=i32
+                    Callee
+                      Expression identifier name=q
+                        Type function
+                          Types
+                            Type builtin=i32
+                          Type builtin=i32
+                    Args
+                      Expression identifier name=x
+                        Type builtin=i32
+                  Expression literal text="1"
+                    Type builtin=usize
+          Expression literal text="0"
+            Type builtin=usize
+      Statement
+      Statement
+        Expression scope
+          Type builtin=i32
+          Scope
+            TypeAlias name=E
+              Type builtin=u8
+            Let name=qux
+              Expression identifier name=x
+                Type builtin=i32
+            Let name=last
+              Expression identifier name=qux
+                Type builtin=i32
+            Statement
+              Expression identifier name=qux
+                Type builtin=i32
+            Statement
+              Expression scope
+                Type tuple
+                  Types
+                Scope
+                  Let name=baz
+                    Type alias=E
+                    Expression literal text="0x1Fu8"
+                      Type builtin=u8
+                  Statement
+                    Expression identifier name=baz
+                      Type alias=E
+            Expression identifier name=last
+              Type builtin=i32
+      Statement
+        Expression scope
+          Type tuple
+            Types
+          Scope
+      Statement
+        Expression literal text="\"a\\\"b\\n\""
+          Type builtin=str
+      Statement
+        Expression literal text="0x1Fu8"
+          Type builtin=u8
+      Statement
+        Expression literal text="##\"raw\"##"
+          Type builtin=str
+      Statement
+        Expression literal text="'c'"
+          Type builtin=char
+      Statement
+        Expression paren
+          Type builtin=i32
+          Args
+            Expression identifier name=x
+              Type builtin=i32
       Expression identifier name=tail
+        Type tuple
+          Types

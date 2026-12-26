@@ -1,0 +1,160 @@
+AST
+AstRoot
+  FunctionDecl name=take
+    Params
+      Param name=a
+        Type ptr
+          Type builtin=i32
+      Param name=b
+        Type ptr
+          Type builtin=i32 mut
+      Param name=c
+        Type builtin=nullptr
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl name=ret
+    Params
+    ReturnType
+      Type ptr
+        Type builtin=i32
+    Body
+      Expression literal text="nullptr"
+        Type ptr
+          Type builtin=i32
+  FunctionDecl name=f
+    Params
+      Param name=p
+        Type ptr mut
+          Type builtin=i32
+      Param name=c
+        Type builtin=bool
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Let name=a
+        Type ptr
+          Type builtin=i32
+        Expression literal text="nullptr"
+          Type ptr
+            Type builtin=i32
+      Let name=b
+        Type ptr
+          Type builtin=i32 mut
+        Expression literal text="nullptr"
+          Type ptr
+            Type builtin=i32 mut
+      Let name=c1
+        Type ptr mut
+          Type builtin=i32
+        Expression literal text="nullptr"
+          Type ptr mut
+            Type builtin=i32
+      Let name=d
+        Expression literal text="nullptr"
+          Type builtin=nullptr
+      Let name=e
+        Type builtin=nullptr
+        Expression literal text="nullptr"
+          Type builtin=nullptr
+      Let name=m
+        Type builtin=nullptr
+        Expression identifier name=d
+          Type builtin=nullptr
+      Let name=g
+        Type ptr
+          Type builtin=i32
+        Expression if
+          Type ptr
+            Type builtin=i32
+          Expression identifier name=c
+            Type builtin=bool
+          Expression scope
+            Type ptr
+              Type builtin=i32
+            Scope
+              Expression literal text="nullptr"
+                Type ptr
+                  Type builtin=i32
+          Expression scope
+            Type ptr mut
+              Type builtin=i32
+            Scope
+              Expression identifier name=p
+                Type ptr mut
+                  Type builtin=i32
+      Statement
+        Expression call
+          Type tuple
+            Types
+          Callee
+            Expression identifier name=take
+              Type function
+                Types
+                  Type ptr
+                    Type builtin=i32
+                  Type ptr
+                    Type builtin=i32 mut
+                  Type builtin=nullptr
+                Type tuple
+                  Types
+          Args
+            Expression literal text="nullptr"
+              Type ptr
+                Type builtin=i32
+            Expression literal text="nullptr"
+              Type ptr
+                Type builtin=i32 mut
+            Expression literal text="nullptr"
+              Type builtin=nullptr
+      Statement
+        Expression =
+          Type ref
+            Type ptr mut
+              Type builtin=i32
+          Expression identifier name=p
+            Type ptr mut
+              Type builtin=i32
+          Expression literal text="nullptr"
+            Type ptr
+              Type builtin=i32
+      Let name=h
+        Expression as
+          Type ptr
+            Type builtin=i32
+          Expression paren
+            Type builtin=nullptr
+            Args
+              Expression literal text="nullptr"
+                Type builtin=nullptr
+      Let name=i
+        Expression as
+          Type ptr
+            Type builtin=i32 mut
+          Expression literal text="nullptr"
+            Type builtin=nullptr
+      Let name=j
+        Expression as
+          Type builtin=usize
+          Expression literal text="nullptr"
+            Type builtin=nullptr
+      Let name=k
+        Type tuple
+          Types
+            Type ptr
+              Type builtin=i32
+            Type builtin=i32
+        Expression paren
+          Type tuple
+            Types
+              Type ptr
+                Type builtin=i32
+              Type builtin=i32
+          Args
+            Expression literal text="nullptr"
+              Type ptr
+                Type builtin=i32
+            Expression literal text="1"
+              Type builtin=i32

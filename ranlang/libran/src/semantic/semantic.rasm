@@ -1,0 +1,694 @@
+// libran 语义分析：作用域、类型解析与 AST 骨架构建
+    .include "../defs.rasmh"
+    .include "std/buf.rasmh"
+
+    .extern ast_ptr, ast_new_node, ast_append_child, tok1_ptr
+    .extern die_tok, fatal_oom
+
+    .export analyze_program
+analyze_program: // rdi=rst 根节点索引 -> rax=ast 根节点索引或 -1
+    mov [GUARD_RSP], rsp
+    mov [GUARD_RBX], rbx
+    mov [GUARD_RBP], rbp
+    mov [GUARD_R12], r12
+    mov [GUARD_R13], r13
+    mov [GUARD_R14], r14
+    mov [GUARD_R15], r15
+    mov qword [ERR_HAS_POS], 0
+    call sem_analyze_internal
+    ret
+
+sem_analyze_internal: // rdi=rst root
+{
+    alias SA_RST = rsp
+    sub rsp, 0x8
+    mov [SA_RST], rdi
+    mov qword [SEM_LOOP_DEPTH], 0
+    mov qword [SEM_EXPECT_CHAIN], 0
+    mov qword [SEM_RETURN_TYPE], 0
+    mov rdi, SEM_TYPE_BUF
+    call std.buf.init
+    mov rdi, SEM_VAR_BUF
+    call std.buf.init
+    mov rdi, AN_AST_ROOT
+    call ast_new_node
+    mov [AST_SEM_ROOT], rax
+    call sem_add_builtins
+    mov rdi, [SA_RST]
+    call sem_collect_globals
+    mov rax, [SEM_TYPE_BUF + RB_LEN]
+    mov [SEM_TYPE_ROOT_LEN], rax
+    mov rax, [SEM_VAR_BUF + RB_LEN]
+    mov [SEM_VAR_ROOT_LEN], rax
+    call sem_resolve_global_aliases
+    mov rdi, [SA_RST]
+    call sem_prepare_global_types
+    mov rdi, [SA_RST]
+    mov rsi, [AST_SEM_ROOT]
+    xor edx, edx
+    xor ecx, ecx
+    call sem_process_block_contents
+    mov rax, [AST_SEM_ROOT]
+    add rsp, 0x8
+    ret
+}
+
+sem_type_entry_new: // -> rax=新类型条目指针
+    mov rdi, SEM_TYPE_BUF
+    mov esi, TE_SIZE
+    jmp sem_entry_new
+
+sem_var_entry_new: // -> rax=新变量条目指针
+    mov rdi, SEM_VAR_BUF
+    mov esi, VE_SIZE
+    jmp sem_entry_new
+
+sem_entry_new: // rdi=buf 描述符, rsi=条目大小 -> rax=新条目指针
+{
+    alias SE_BUF = rsp
+    alias SE_START = rsp + 0x8
+    push rbx
+    sub rsp, 0x18
+    mov [SE_BUF], rdi
+    mov rax, [rdi + RB_LEN]
+    mov [SE_START], rax
+    lea rsi, [rax + rsi]
+    call std.buf.resize
+    test rax, rax
+    js sem_entry_oom
+    mov rax, [SE_BUF]
+    mov rax, [rax + RB_PTR]
+    add rax, [SE_START]
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+sem_entry_oom:
+    call fatal_oom
+
+sem_names_equal: // rdi=p1, rsi=l1, rdx=p2, rcx=l2 -> rax=1/0
+{
+    cmp rsi, rcx
+    jne sne_no
+    xor r9d, r9d
+sne_loop:
+    cmp r9, rsi
+    jae sne_yes
+    mov al, [rdi + r9]
+    cmp al, [rdx + r9]
+    jne sne_no
+    inc r9
+    jmp sne_loop
+sne_yes:
+    mov eax, 0x1
+    ret
+sne_no:
+    xor eax, eax
+    ret
+}
+
+sem_find_type: // rdi=name ptr, rsi=name len -> rax=条目偏移或 -1
+    mov r10, [SEM_TYPE_BUF + RB_LEN]
+    jmp sem_find_type_limit
+
+sem_find_type_root: // rdi=name ptr, rsi=name len -> rax=条目偏移或 -1（根作用域）
+    mov r10, [SEM_TYPE_ROOT_LEN]
+    jmp sem_find_type_limit
+
+sem_find_type_limit:
+{
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+
+sft_loop:
+    test r10, r10
+    je sft_notfound
+    sub r10, TE_SIZE
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, r10
+    cmp [r11 + TE_NAME_LEN], r12
+    jne sft_loop
+    mov rdi, [r11 + TE_NAME_PTR]
+    mov rsi, r12
+    mov rdx, rbx
+    mov rcx, r12
+    call sem_names_equal
+    test rax, rax
+    jne sft_found
+    jmp sft_loop
+sft_found:
+    mov rax, r10
+    jmp sft_exit
+sft_notfound:
+    mov rax, -1
+sft_exit:
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_find_var: // rdi=name ptr, rsi=name len -> rax=条目偏移或 -1
+    mov r10, [SEM_VAR_BUF + RB_LEN]
+    jmp sem_find_var_limit
+
+sem_find_var_root: // rdi=name ptr, rsi=name len -> rax=条目偏移或 -1（根作用域）
+    mov r10, [SEM_VAR_ROOT_LEN]
+    jmp sem_find_var_limit
+
+sem_find_var_limit:
+{
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+
+sfv_loop:
+    test r10, r10
+    je sfv_notfound
+    sub r10, VE_SIZE
+    mov r11, [SEM_VAR_BUF + RB_PTR]
+    add r11, r10
+    cmp [r11 + VE_NAME_LEN], r12
+    jne sfv_loop
+    mov rdi, [r11 + VE_NAME_PTR]
+    mov rsi, r12
+    mov rdx, rbx
+    mov rcx, r12
+    call sem_names_equal
+    test rax, rax
+    jne sfv_found
+    jmp sfv_loop
+sfv_found:
+    mov rax, r10
+    jmp sfv_exit
+sfv_notfound:
+    mov rax, -1
+sfv_exit:
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_add_builtin: // rdi=名称指针, rsi=名称长度, rdx=内建编号
+{
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    call sem_type_entry_new
+    mov [rax + TE_NAME_PTR], rbx
+    mov [rax + TE_NAME_LEN], r12
+    mov qword [rax + TE_KIND], TE_KIND_BUILTIN
+    mov qword [rax + TE_STATE], TE_STATE_RESOLVED
+    mov qword [rax + TE_SEM], 0
+    mov qword [rax + TE_RST], 0
+    mov qword [rax + TE_TOK], 0
+    mov [rax + TE_BUILTIN_ID], r13
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_add_builtins:
+    lea rdi, [rel sem_b_char]
+    mov esi, 0x4
+    mov edx, BI_CHAR
+    call sem_add_builtin
+    lea rdi, [rel sem_b_str]
+    mov esi, 0x3
+    mov edx, BI_STR
+    call sem_add_builtin
+    lea rdi, [rel sem_b_bool]
+    mov esi, 0x4
+    mov edx, BI_BOOL
+    call sem_add_builtin
+    lea rdi, [rel sem_b_i8]
+    mov esi, 0x2
+    mov edx, BI_I8
+    call sem_add_builtin
+    lea rdi, [rel sem_b_i16]
+    mov esi, 0x3
+    mov edx, BI_I16
+    call sem_add_builtin
+    lea rdi, [rel sem_b_i32]
+    mov esi, 0x3
+    mov edx, BI_I32
+    call sem_add_builtin
+    lea rdi, [rel sem_b_i64]
+    mov esi, 0x3
+    mov edx, BI_I64
+    call sem_add_builtin
+    lea rdi, [rel sem_b_i128]
+    mov esi, 0x4
+    mov edx, BI_I128
+    call sem_add_builtin
+    lea rdi, [rel sem_b_isize]
+    mov esi, 0x5
+    mov edx, BI_ISIZE
+    call sem_add_builtin
+    lea rdi, [rel sem_b_u8]
+    mov esi, 0x2
+    mov edx, BI_U8
+    call sem_add_builtin
+    lea rdi, [rel sem_b_u16]
+    mov esi, 0x3
+    mov edx, BI_U16
+    call sem_add_builtin
+    lea rdi, [rel sem_b_u32]
+    mov esi, 0x3
+    mov edx, BI_U32
+    call sem_add_builtin
+    lea rdi, [rel sem_b_u64]
+    mov esi, 0x3
+    mov edx, BI_U64
+    call sem_add_builtin
+    lea rdi, [rel sem_b_u128]
+    mov esi, 0x4
+    mov edx, BI_U128
+    call sem_add_builtin
+    lea rdi, [rel sem_b_usize]
+    mov esi, 0x5
+    mov edx, BI_USIZE
+    call sem_add_builtin
+    lea rdi, [rel sem_b_nullptr]
+    mov esi, 0x7
+    mov edx, BI_NULLPTR
+    call sem_add_builtin
+    ret
+
+sem_collect_globals: // rdi=rst 根节点索引
+{
+    alias SC_ROOT = rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x8
+    mov [SC_ROOT], rdi
+    call ast_ptr
+    mov r13, [rax + AN_FIRST]
+sc_loop:
+    test r13, r13
+    je sc_done
+    mov rdi, r13
+    call ast_ptr
+    mov r14, rax
+    mov rax, [r14 + AN_KIND]
+    cmp rax, AN_TYPEALIAS
+    je sc_typealias
+    cmp rax, AN_FUNC
+    je sc_var
+    cmp rax, AN_LET
+    je sc_var
+    jmp sc_next
+sc_typealias:
+    mov rdi, r13
+    call sem_node_name
+    mov r15, rcx
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, r15
+    call sem_path_canonical
+    mov rbx, rax
+    mov r12, rdx
+    mov rdi, rbx
+    mov rsi, r12
+    call sem_find_type
+    cmp rax, -1
+    jne sc_dup_type
+    mov rdi, rbx
+    mov rsi, r12
+    call sem_type_entry_new
+    mov [rax + TE_NAME_PTR], rbx
+    mov [rax + TE_NAME_LEN], r12
+    mov qword [rax + TE_KIND], TE_KIND_ALIAS
+    mov qword [rax + TE_STATE], TE_STATE_UNRESOLVED
+    mov qword [rax + TE_SEM], 0
+    mov [rax + TE_RST], r13
+    mov [rax + TE_TOK], r15
+    jmp sc_next
+sc_var:
+    cmp qword [r14 + AN_KIND], AN_FUNC
+    jne sc_var_no_main
+    mov rdi, r13
+    call sem_node_name
+    cmp rdx, 4
+    jne sc_var_no_main
+    cmp byte [rax], 0x6d
+    jne sc_var_no_main
+    cmp byte [rax + 0x1], 0x61
+    jne sc_var_no_main
+    cmp byte [rax + 0x2], 0x69
+    jne sc_var_no_main
+    cmp byte [rax + 0x3], 0x6e
+    jne sc_var_no_main
+    or qword [r14 + AN_DECL_FLAGS], AN_FLAG_EXPORT
+    mov rax, [r14 + AN_DECL_FLAGS]
+    mov rcx, rax
+    shr rcx, 3
+    and ecx, 3
+    cmp ecx, AN_CONV_RANLANG
+    jne sc_var_main_conv_done
+    mov rdx, 0xffffffffffffff9f
+    and rax, rdx
+    mov rcx, AN_CONV_C
+    shl rcx, 5
+    or rax, rcx
+    mov [r14 + AN_DECL_FLAGS], rax
+sc_var_main_conv_done:
+sc_var_no_main:
+    mov rdi, r13
+    call sem_node_name
+    mov r15, rcx
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, r15
+    call sem_path_canonical
+    mov rbx, rax
+    mov r12, rdx
+    mov rdi, rbx
+    mov rsi, r12
+    call sem_find_var
+    cmp rax, -1
+    jne sc_dup_var
+    mov rdi, rbx
+    mov rsi, r12
+    call sem_var_entry_new
+    mov [rax + VE_NAME_PTR], rbx
+    mov [rax + VE_NAME_LEN], r12
+    mov [rax + VE_TOK], r15
+    mov qword [rax + VE_TYPE], 0
+    jmp sc_next
+sc_dup_type:
+    mov rdi, r15
+    lea rsi, [rel sem_msg_dup_type]
+    lea rdx, [rel sem_msg_dup_type_end]
+    call die_tok
+sc_dup_var:
+    mov rdi, r15
+    lea rsi, [rel sem_msg_dup_name]
+    lea rdx, [rel sem_msg_dup_name_end]
+    call die_tok
+sc_next:
+    mov rdi, r13
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    jmp sc_loop
+sc_done:
+    add rsp, 0x8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_resolve_global_aliases:
+{
+    push rbx
+    push r12
+    xor ebx, ebx
+    mov r12, [SEM_TYPE_BUF + RB_LEN]
+sga_loop:
+    cmp rbx, r12
+    jae sga_done
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, rbx
+    mov rcx, [r11 + TE_KIND]
+    cmp rcx, TE_KIND_ALIAS
+    jne sga_next
+    mov rcx, [r11 + TE_STATE]
+    cmp rcx, TE_STATE_RESOLVED
+    je sga_next
+    mov rdi, rbx
+    call sem_resolve_alias_entry
+sga_next:
+    add rbx, TE_SIZE
+    jmp sga_loop
+sga_done:
+    pop r12
+    pop rbx
+    ret
+}
+
+    .include "expr.rasmh"
+    .include "typeops.rasmh"
+    .include "paths.rasmh"
+    .include "types.rasmh"
+    .include "emit.rasmh"
+
+sem_check_main_sig: // rdi=RST 函数节点, rsi=函数类型描述
+{
+    alias SCMN_NODE = rsp
+    alias SCMN_TYPE = rsp + 0x8
+    alias SCMN_TOK = rsp + 0x10
+    alias SCMN_PT = rsp + 0x18
+    alias SCMN_RET = rsp + 0x20
+    alias SCMN_LIST = rsp + 0x28
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x30
+    mov [SCMN_NODE], rdi
+    mov [SCMN_TYPE], rsi
+    call sem_node_name
+    mov [SCMN_TOK], rcx
+    cmp rdx, 4
+    jne scmn_done
+    cmp byte [rax], 0x6d
+    jne scmn_done
+    cmp byte [rax + 0x1], 0x61
+    jne scmn_done
+    cmp byte [rax + 0x2], 0x69
+    jne scmn_done
+    cmp byte [rax + 0x3], 0x6e
+    jne scmn_done
+    mov rdi, [SCMN_TYPE]
+    call sem_type_unwrap_alias
+    mov rdi, rax
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_TYPE_FUNC
+    jne scmn_fail
+    mov rcx, [rax + AN_FIRST]
+    mov [SCMN_LIST], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov r13, [rax + AN_FIRST]
+    test r13, r13
+    je scmn_fail
+    mov rdi, r13
+    call ast_ptr
+    cmp qword [rax + AN_NEXT], 0
+    jne scmn_fail
+    mov [SCMN_PT], r13
+    mov rdi, [SCMN_LIST]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [SCMN_RET], rcx
+    lea rdi, [rel sem_b_usize]
+    mov esi, 0x5
+    call sem_type_builtin_by_name
+    mov rbx, rax
+    lea rdi, [rel sem_b_str]
+    mov esi, 0x3
+    call sem_type_builtin_by_name
+    mov r13, rax
+    mov rdi, AN_TYPE_PTR
+    call ast_new_node
+    mov r12, rax
+    mov rdi, r12
+    mov rsi, r13
+    call ast_append_child
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov r13, rax
+    mov rdi, r13
+    mov rsi, rbx
+    call ast_append_child
+    mov rdi, r13
+    mov rsi, r12
+    call ast_append_child
+    mov rdi, AN_TYPE
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_append_child
+    mov rdi, [SCMN_PT]
+    mov rsi, rbx
+    call sem_type_equal
+    test eax, eax
+    je scmn_fail
+    lea rdi, [rel sem_b_i32]
+    mov esi, 0x3
+    call sem_type_builtin_by_name
+    mov rdi, [SCMN_RET]
+    mov rsi, rax
+    call sem_type_equal
+    test eax, eax
+    je scmn_fail
+scmn_done:
+    add rsp, 0x30
+    pop r13
+    pop r12
+    pop rbx
+    ret
+scmn_fail:
+    mov rdi, [SCMN_TOK]
+    lea rsi, [rel sem_msg_main_sig]
+    lea rdx, [rel sem_msg_main_sig_end]
+    call die_tok
+}
+
+sem_b_char:
+    .str "char"
+sem_b_str:
+    .str "str"
+sem_b_bool:
+    .str "bool"
+sem_b_i8:
+    .str "i8"
+sem_b_i16:
+    .str "i16"
+sem_b_i32:
+    .str "i32"
+sem_b_i64:
+    .str "i64"
+sem_b_i128:
+    .str "i128"
+sem_b_u8:
+    .str "u8"
+sem_b_u16:
+    .str "u16"
+sem_b_u32:
+    .str "u32"
+sem_b_u64:
+    .str "u64"
+sem_b_u128:
+    .str "u128"
+sem_b_isize:
+    .str "isize"
+sem_b_usize:
+    .str "usize"
+sem_b_nullptr:
+    .str "nullptr"
+
+sem_msg_unknown_type:
+    .str "unknown type"
+sem_msg_unknown_type_end:
+sem_msg_dup_type:
+    .str "duplicate type name"
+sem_msg_dup_type_end:
+sem_msg_dup_name:
+    .str "duplicate declaration name"
+sem_msg_dup_name_end:
+sem_msg_unknown_name:
+    .str "unknown name"
+sem_msg_unknown_name_end:
+sem_msg_cycle:
+    .str "cyclic type alias"
+sem_msg_cycle_end:
+sem_msg_super_root:
+    .str "super at root path"
+sem_msg_super_root_end:
+sem_msg_type_mismatch:
+    .str "type mismatch"
+sem_msg_type_mismatch_end:
+sem_msg_op_int:
+    .str "operator requires integer type"
+sem_msg_op_int_end:
+sem_msg_shift_usize:
+    .str "shift amount must be usize"
+sem_msg_shift_usize_end:
+sem_msg_if_cond_bool:
+    .str "if condition must be bool"
+sem_msg_if_cond_bool_end:
+sem_msg_if_branch:
+    .str "if branch type mismatch"
+sem_msg_if_branch_end:
+sem_msg_not_callable:
+    .str "not callable"
+sem_msg_not_callable_end:
+sem_msg_arg_count:
+    .str "wrong number of arguments"
+sem_msg_arg_count_end:
+sem_msg_bad_suffix:
+    .str "invalid integer literal suffix"
+sem_msg_bad_suffix_end:
+sem_msg_op_bool:
+    .str "logical operator requires bool"
+sem_msg_op_bool_end:
+sem_msg_deref_ptr:
+    .str "dereference requires pointer type"
+sem_msg_deref_ptr_end:
+sem_msg_ptr_add:
+    .str "cannot add two pointers"
+sem_msg_ptr_add_end:
+sem_msg_cast:
+    .str "invalid cast"
+sem_msg_cast_end:
+sem_msg_sizeof_unsized:
+    .str "sizeof requires sized type"
+sem_msg_sizeof_unsized_end:
+sem_msg_dot_tuple:
+    .str "tuple index requires tuple type"
+sem_msg_dot_tuple_end:
+sem_msg_dot_index:
+    .str "tuple index must be usize literal"
+sem_msg_dot_index_end:
+sem_msg_dot_range:
+    .str "tuple index out of range"
+sem_msg_dot_range_end:
+sem_msg_ref_mut:
+    .str "reference type cannot be mut"
+sem_msg_ref_mut_end:
+sem_msg_place_nonmut:
+    .str "cannot take position of non-mut expression"
+sem_msg_place_nonmut_end:
+sem_msg_place_expr:
+    .str "only expression items, pointer dereference and tuple index can take a position"
+sem_msg_place_expr_end:
+
+sem_msg_dup_mut:
+    .str "duplicate 'mut'"
+sem_msg_dup_mut_end:
+sem_msg_for_cond_bool:
+    .str "for condition must be bool"
+sem_msg_for_cond_bool_end:
+sem_msg_while_cond_bool:
+    .str "while condition must be bool"
+sem_msg_while_cond_bool_end:
+sem_msg_break_outside_loop:
+    .str "break outside loop"
+sem_msg_break_outside_loop_end:
+sem_msg_continue_outside_loop:
+    .str "continue outside loop"
+sem_msg_continue_outside_loop_end:
+sem_msg_return_outside_fn:
+    .str "return outside function"
+sem_msg_return_outside_fn_end:
+
+sem_msg_array_len:
+    .str "array length must be usize literal"
+sem_msg_array_len_end:
+
+sem_msg_array_index_type:
+    .str "array index requires array type"
+sem_msg_array_index_type_end:
+sem_msg_array_index_int:
+    .str "array index must be unsigned integer"
+sem_msg_array_index_int_end:
+sem_msg_array_index_range:
+    .str "array index out of range"
+sem_msg_array_index_range_end:
+
+sem_msg_main_sig:
+    .str "invalid main signature"
+sem_msg_main_sig_end:

@@ -1,0 +1,6 @@
+fn main(args: (usize, *str)) -> i32 {
+    let a: [i32; 3] = [10, 20, 30];
+    let i: u8 = 3;
+    let x: i32 = a[i];
+    x
+}

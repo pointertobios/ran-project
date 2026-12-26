@@ -1,0 +1,27 @@
+fn early(flag: bool) -> i32 {
+    if flag {
+        return 10;
+    }
+    return 20;
+}
+
+fn unit_fn(n: i32) {
+    if n == 0 {
+        return;
+    }
+    let x: i32 = n;
+}
+
+fn ptr_null() -> *i32 {
+    return nullptr;
+}
+
+fn nested(x: i32) -> i32 {
+    {
+        return x + 1;
+    }
+}
+
+fn tuple_ret(x: i32) -> (i32, i32) {
+    return (x, x);
+}

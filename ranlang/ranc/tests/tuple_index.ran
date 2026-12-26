@@ -1,0 +1,10 @@
+type T = (i32, &u8);
+
+fn f(t: T, r: &(i32, u8)) -> &u8 {
+    let a: i32 = t.0;
+    let b: &u8 = t . 1usize;
+    let c: u8 = r.1;
+    let d: i32 = (1i32, 2u32) . 0;
+    let e: u8 = r.0x1;
+    b
+}

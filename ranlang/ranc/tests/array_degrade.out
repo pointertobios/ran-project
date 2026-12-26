@@ -1,0 +1,117 @@
+AST
+AstRoot
+  FunctionDecl name=take
+    Params
+      Param name=a
+        Type array len=2
+          Type builtin=i32
+    ReturnType
+      Type array len=2
+        Type builtin=i32
+    Body
+      Expression identifier name=a
+        Type array len=2
+          Type builtin=i32
+  FunctionDecl name=f
+    Params
+      Param name=ma
+        Type array len=2
+          Type builtin=i32 mut
+      Param name=mm
+        Type array len=2 mut
+          Type builtin=i32 mut
+      Param name=nested
+        Type array len=2
+          Type array len=2
+            Type builtin=i32 mut
+      Param name=flag
+        Type builtin=bool
+    ReturnType
+      Type builtin=i32
+    Body
+      Let name=a
+        Type array len=2
+          Type builtin=i32
+        Expression identifier name=ma
+          Type array len=2
+            Type builtin=i32
+      Let name=b
+        Expression call
+          Type array len=2
+            Type builtin=i32
+          Callee
+            Expression identifier name=take
+              Type function
+                Types
+                  Type array len=2
+                    Type builtin=i32
+                Type array len=2
+                  Type builtin=i32
+          Args
+            Expression identifier name=ma
+              Type array len=2
+                Type builtin=i32
+      Let name=c
+        Type array len=2
+          Type builtin=i32
+        Expression identifier name=mm
+          Type array len=2
+            Type builtin=i32
+      Let name=d
+        Type array len=2
+          Type builtin=i32
+        Expression if
+          Expression identifier name=flag
+            Type builtin=bool
+          Expression scope
+            Scope
+              Expression identifier name=ma
+                Type array len=2
+                  Type builtin=i32
+          Expression scope
+            Scope
+              Expression identifier name=mm
+                Type array len=2
+                  Type builtin=i32
+      Let name=n
+        Type array len=2
+          Type array len=2
+            Type builtin=i32
+        Expression identifier name=nested
+          Type array len=2
+            Type array len=2
+              Type builtin=i32
+      Let name=keep
+        Expression identifier name=ma
+          Type array len=2
+            Type builtin=i32 mut
+      Let name=rk
+        Type ref
+          Type builtin=i32 mut
+        Expression []
+          Type ref
+            Type builtin=i32 mut
+          Expression identifier name=keep
+            Type array len=2
+              Type builtin=i32 mut
+          Expression literal text="0"
+            Type builtin=usize
+      Let name=r
+        Type ref
+          Type builtin=i32
+        Expression []
+          Type ref
+            Type builtin=i32
+          Expression identifier name=a
+            Type array len=2
+              Type builtin=i32
+          Expression literal text="0"
+            Type builtin=usize
+      Expression []
+        Type ref
+          Type builtin=i32
+        Expression identifier name=b
+          Type array len=2
+            Type builtin=i32
+        Expression literal text="0"
+          Type builtin=usize

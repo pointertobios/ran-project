@@ -1,1 +1,1 @@
-ranc: error: usage: ranc <file>
+ranc: error: usage: ranc [--verbose-ast] -o/--output <path> <file>

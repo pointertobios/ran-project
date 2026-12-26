@@ -1,0 +1,121 @@
+AST
+AstRoot
+  FunctionDecl name=f
+    Params
+      Param name=s
+        Type builtin=str
+      Param name=r
+        Type ref
+          Type builtin=str
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Let name=parts
+        Type tuple
+          Types
+            Type builtin=usize
+            Type ptr
+              Type builtin=u8
+        Expression as
+          Type tuple
+            Types
+              Type builtin=usize
+              Type ptr
+                Type builtin=u8
+          Expression identifier name=s
+            Type builtin=str
+      Let name=parts2
+        Expression as
+          Type tuple
+            Types
+              Type builtin=usize
+              Type ptr
+                Type builtin=u8
+          Expression identifier name=s
+            Type builtin=str
+      Let name=len
+        Expression .
+          Type builtin=usize
+          Expression identifier name=parts
+            Type tuple
+              Types
+                Type builtin=usize
+                Type ptr
+                  Type builtin=u8
+          Expression literal text="0"
+            Type builtin=usize
+      Let name=p
+        Expression .
+          Type ptr
+            Type builtin=u8
+          Expression identifier name=parts
+            Type tuple
+              Types
+                Type builtin=usize
+                Type ptr
+                  Type builtin=u8
+          Expression literal text="1"
+            Type builtin=usize
+      Let name=b
+        Type builtin=u8
+        Expression *
+          Type builtin=u8
+          Expression identifier name=p
+            Type ptr
+              Type builtin=u8
+      Let name=rp
+        Expression as
+          Type tuple
+            Types
+              Type builtin=usize
+              Type ptr
+                Type builtin=u8
+          Expression identifier name=r
+            Type ref
+              Type builtin=str
+      Let name=tsize
+        Expression sizeof
+          Type builtin=usize
+          Expression paren
+            Type tuple
+              Types
+                Type builtin=usize
+                Type ptr
+                  Type builtin=u8
+            Args
+              Expression identifier name=parts
+                Type tuple
+                  Types
+                    Type builtin=usize
+                    Type ptr
+                      Type builtin=u8
+      Let name=usize_size
+        Expression sizeof
+          Type builtin=usize
+          Type builtin=usize
+      Let name=ptr_size
+        Expression sizeof
+          Type builtin=usize
+          Type ptr
+            Type builtin=u8
+      Let name=int_size
+        Expression sizeof
+          Type builtin=usize
+          Type builtin=i32
+      Let name=lit_size
+        Expression sizeof
+          Type builtin=usize
+          Expression paren
+            Type builtin=usize
+            Args
+              Expression literal text="1"
+                Type builtin=usize
+      Let name=tuple_type_size
+        Expression sizeof
+          Type builtin=usize
+          Type tuple
+            Types
+              Type builtin=usize
+              Type ptr
+                Type builtin=u8

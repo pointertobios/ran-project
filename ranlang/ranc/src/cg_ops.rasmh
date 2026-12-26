@@ -1,0 +1,1194 @@
+// ranc 后端运算符代码生成
+
+cg_type_kind: // rdi=类型节点 -> rax=节点种类或 0xffff
+    call cg_type_unwrap
+    test rax, rax
+    je cg_tk_none
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rax, [rcx + AN_KIND]
+    ret
+cg_tk_none:
+    mov rax, 0xffff
+    ret
+
+cg_emit_op: // rdi=运算符表达式节点 -> rax=槽偏移
+{
+    alias OP_NODE = rsp
+    alias OP_ID = rsp + 0x8
+    push rbx
+    sub rsp, 0x18
+    mov [OP_NODE], rdi
+    call ast_ptr
+    mov rcx, [rax + AN_OP_ID]
+    mov [OP_ID], rcx
+    cmp rcx, OP_ASSIGN
+    je cg_op_assign
+    cmp rcx, OP_DEREF
+    je cg_op_deref
+    cmp rcx, OP_DOT
+    je cg_op_dot
+    cmp rcx, OP_ADDR
+    je cg_op_addr
+    cmp rcx, OP_CAST
+    je cg_op_cast
+    cmp rcx, OP_SIZEOF
+    je cg_op_sizeof
+    cmp rcx, OP_INDEX
+    je cg_op_index
+    cmp rcx, OP_NEG
+    je cg_op_unary
+    cmp rcx, OP_POS
+    je cg_op_unary
+    cmp rcx, OP_LNOT
+    je cg_op_unary
+    cmp rcx, OP_BNOT
+    je cg_op_unary
+    jmp cg_op_binary
+cg_op_unary:
+    mov rdi, [OP_NODE]
+    call cg_emit_op_unary
+    jmp cg_op_done
+cg_op_binary:
+    mov rdi, [OP_NODE]
+    call cg_emit_op_binary
+    jmp cg_op_done
+cg_op_assign:
+    mov rdi, [OP_NODE]
+    call cg_emit_assign
+    jmp cg_op_done
+cg_op_deref:
+    mov rdi, [OP_NODE]
+    call cg_emit_deref
+    jmp cg_op_done
+cg_op_dot:
+    mov rdi, [OP_NODE]
+    call cg_emit_dot
+    jmp cg_op_done
+cg_op_addr:
+    mov rdi, [OP_NODE]
+    call cg_emit_addrof
+    jmp cg_op_done
+cg_op_cast:
+    mov rdi, [OP_NODE]
+    call cg_emit_cast
+    jmp cg_op_done
+cg_op_sizeof:
+    mov rdi, [OP_NODE]
+    call cg_emit_sizeof
+    jmp cg_op_done
+cg_op_index:
+    mov rdi, [OP_NODE]
+    call cg_emit_index
+cg_op_done:
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_emit_op_unary: // rdi=表达式节点 -> rax=槽偏移
+{
+    alias UO_NODE = rsp
+    alias UO_OP = rsp + 0x8
+    alias UO_LEFT = rsp + 0x10
+    alias UO_LTYPE = rsp + 0x18
+    alias UO_ETYPE = rsp + 0x20
+    alias UO_SLOT = rsp + 0x28
+    alias UO_LSLOT = rsp + 0x30
+    alias UO_RTYPE = rsp + 0x38
+    alias UO_RSIZE = rsp + 0x40
+    alias UO_RSLOT = rsp + 0x48
+    push rbx
+    sub rsp, 0x50
+    mov [UO_NODE], rdi
+    call ast_ptr
+    mov rcx, [rax + AN_OP_ID]
+    mov [UO_OP], rcx
+    mov rdi, [UO_NODE]
+    xor esi, esi
+    call cg_expr_operand
+    mov [UO_LEFT], rax
+    mov rdi, rax
+    call cg_expr_type
+    mov [UO_LTYPE], rax
+    mov rdi, rax
+    call cg_type_eval_node
+    mov [UO_ETYPE], rax
+    mov rdi, [UO_LEFT]
+    call cg_eval_slot
+    mov [UO_LSLOT], rax
+    mov rdi, 0
+    mov rsi, rax
+    mov rdx, [UO_ETYPE]
+    call cg_emit_load_scalar_slot
+    mov rcx, [UO_OP]
+    cmp rcx, OP_NEG
+    je cg_uo_neg
+    cmp rcx, OP_BNOT
+    je cg_uo_bnot
+    cmp rcx, OP_LNOT
+    je cg_uo_lnot
+    jmp cg_uo_ready
+cg_uo_neg:
+    lea rdi, [rel cg_neg_rax]
+    lea rsi, [rel cg_neg_rax_end]
+    call out_static
+    jmp cg_uo_ready
+cg_uo_bnot:
+    lea rdi, [rel cg_not_rax]
+    lea rsi, [rel cg_not_rax_end]
+    call out_static
+    jmp cg_uo_ready
+cg_uo_lnot:
+    lea rdi, [rel cg_xor_rax_1]
+    lea rsi, [rel cg_xor_rax_1_end]
+    call out_static
+cg_uo_ready:
+    mov rdi, [UO_NODE]
+    call cg_expr_type
+    mov [UO_RTYPE], rax
+    mov rdi, rax
+    call cg_type_size
+    mov [UO_RSIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [UO_RSLOT], rax
+    mov rdi, 0
+    mov rsi, rax
+    mov rdx, [UO_RTYPE]
+    call cg_emit_store_scalar_slot
+    mov rax, [UO_RSLOT]
+    add rsp, 0x50
+    pop rbx
+    ret
+}
+
+cg_emit_bool_cmp: // rdi=条件码编号, rsi=结果槽偏移 -> 把 rax/rcx 比较结果写入布尔
+{
+    alias BC_CC = rsp
+    alias BC_SLOT = rsp + 0x8
+    alias BC_T = rsp + 0x10
+    alias BC_E = rsp + 0x18
+    push rbx
+    sub rsp, 0x20
+    mov [BC_CC], rdi
+    mov [BC_SLOT], rsi
+    mov rdi, 2
+    mov rsi, 0
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_cmp_rax_rcx]
+    lea rsi, [rel cg_cmp_rax_rcx_end]
+    call out_static
+    call cg_new_label
+    mov [BC_T], rax
+    call cg_new_label
+    mov [BC_E], rax
+    mov rdi, [BC_CC]
+    mov rsi, [BC_T]
+    call cg_emit_jcc_label
+    mov rdi, [BC_E]
+    call cg_emit_jmp_label
+    mov rdi, [BC_T]
+    call cg_emit_label
+    lea rdi, [rel cg_mov_rdx_1]
+    lea rsi, [rel cg_mov_rdx_1_end]
+    call out_static
+    mov rdi, [BC_E]
+    call cg_emit_label
+    mov rdi, 2
+    mov rsi, [BC_SLOT]
+    mov rdx, 1
+    call cg_emit_store_reg_off
+    add rsp, 0x20
+    pop rbx
+    ret
+}
+
+cg_emit_op_binary: // rdi=表达式节点 -> rax=槽偏移
+{
+    alias BO_NODE = rsp
+    alias BO_OP = rsp + 0x8
+    alias BO_LEFT = rsp + 0x10
+    alias BO_RIGHT = rsp + 0x18
+    alias BO_LT = rsp + 0x20
+    alias BO_RT = rsp + 0x28
+    alias BO_LET = rsp + 0x30
+    alias BO_RET = rsp + 0x38
+    alias BO_RTYPE = rsp + 0x40
+    alias BO_LSLOT = rsp + 0x48
+    alias BO_RSLOT = rsp + 0x50
+    alias BO_RSIZE = rsp + 0x58
+    alias BO_RSLOTOUT = rsp + 0x60
+    alias BO_KIND_L = rsp + 0x68
+    alias BO_KIND_R = rsp + 0x70
+    push rbx
+    push r12
+    sub rsp, 0x78
+    mov [BO_NODE], rdi
+    call ast_ptr
+    mov rcx, [rax + AN_OP_ID]
+    mov [BO_OP], rcx
+    mov rdi, [BO_NODE]
+    xor esi, esi
+    call cg_expr_operand
+    mov [BO_LEFT], rax
+    mov rdi, [BO_NODE]
+    mov esi, 1
+    call cg_expr_operand
+    mov [BO_RIGHT], rax
+    mov rdi, [BO_LEFT]
+    call cg_expr_type
+    mov [BO_LT], rax
+    mov rdi, rax
+    call cg_type_eval_node
+    mov [BO_LET], rax
+    mov rdi, [BO_RIGHT]
+    call cg_expr_type
+    mov [BO_RT], rax
+    mov rdi, rax
+    call cg_type_eval_node
+    mov [BO_RET], rax
+    mov rdi, [BO_NODE]
+    call cg_expr_type
+    mov [BO_RTYPE], rax
+    mov rdi, [BO_LET]
+    call cg_type_kind
+    mov [BO_KIND_L], rax
+    mov rdi, [BO_RET]
+    call cg_type_kind
+    mov [BO_KIND_R], rax
+    // 指针算术
+    mov rcx, [BO_OP]
+    cmp rcx, OP_ADD
+    je cg_bo_ptr_check
+    cmp rcx, OP_SUB
+    jne cg_bo_int_check
+cg_bo_ptr_check:
+    cmp qword [BO_KIND_L], AN_TYPE_PTR
+    je cg_bo_ptr_arith
+    cmp qword [BO_KIND_R], AN_TYPE_PTR
+    je cg_bo_ptr_arith
+    jmp cg_bo_int_check
+cg_bo_int_check:
+    mov rcx, [BO_OP]
+    cmp rcx, OP_EQ
+    jb cg_bo_arith
+    cmp rcx, OP_GE
+    jbe cg_bo_cmp
+cg_bo_arith:
+    mov rdi, [BO_LEFT]
+    call cg_eval_slot
+    mov [BO_LSLOT], rax
+    mov rdi, [BO_RIGHT]
+    call cg_eval_slot
+    mov [BO_RSLOT], rax
+    mov rdi, 0
+    mov rsi, [BO_LSLOT]
+    mov rdx, [BO_LET]
+    call cg_emit_load_scalar_slot
+    mov rdi, 1
+    mov rsi, [BO_RSLOT]
+    mov rdx, [BO_RET]
+    call cg_emit_load_scalar_slot
+    mov rcx, [BO_OP]
+    cmp rcx, OP_ADD
+    je cg_bo_add
+    cmp rcx, OP_SUB
+    je cg_bo_sub
+    cmp rcx, OP_MUL
+    je cg_bo_mul
+    cmp rcx, OP_DIV
+    je cg_bo_div
+    cmp rcx, OP_MOD
+    je cg_bo_mod
+    cmp rcx, OP_BAND
+    je cg_bo_band
+    cmp rcx, OP_BOR
+    je cg_bo_bor
+    cmp rcx, OP_BXOR
+    je cg_bo_bxor
+    cmp rcx, OP_SHL
+    je cg_bo_shl
+    cmp rcx, OP_SHR
+    je cg_bo_shr
+    cmp rcx, OP_LAND
+    je cg_bo_land
+    cmp rcx, OP_LOR
+    je cg_bo_lor
+    jmp cg_bo_add
+cg_bo_add:
+    lea rdi, [rel cg_add_rax_rcx]
+    lea rsi, [rel cg_add_rax_rcx_end]
+    call out_static
+    jmp cg_bo_store
+cg_bo_sub:
+    lea rdi, [rel cg_sub_rax_rcx]
+    lea rsi, [rel cg_sub_rax_rcx_end]
+    call out_static
+    jmp cg_bo_store
+cg_bo_mul:
+    lea rdi, [rel cg_imul_rax_rcx]
+    lea rsi, [rel cg_imul_rax_rcx_end]
+    call out_static
+    jmp cg_bo_store
+cg_bo_div:
+cg_bo_mod:
+    mov rdi, [BO_RTYPE]
+    call cg_type_is_signed
+    test eax, eax
+    je cg_bo_udiv
+    lea rdi, [rel cg_mov_rdx_rax]
+    lea rsi, [rel cg_mov_rdx_rax_end]
+    call out_static
+    lea rdi, [rel cg_sar_rdx_63]
+    lea rsi, [rel cg_sar_rdx_63_end]
+    call out_static
+    lea rdi, [rel cg_idiv_rcx]
+    lea rsi, [rel cg_idiv_rcx_end]
+    call out_static
+    jmp cg_bo_div_done
+cg_bo_udiv:
+    mov rdi, 2
+    mov rsi, 0
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_div_rcx]
+    lea rsi, [rel cg_div_rcx_end]
+    call out_static
+cg_bo_div_done:
+    cmp qword [BO_OP], OP_MOD
+    jne cg_bo_store
+    lea rdi, [rel cg_mov_rax_rdx]
+    lea rsi, [rel cg_mov_rax_rdx_end]
+    call out_static
+    jmp cg_bo_store
+cg_bo_band:
+    lea rdi, [rel cg_and_rax_rcx]
+    lea rsi, [rel cg_and_rax_rcx_end]
+    call out_static
+    jmp cg_bo_store
+cg_bo_bor:
+    lea rdi, [rel cg_or_rax_rcx]
+    lea rsi, [rel cg_or_rax_rcx_end]
+    call out_static
+    jmp cg_bo_store
+cg_bo_bxor:
+    lea rdi, [rel cg_xor_rax_rcx]
+    lea rsi, [rel cg_xor_rax_rcx_end]
+    call out_static
+    jmp cg_bo_store
+cg_bo_shl:
+    lea rdi, [rel cg_shl_rax_cl]
+    lea rsi, [rel cg_shl_rax_cl_end]
+    call out_static
+    jmp cg_bo_store
+cg_bo_shr:
+    mov rdi, [BO_LET]
+    call cg_type_is_signed
+    test eax, eax
+    je cg_bo_shr_u
+    lea rdi, [rel cg_sar_rax_cl]
+    lea rsi, [rel cg_sar_rax_cl_end]
+    call out_static
+    jmp cg_bo_store
+cg_bo_shr_u:
+    lea rdi, [rel cg_shr_rax_cl]
+    lea rsi, [rel cg_shr_rax_cl_end]
+    call out_static
+    jmp cg_bo_store
+cg_bo_land:
+    lea rdi, [rel cg_and_rax_rcx]
+    lea rsi, [rel cg_and_rax_rcx_end]
+    call out_static
+    jmp cg_bo_store
+cg_bo_lor:
+    lea rdi, [rel cg_or_rax_rcx]
+    lea rsi, [rel cg_or_rax_rcx_end]
+    call out_static
+cg_bo_store:
+    mov rdi, [BO_RTYPE]
+    call cg_type_size
+    mov [BO_RSIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [BO_RSLOTOUT], rax
+    mov rdi, 0
+    mov rsi, rax
+    mov rdx, [BO_RTYPE]
+    call cg_emit_store_scalar_slot
+    mov rax, [BO_RSLOTOUT]
+    jmp cg_bo_done
+cg_bo_cmp:
+    mov rdi, [BO_LEFT]
+    call cg_eval_slot
+    mov [BO_LSLOT], rax
+    mov rdi, [BO_RIGHT]
+    call cg_eval_slot
+    mov [BO_RSLOT], rax
+    mov rdi, 0
+    mov rsi, [BO_LSLOT]
+    mov rdx, [BO_LET]
+    call cg_emit_load_scalar_slot
+    mov rdi, 1
+    mov rsi, [BO_RSLOT]
+    mov rdx, [BO_RET]
+    call cg_emit_load_scalar_slot
+    mov rdi, [BO_LET]
+    call cg_type_is_signed
+    mov r12, rax
+    mov rcx, [BO_OP]
+    cmp rcx, OP_EQ
+    je cg_bo_eq
+    cmp rcx, OP_NE
+    je cg_bo_ne
+    cmp rcx, OP_LT
+    je cg_bo_lt
+    cmp rcx, OP_GT
+    je cg_bo_gt
+    cmp rcx, OP_LE
+    je cg_bo_le
+    jmp cg_bo_ge
+cg_bo_eq:
+    mov rbx, 0
+    jmp cg_bo_cc
+cg_bo_ne:
+    mov rbx, 1
+    jmp cg_bo_cc
+cg_bo_lt:
+    test r12, r12
+    jne cg_bo_lt_s
+    mov rbx, 6
+    jmp cg_bo_cc
+cg_bo_lt_s:
+    mov rbx, 2
+    jmp cg_bo_cc
+cg_bo_gt:
+    test r12, r12
+    jne cg_bo_gt_s
+    mov rbx, 8
+    jmp cg_bo_cc
+cg_bo_gt_s:
+    mov rbx, 4
+    jmp cg_bo_cc
+cg_bo_le:
+    test r12, r12
+    jne cg_bo_le_s
+    mov rbx, 7
+    jmp cg_bo_cc
+cg_bo_le_s:
+    mov rbx, 3
+    jmp cg_bo_cc
+cg_bo_ge:
+    test r12, r12
+    jne cg_bo_ge_s
+    mov rbx, 9
+    jmp cg_bo_cc
+cg_bo_ge_s:
+    mov rbx, 5
+cg_bo_cc:
+    mov rdi, 1
+    call cg_slot_alloc
+    mov [BO_RSLOTOUT], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call cg_emit_bool_cmp
+    mov rax, [BO_RSLOTOUT]
+    jmp cg_bo_done
+cg_bo_ptr_arith:
+    mov rdi, [BO_LEFT]
+    call cg_eval_slot
+    mov [BO_LSLOT], rax
+    mov rdi, [BO_RIGHT]
+    call cg_eval_slot
+    mov [BO_RSLOT], rax
+    cmp qword [BO_OP], OP_SUB
+    jne cg_bo_ptr_one
+    cmp qword [BO_KIND_R], AN_TYPE_PTR
+    jne cg_bo_ptr_one
+    mov rdi, [BO_LET]
+    call cg_type_unwrap
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rdi, [rcx + AN_FIRST]
+    call cg_type_size
+    mov [BO_RSIZE], rax
+    mov rdi, 0
+    mov rsi, [BO_LSLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 1
+    mov rsi, [BO_RSLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    lea rdi, [rel cg_sub_rax_rcx]
+    lea rsi, [rel cg_sub_rax_rcx_end]
+    call out_static
+    mov rdi, 1
+    mov rsi, [BO_RSIZE]
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_mov_rdx_rax]
+    lea rsi, [rel cg_mov_rdx_rax_end]
+    call out_static
+    lea rdi, [rel cg_sar_rdx_63]
+    lea rsi, [rel cg_sar_rdx_63_end]
+    call out_static
+    lea rdi, [rel cg_idiv_rcx]
+    lea rsi, [rel cg_idiv_rcx_end]
+    call out_static
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [BO_RSLOTOUT], rax
+    mov rdi, 0
+    mov rsi, rax
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [BO_RSLOTOUT]
+    jmp cg_bo_done
+cg_bo_ptr_one:
+    cmp qword [BO_KIND_L], AN_TYPE_PTR
+    jne cg_bo_ptr_right
+    // 左侧为指针
+    mov rdi, [BO_LET]
+    call cg_type_unwrap
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rdi, [rcx + AN_FIRST]
+    call cg_type_size
+    mov [BO_RSIZE], rax
+    mov rdi, 0
+    mov rsi, [BO_LSLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 1
+    mov rsi, [BO_RSLOT]
+    mov rdx, [BO_RET]
+    call cg_emit_load_scalar_slot
+    mov rdi, 2
+    mov rsi, [BO_RSIZE]
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_imul_rcx_rdx]
+    lea rsi, [rel cg_imul_rcx_rdx_end]
+    call out_static
+    cmp qword [BO_OP], OP_SUB
+    je cg_bo_ptr_sub_int
+    lea rdi, [rel cg_add_rax_rcx]
+    lea rsi, [rel cg_add_rax_rcx_end]
+    call out_static
+    jmp cg_bo_ptr_store
+cg_bo_ptr_sub_int:
+    lea rdi, [rel cg_sub_rax_rcx]
+    lea rsi, [rel cg_sub_rax_rcx_end]
+    call out_static
+    jmp cg_bo_ptr_store
+cg_bo_ptr_right:
+    // 右侧为指针，只可能 + 整数
+    mov rdi, [BO_RET]
+    call cg_type_unwrap
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rdi, [rcx + AN_FIRST]
+    call cg_type_size
+    mov [BO_RSIZE], rax
+    mov rdi, 0
+    mov rsi, [BO_RSLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 1
+    mov rsi, [BO_LSLOT]
+    mov rdx, [BO_LET]
+    call cg_emit_load_scalar_slot
+    mov rdi, 2
+    mov rsi, [BO_RSIZE]
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_imul_rcx_rdx]
+    lea rsi, [rel cg_imul_rcx_rdx_end]
+    call out_static
+    lea rdi, [rel cg_add_rax_rcx]
+    lea rsi, [rel cg_add_rax_rcx_end]
+    call out_static
+cg_bo_ptr_store:
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [BO_RSLOTOUT], rax
+    mov rdi, 0
+    mov rsi, rax
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [BO_RSLOTOUT]
+    jmp cg_bo_done
+cg_bo_done:
+    add rsp, 0x78
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_emit_assign: // rdi=赋值表达式节点 -> rax=槽偏移
+{
+    alias AS_NODE = rsp
+    alias AS_LEFT = rsp + 0x8
+    alias AS_RIGHT = rsp + 0x10
+    alias AS_LT = rsp + 0x18
+    alias AS_TGT = rsp + 0x20
+    alias AS_TGT_SIZE = rsp + 0x28
+    alias AS_RAW = rsp + 0x30
+    alias AS_CONV = rsp + 0x38
+    alias AS_ADDR = rsp + 0x40
+    push rbx
+    sub rsp, 0x48
+    mov [AS_NODE], rdi
+    xor esi, esi
+    call cg_expr_operand
+    mov [AS_LEFT], rax
+    mov rdi, [AS_NODE]
+    mov esi, 1
+    call cg_expr_operand
+    mov [AS_RIGHT], rax
+    mov rdi, [AS_LEFT]
+    call cg_expr_type
+    mov [AS_LT], rax
+    mov rdi, rax
+    call cg_type_eval_node
+    mov [AS_TGT], rax
+    mov rdi, rax
+    call cg_type_size
+    mov [AS_TGT_SIZE], rax
+    mov rdi, [AS_RIGHT]
+    call cg_expr_raw
+    mov [AS_RAW], rax
+    mov rdi, [AS_RIGHT]
+    call cg_expr_type
+    mov rdi, [AS_RAW]
+    mov rsi, rax
+    mov rdx, [AS_TGT]
+    call cg_convert_slot
+    mov [AS_CONV], rax
+    mov rdi, [AS_TGT]
+    call cg_type_needs_resource_copy
+    test eax, eax
+    je cg_as_copy
+    mov rdi, [AS_TGT_SIZE]
+    call cg_slot_alloc
+    mov [AS_RAW], rax
+    mov rdi, [AS_CONV]
+    mov rsi, rax
+    mov rdx, [AS_TGT]
+    call cg_emit_value_copy
+    mov rax, [AS_RAW]
+    mov [AS_CONV], rax
+cg_as_copy:
+    mov rdi, [AS_LEFT]
+    call cg_lvalue_addr
+    mov [AS_ADDR], rax
+    mov rdi, [AS_CONV]
+    mov rsi, [AS_ADDR]
+    mov rdx, [AS_TGT_SIZE]
+    call cg_emit_copy_slot_ptr
+    mov rax, [AS_ADDR]
+    add rsp, 0x48
+    pop rbx
+    ret
+}
+
+cg_emit_deref: // rdi=解引用表达式节点 -> rax=槽偏移
+{
+    alias DR_NODE = rsp
+    alias DR_OP = rsp + 0x8
+    alias DR_SLOT = rsp + 0x10
+    alias DR_SIZE = rsp + 0x18
+    alias DR_RES = rsp + 0x20
+    push rbx
+    sub rsp, 0x28
+    mov [DR_NODE], rdi
+    xor esi, esi
+    call cg_expr_operand
+    mov [DR_OP], rax
+    mov rdi, rax
+    call cg_eval_slot
+    mov [DR_SLOT], rax
+    mov rdi, [DR_NODE]
+    call cg_expr_type
+    mov rdi, rax
+    call cg_type_size
+    mov [DR_SIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [DR_RES], rax
+    mov rdi, [DR_SLOT]
+    mov rsi, [DR_RES]
+    mov rdx, [DR_SIZE]
+    call cg_emit_copy_ptr_slot
+    mov rax, [DR_RES]
+    add rsp, 0x28
+    pop rbx
+    ret
+}
+
+cg_emit_addrof: // rdi=取地址表达式节点 -> rax=槽偏移
+{
+    push rbx
+    sub rsp, 0x8
+    xor esi, esi
+    call cg_expr_operand
+    mov rdi, rax
+    call cg_lvalue_addr
+    add rsp, 0x8
+    pop rbx
+    ret
+}
+
+cg_emit_dot: // rdi=元组索引表达式节点 -> rax=槽偏移
+{
+    alias DT_NODE = rsp
+    alias DT_LEFT = rsp + 0x8
+    alias DT_RIGHT = rsp + 0x10
+    alias DT_BASE = rsp + 0x18
+    alias DT_OFF = rsp + 0x20
+    alias DT_FTYPE = rsp + 0x28
+    alias DT_FSIZE = rsp + 0x30
+    alias DT_SLOT = rsp + 0x38
+    push rbx
+    sub rsp, 0x40
+    mov [DT_NODE], rdi
+    xor esi, esi
+    call cg_expr_operand
+    mov [DT_LEFT], rax
+    mov rdi, [DT_NODE]
+    mov esi, 1
+    call cg_expr_operand
+    mov [DT_RIGHT], rax
+    mov rdi, [DT_LEFT]
+    call cg_expr_type
+    mov rdi, rax
+    call cg_type_eval_node
+    mov rbx, rax
+    mov rdi, [DT_RIGHT]
+    call cg_node_name
+    mov rdi, rax
+    mov rsi, rdx
+    call cg_parse_int
+    mov rdi, rbx
+    mov rsi, rax
+    call cg_tuple_field_info
+    mov [DT_OFF], rax
+    mov [DT_FTYPE], rdx
+    mov [DT_FSIZE], rcx
+    mov rdi, [DT_LEFT]
+    call cg_eval_value_addr
+    mov [DT_BASE], rax
+    mov rdi, [DT_FSIZE]
+    call cg_slot_alloc
+    mov [DT_SLOT], rax
+    mov rdi, 8
+    mov rsi, [DT_BASE]
+    call cg_emit_load_ptr_reg_off
+    mov rdi, [DT_OFF]
+    call cg_emit_add_r11_imm
+    mov rdi, [DT_SLOT]
+    call cg_emit_lea_r10_off
+    mov rdi, [DT_FSIZE]
+    call cg_emit_copy_r11_r10
+    mov rax, [DT_SLOT]
+    add rsp, 0x40
+    pop rbx
+    ret
+}
+
+cg_emit_index: // rdi=数组索引表达式节点 -> rax=槽偏移
+{
+    alias IX_NODE = rsp
+    alias IX_LEFT = rsp + 0x8
+    alias IX_RIGHT = rsp + 0x10
+    alias IX_ARR = rsp + 0x18
+    alias IX_ELEM = rsp + 0x20
+    alias IX_ESIZE = rsp + 0x28
+    alias IX_BASE = rsp + 0x30
+    alias IX_IDX = rsp + 0x38
+    alias IX_RT = rsp + 0x40
+    alias IX_SLOT = rsp + 0x48
+    alias IX_LEN = rsp + 0x50
+    push rbx
+    sub rsp, 0x60
+    mov [IX_NODE], rdi
+    xor esi, esi
+    call cg_expr_operand
+    mov [IX_LEFT], rax
+    mov rdi, [IX_NODE]
+    mov esi, 1
+    call cg_expr_operand
+    mov [IX_RIGHT], rax
+    mov rdi, [IX_LEFT]
+    call cg_expr_type
+    mov rdi, rax
+    call cg_type_eval_node
+    mov [IX_ARR], rax
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rdi, [rcx + AN_FIRST]
+    mov [IX_ELEM], rdi
+    mov rsi, [rcx + AN_OP_ID]
+    shl rsi, 2
+    shr rsi, 2
+    mov [IX_LEN], rsi
+    call cg_type_size
+    mov [IX_ESIZE], rax
+    mov rdi, [IX_LEFT]
+    call cg_eval_value_addr
+    mov [IX_BASE], rax
+    mov rdi, [IX_RIGHT]
+    call cg_eval_slot
+    mov [IX_IDX], rax
+    mov rdi, [IX_RIGHT]
+    call cg_expr_type
+    mov rdi, rax
+    call cg_type_eval_node
+    mov [IX_RT], rax
+    mov rdi, 0
+    mov rsi, [IX_BASE]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 1
+    mov rsi, [IX_IDX]
+    mov rdx, [IX_RT]
+    call cg_emit_load_scalar_slot
+    mov rdi, [IX_RIGHT]
+    mov rsi, [IX_LEN]
+    mov rdx, [IX_RT]
+    mov rcx, [IX_IDX]
+    call cg_emit_index_bounds_check
+    mov rdi, 2
+    mov rsi, [IX_ESIZE]
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_imul_rcx_rdx]
+    lea rsi, [rel cg_imul_rcx_rdx_end]
+    call out_static
+    lea rdi, [rel cg_add_rax_rcx]
+    lea rsi, [rel cg_add_rax_rcx_end]
+    call out_static
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [IX_SLOT], rax
+    mov rdi, 0
+    mov rsi, rax
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [IX_SLOT]
+    add rsp, 0x60
+    pop rbx
+    ret
+}
+
+cg_emit_index_bounds_check: // rdi=索引表达式节点, rsi=数组长度, rdx=索引类型节点, rcx=索引槽偏移
+{
+    alias IBC_NODE = rsp
+    alias IBC_LEN = rsp + 0x8
+    alias IBC_TYPE = rsp + 0x10
+    alias IBC_SLOT = rsp + 0x18
+    alias IBC_ISIZE = rsp + 0x20
+    alias IBC_PANIC = rsp + 0x28
+    alias IBC_SKIP = rsp + 0x30
+    push rbx
+    sub rsp, 0x40
+    mov [IBC_NODE], rdi
+    mov [IBC_LEN], rsi
+    mov [IBC_TYPE], rdx
+    mov [IBC_SLOT], rcx
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_EXPR_LITERAL
+    je cg_ibc_done
+    mov rdi, [IBC_TYPE]
+    call cg_type_size
+    mov [IBC_ISIZE], rax
+    call cg_new_label
+    mov [IBC_PANIC], rax
+    call cg_new_label
+    mov [IBC_SKIP], rax
+    cmp qword [IBC_ISIZE], 8
+    jbe cg_ibc_compare
+    mov rdi, 2
+    mov rsi, [IBC_SLOT]
+    sub rsi, 8
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    lea rdi, [rel cg_test_rdx]
+    lea rsi, [rel cg_test_rdx_end]
+    call out_static
+    mov rdi, 1
+    mov rsi, [IBC_PANIC]
+    call cg_emit_jcc_label
+cg_ibc_compare:
+    mov rdi, 2
+    mov rsi, [IBC_LEN]
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_cmp_rcx_rdx]
+    lea rsi, [rel cg_cmp_rcx_rdx_end]
+    call out_static
+    mov rdi, 6
+    mov rsi, [IBC_SKIP]
+    call cg_emit_jcc_label
+    mov rdi, [IBC_PANIC]
+    call cg_emit_label
+    mov rdi, 4
+    xor esi, esi
+    call cg_emit_lea_reg_strlabel
+    mov rdi, 3
+    mov rsi, 0x19
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_call_ranlang_panic]
+    lea rsi, [rel cg_call_ranlang_panic_end]
+    call out_static
+    mov rdi, [IBC_SKIP]
+    call cg_emit_label
+cg_ibc_done:
+    add rsp, 0x40
+    pop rbx
+    ret
+}
+
+cg_emit_sizeof: // rdi=sizeof 表达式节点 -> rax=槽偏移
+{
+    alias SZ_NODE = rsp
+    alias SZ_OP = rsp + 0x8
+    alias SZ_SIZE = rsp + 0x10
+    alias SZ_SLOT = rsp + 0x18
+    push rbx
+    sub rsp, 0x20
+    mov [SZ_NODE], rdi
+    xor esi, esi
+    call cg_expr_operand
+    mov [SZ_OP], rax
+    mov rdi, rax
+    call ast_ptr
+    mov rdi, [rax + AN_KIND]
+    call cg_is_type_kind
+    test eax, eax
+    je cg_sz_expr
+    mov rdi, [SZ_OP]
+    call cg_type_size
+    jmp cg_sz_have
+cg_sz_expr:
+    mov rdi, [SZ_OP]
+    call cg_expr_type
+    mov rdi, rax
+    call cg_type_size
+cg_sz_have:
+    mov [SZ_SIZE], rax
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [SZ_SLOT], rax
+    mov rdi, 0
+    mov rsi, [SZ_SIZE]
+    call cg_emit_mov_reg_imm
+    mov rdi, 0
+    mov rsi, [SZ_SLOT]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [SZ_SLOT]
+    add rsp, 0x20
+    pop rbx
+    ret
+}
+
+cg_emit_cast: // rdi=as 表达式节点 -> rax=槽偏移
+{
+    alias CP_NODE = rsp
+    alias CP_LEFT = rsp + 0x8
+    alias CP_ST = rsp + 0x10
+    alias CP_SRC = rsp + 0x18
+    alias CP_SLOT = rsp + 0x20
+    alias CP_TGT = rsp + 0x28
+    alias CP_TSIZE = rsp + 0x30
+    alias CP_OUT = rsp + 0x38
+    alias CP_TMP = rsp + 0x40
+    push rbx
+    sub rsp, 0x48
+    mov [CP_NODE], rdi
+    xor esi, esi
+    call cg_expr_operand
+    mov [CP_LEFT], rax
+    mov rdi, rax
+    call cg_expr_type
+    mov [CP_ST], rax
+    mov rdi, rax
+    call cg_type_eval_node
+    mov [CP_SRC], rax
+    mov rdi, [CP_LEFT]
+    call cg_eval_slot
+    mov [CP_SLOT], rax
+    mov rdi, [CP_NODE]
+    call cg_expr_type
+    mov [CP_TGT], rax
+    mov rdi, rax
+    call cg_type_size
+    mov [CP_TSIZE], rax
+    mov rdi, [CP_TGT]
+    call cg_type_kind
+    cmp rax, AN_TYPE_PTR
+    je cg_cp_ptr
+    cmp rax, AN_TYPE
+    je cg_cp_tuple
+    // 目标为内建标量
+    mov rdi, [CP_SRC]
+    call cg_type_kind
+    cmp rax, AN_TYPE_BUILTIN
+    jne cg_cp_src_bits
+    mov rdi, [CP_SRC]
+    call cg_type_builtin_id
+    cmp rax, BI_STR
+    je cg_cp_zero_target
+    mov rdi, 0
+    mov rsi, [CP_SLOT]
+    mov rdx, [CP_SRC]
+    call cg_emit_load_scalar_slot
+    jmp cg_cp_store_target
+cg_cp_src_bits:
+    mov rdi, 0
+    mov rsi, [CP_SLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+cg_cp_store_target:
+    mov rdi, [CP_TSIZE]
+    call cg_slot_alloc
+    mov [CP_OUT], rax
+    cmp qword [CP_TSIZE], 8
+    jbe cg_cp_store_low
+    mov rdi, 0
+    mov rsi, rax
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rdi, [CP_SRC]
+    call cg_type_is_signed
+    test eax, eax
+    je cg_cp_high_zero
+    lea rdi, [rel cg_mov_rdx_rax]
+    lea rsi, [rel cg_mov_rdx_rax_end]
+    call out_static
+    lea rdi, [rel cg_sar_rdx_63]
+    lea rsi, [rel cg_sar_rdx_63_end]
+    call out_static
+    jmp cg_cp_store_high
+cg_cp_high_zero:
+    mov rdi, 2
+    mov rsi, 0
+    call cg_emit_mov_reg_imm
+cg_cp_store_high:
+    mov rdi, 2
+    mov rsi, [CP_OUT]
+    sub rsi, 8
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [CP_OUT]
+    jmp cg_cast_done
+cg_cp_store_low:
+    mov rdi, 0
+    mov rsi, [CP_OUT]
+    mov rdx, [CP_TSIZE]
+    call cg_emit_store_reg_off
+    mov rax, [CP_OUT]
+    jmp cg_cast_done
+cg_cp_ptr:
+    mov rdi, 0
+    mov rsi, [CP_SLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [CP_OUT], rax
+    mov rdi, 0
+    mov rsi, rax
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [CP_OUT]
+    jmp cg_cast_done
+cg_cp_tuple:
+    mov rdi, [CP_SRC]
+    call cg_type_kind
+    cmp rax, AN_TYPE_ARRAY
+    je cg_cp_array
+    mov rdi, [CP_SRC]
+    call cg_type_builtin_id
+    cmp rax, BI_STR
+    jne cg_cp_zero_target
+    mov rdi, [CP_TSIZE]
+    call cg_slot_alloc
+    mov [CP_OUT], rax
+    mov rdi, [CP_SLOT]
+    mov rsi, [CP_OUT]
+    mov rdx, [CP_TSIZE]
+    call cg_emit_copy_slot_slot
+    mov rax, [CP_OUT]
+    jmp cg_cast_done
+cg_cp_array:
+    mov rdi, [CP_LEFT]
+    call cg_eval_value_addr
+    mov [CP_TMP], rax
+    mov rdi, [CP_SRC]
+    call cg_type_unwrap
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rax, [rcx + AN_OP_ID]
+    shl rax, 2
+    shr rax, 2
+    mov rbx, rax
+    mov rdi, [CP_TSIZE]
+    call cg_slot_alloc
+    mov [CP_OUT], rax
+    mov rdi, 0
+    mov rsi, rbx
+    call cg_emit_mov_reg_imm
+    mov rdi, 0
+    mov rsi, [CP_OUT]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rdi, 0
+    mov rsi, [CP_TMP]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 0
+    mov rsi, [CP_OUT]
+    sub rsi, 8
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [CP_OUT]
+    jmp cg_cast_done
+cg_cp_zero_target:
+    mov rdi, [CP_TSIZE]
+    call cg_slot_alloc
+    mov [CP_OUT], rax
+    mov rdi, rax
+    mov rsi, [CP_TSIZE]
+    call cg_emit_zero_slot
+    mov rax, [CP_OUT]
+cg_cast_done:
+    add rsp, 0x48
+    pop rbx
+    ret
+}
+
+cg_imul_rcx_rdx:
+    .str "    imul rcx, rdx\n"
+cg_imul_rcx_rdx_end:
+
+cg_cmp_rcx_rdx:
+    .str "    cmp rcx, rdx\n"
+cg_cmp_rcx_rdx_end:
+cg_test_rdx:
+    .str "    test rdx, rdx\n"
+cg_test_rdx_end:
+cg_call_ranlang_panic:
+    .str "    call ranlang.panic\n"
+cg_call_ranlang_panic_end:

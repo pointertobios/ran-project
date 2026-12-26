@@ -1,0 +1,23 @@
+fn f(a: [i32; 3], ma: mut [i32; 3], ra: &[i32; 3], rma: &mut [i32; 3], idx: u8) {
+    let x: i32 = a[0];
+    let r1: &i32 = a[1];
+    let r2: &i32 = ra[idx];
+    let r3: &mut i32 = ma[2];
+    let r4: &mut i32 = rma[0];
+    ma[1] = 5;
+    rma[2] = 6;
+    let p1 = a as (usize, *i32);
+    let p2 = ma as (usize, *mut i32);
+    let p3 = ra as (usize, *i32);
+    let p4 = rma as (usize, *mut i32);
+    let lit = a[1u8 + 1];
+    let nested: [[i32; 2]; 2] = [[1, 2], [3, 4]];
+    let nr: &i32 = nested[1][0];
+    let mutn: mut = [[1, 2], [3, 4]];
+    let nmr: &mut usize = mutn[0][1];
+    let rlit2: &i32 = [10i32, 20i32][1];
+    let p5 = [1i32, 2i32] as (usize, *i32);
+    let m2: mut = [1, 2];
+    let mr: &mut usize = m2[0];
+    let mp = m2 as (usize, *mut usize);
+}

@@ -1,0 +1,110 @@
+AST
+AstRoot
+  FunctionDecl name=early
+    Params
+      Param name=flag
+        Type builtin=bool
+    ReturnType
+      Type builtin=i32
+    Body
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression identifier name=flag
+            Type builtin=bool
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="10"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Return
+        Expression literal text="20"
+          Type builtin=i32
+  FunctionDecl name=unit_fn
+    Params
+      Param name=n
+        Type builtin=i32
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ==
+            Type builtin=bool
+            Expression identifier name=n
+              Type builtin=i32
+            Expression literal text="0"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=x
+        Type builtin=i32
+        Expression identifier name=n
+          Type builtin=i32
+  FunctionDecl name=ptr_null
+    Params
+    ReturnType
+      Type ptr
+        Type builtin=i32
+    Body
+      Return
+        Expression literal text="nullptr"
+          Type ptr
+            Type builtin=i32
+  FunctionDecl name=nested
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Statement
+        Expression scope
+          Type tuple
+            Types
+          Scope
+            Return
+              Expression +
+                Type builtin=i32
+                Expression identifier name=x
+                  Type builtin=i32
+                Expression literal text="1"
+                  Type builtin=i32
+  FunctionDecl name=tuple_ret
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type tuple
+        Types
+          Type builtin=i32
+          Type builtin=i32
+    Body
+      Return
+        Expression paren
+          Type tuple
+            Types
+              Type builtin=i32
+              Type builtin=i32
+          Args
+            Expression identifier name=x
+              Type builtin=i32
+            Expression identifier name=x
+              Type builtin=i32

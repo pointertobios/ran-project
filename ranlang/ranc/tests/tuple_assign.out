@@ -1,0 +1,103 @@
+AST
+AstRoot
+  FunctionDecl name=f
+    Params
+      Param name=t
+        Type tuple mut
+          Types
+            Type builtin=i32
+            Type builtin=i32
+      Param name=p
+        Type ptr
+          Type tuple mut
+            Types
+              Type builtin=i32
+              Type builtin=i32
+      Param name=r
+        Type ref
+          Type tuple mut
+            Types
+              Type builtin=i32
+              Type builtin=i32
+      Param name=u
+        Type tuple
+          Types
+            Type builtin=i32 mut
+            Type builtin=i32
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression .
+            Type builtin=i32 mut
+            Expression identifier name=t
+              Type tuple mut
+                Types
+                  Type builtin=i32
+                  Type builtin=i32
+            Expression literal text="0"
+              Type builtin=usize
+          Expression literal text="1"
+            Type builtin=i32
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression .
+            Type builtin=i32 mut
+            Expression paren
+              Type tuple mut
+                Types
+                  Type builtin=i32
+                  Type builtin=i32
+              Args
+                Expression *
+                  Type tuple mut
+                    Types
+                      Type builtin=i32
+                      Type builtin=i32
+                  Expression identifier name=p
+                    Type ptr
+                      Type tuple mut
+                        Types
+                          Type builtin=i32
+                          Type builtin=i32
+            Expression literal text="1"
+              Type builtin=usize
+          Expression literal text="2"
+            Type builtin=i32
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression .
+            Type builtin=i32 mut
+            Expression identifier name=r
+              Type ref
+                Type tuple mut
+                  Types
+                    Type builtin=i32
+                    Type builtin=i32
+            Expression literal text="0"
+              Type builtin=usize
+          Expression literal text="3"
+            Type builtin=i32
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression .
+            Type builtin=i32 mut
+            Expression identifier name=u
+              Type tuple
+                Types
+                  Type builtin=i32 mut
+                  Type builtin=i32
+            Expression literal text="0"
+              Type builtin=usize
+          Expression literal text="4"
+            Type builtin=i32

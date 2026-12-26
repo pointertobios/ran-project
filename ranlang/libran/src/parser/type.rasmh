@@ -1,21 +1,57 @@
-type_append_node: // rdi=父 AST, rsi=1-based token 索引或 0（() 单元类型） -> rax=Type 节点索引
+type_new_node: // rdi=1-based token 索引或 0（() 单元类型 / 元组） -> rax=Type 节点索引
 {
     push rbx
     push r12
-    push r13
     mov r12, rdi
-    mov r13, rsi
     mov rdi, AN_TYPE
     call ast_new_node
     mov rbx, rax
     mov rdi, rax
     call ast_ptr
-    mov [rax + AN_TOKIDX], r13
-    mov rdi, r12
-    mov rsi, rbx
+    mov [rax + AN_TOKIDX], r12
+    mov rax, rbx
+    pop r12
+    pop rbx
+    ret
+}
+
+type_new_empty_tuple: // -> rax=空元组 Type 节点索引
+{
+    push rbx
+    push r12
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov r12, rax
+    xor edi, edi
+    call type_new_node
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, r12
     call ast_append_child
     mov rax, rbx
-    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+type_append_node: // rdi=父 AST, rsi=1-based token 索引或 0 -> rax=Type 节点索引
+{
+    push rbx
+    push r12
+    mov rbx, rdi
+    test rsi, rsi
+    jne type_append_ident
+    call type_new_empty_tuple
+    jmp type_append_ready
+type_append_ident:
+    mov rdi, rsi
+    call type_new_node
+type_append_ready:
+    mov r12, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call ast_append_child
+    mov rax, r12
     pop r12
     pop rbx
     ret
@@ -23,103 +59,699 @@ type_append_node: // rdi=父 AST, rsi=1-based token 索引或 0（() 单元类�
 
 parse_type: // rdi=父 AST, rsi=当前 tt 节点, rdx=缺失类型时的定位 token -> rax=类型之后 tt 节点
 {
-    alias PT_PARENT = rsp
-    alias PT_FALLBACK = rsp + 0x8
     push rbx
     push r12
     push r13
     push r14
     push r15
-    sub rsp, 0x10
-    mov [PT_PARENT], rdi
-    mov [PT_FALLBACK], rdx
+    mov r12, rdi
     mov r13, rsi
+    mov r14, rdx
+    mov rdi, r13
+    mov rsi, r14
+    call parse_type_node
+    mov rbx, rdx
+    mov rdi, r12
+    mov rsi, rax
+    call ast_append_child
+    mov rax, rbx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+parse_type_node: // rdi=当前 tt 节点, rsi=缺失类型时的定位 token -> rax=Type 节点索引, rdx=类型之后 tt 节点
+{
+    alias PTN_TT = rsp
+    alias PTN_FALLBACK = rsp + 0x8
+    alias PTN_MUTTOK = rsp + 0x10
+    alias PTN_NEXT = rsp + 0x18
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x20
+    mov [PTN_TT], rdi
+    mov [PTN_FALLBACK], rsi
+    mov r13, rdi
     test r13, r13
-    je pt_missing
+    je ptn_not_mut
     mov rdi, r13
     call tt_ptr
     mov rcx, [rax + TT_KIND]
     cmp rcx, TTG_TOKEN
-    je pt_token
+    jne ptn_not_mut
+    mov r15, [rax + TT_TOKIDX]
+    mov [PTN_MUTTOK], r15
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_IDENT
+    jne ptn_not_mut
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne ptn_not_mut
+    cmp qword [rax + TK_LEN], 3
+    jne ptn_not_mut
+    mov rdx, [rax + TK_PTR]
+    cmp byte [rdx], 0x6d
+    jne ptn_not_mut
+    cmp byte [rdx + 0x1], 0x75
+    jne ptn_not_mut
+    cmp byte [rdx + 0x2], 0x74
+    jne ptn_not_mut
+    mov rdi, r13
+    call tt_ptr
+    mov rdi, [rax + TT_NEXT]
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je ptn_missing_inner
+    mov rdi, r14
+    mov rsi, [PTN_MUTTOK]
+    call parse_type_core
+    mov r12, rax
+    mov [PTN_NEXT], rdx
+    mov rdi, r12
+    call ast_ptr
+    mov rcx, [rax + AN_OP_ID]
+    mov rdx, 1
+    shl rdx, 63
+    test rcx, rdx
+    jne ptn_dup_mut
+    or rcx, rdx
+    mov [rax + AN_OP_ID], rcx
+    mov rax, r12
+    mov rdx, [PTN_NEXT]
+    jmp ptn_done
+ptn_dup_mut:
+    mov rdx, 1
+    shl rdx, 62
+    or rcx, rdx
+    mov [rax + AN_OP_ID], rcx
+    mov rax, r12
+    mov rdx, [PTN_NEXT]
+    jmp ptn_done
+ptn_missing_inner:
+    mov rdi, [PTN_MUTTOK]
+    lea rsi, [rel pmsg_expected_type]
+    lea rdx, [rel pmsg_expected_type_end]
+    call die_tok
+ptn_not_mut:
+    mov rdi, [PTN_TT]
+    mov rsi, [PTN_FALLBACK]
+    call parse_type_core
+ptn_done:
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+parse_type_core: // rdi=当前 tt 节点, rsi=缺失类型时的定位 token -> rax=Type 节点索引, rdx=类型之后 tt 节点
+{
+    alias TN_FALLBACK = rsp
+    alias TN_GROUP = rsp + 0x8
+    alias TN_OUTER = rsp + 0x10
+    alias TN_LIST = rsp + 0x18
+    alias TN_FIRST = rsp + 0x20
+    alias TN_FUNC = rsp + 0x28
+    alias TN_PLIST = rsp + 0x30
+    alias TN_FNTOK = rsp + 0x38
+    alias TN_PREV_END = rsp + 0x40
+    alias TN_GT_TOK = rsp + 0x48
+    alias TN_CUR = rsp + 0x50
+    alias TN_CONV = rsp + 0x58
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x60
+    mov [TN_FALLBACK], rsi
+    mov r13, rdi
+    test r13, r13
+    je tn_missing
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    je tn_token
     cmp rcx, TTG_PAREN
-    je pt_paren
-    jmp pt_bad_group
-pt_token:
-    mov r14, [rax + TT_NEXT]
+    je tn_paren
+    cmp rcx, TTG_BRACKET
+    je tn_bracket
+    jmp tn_bad_group
+tn_token:
     mov r15, [rax + TT_TOKIDX]
     mov rdi, r15
     call tok1_ptr
     mov rcx, [rax + TK_KIND]
     cmp rcx, TK_IDENT
-    je pt_ident
+    je tn_ident
     cmp rcx, TK_LITERAL
-    je pt_literal
+    je tn_literal
     cmp rcx, TK_PUNCT
-    je pt_punct
-    jmp pt_bad_tok
-pt_ident:
+    je tn_punct
+    jmp tn_bad_tok
+tn_ident:
     mov rcx, [rax + TK_SUB]
     test rcx, rcx
-    jne pt_bad_tok
-    mov rdi, [PT_PARENT]
-    mov rsi, r15
-    call type_append_node
-    mov rax, r14
-    jmp pt_done
-pt_literal:
+    jne tn_bad_tok
+    cmp qword [rax + TK_LEN], 2
+    jne tn_ident_check_mut
+    mov rdx, [rax + TK_PTR]
+    cmp byte [rdx], 0x66
+    jne tn_path
+    cmp byte [rdx + 0x1], 0x6e
+    je tn_func
+    jmp tn_path
+tn_ident_check_mut:
+    cmp qword [rax + TK_LEN], 3
+    jne tn_path
+    mov rdx, [rax + TK_PTR]
+    cmp byte [rdx], 0x6d
+    jne tn_path
+    cmp byte [rdx + 0x1], 0x75
+    jne tn_path
+    cmp byte [rdx + 0x2], 0x74
+    je tn_bad_tok
+    jmp tn_path
+tn_literal:
     mov rcx, [rax + TK_SUB]
     cmp rcx, SU_LIT_INVALID
-    je pt_bad_literal
-    jmp pt_bad_tok
-pt_punct:
+    je tn_bad_literal
+    jmp tn_bad_tok
+tn_punct:
     mov rcx, [rax + TK_SUB]
     test rcx, rcx
-    jne pt_bad_char
-    jmp pt_bad_tok
-pt_bad_tok:
+    jne tn_bad_char
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3a
+    je tn_path
+    cmp edx, 0x2a
+    je tn_ptr
+    cmp edx, 0x26
+    je tn_ref
+    jmp tn_bad_tok
+tn_path:
+    xor edi, edi
+    call type_new_node
+    mov r12, rax
+    mov rdi, r13
+    mov rsi, r15
+    mov rdx, r12
+    xor ecx, ecx
+    call parse_path
+    mov rdx, rax
+    mov rax, r12
+    jmp tn_done
+tn_ptr:
+    mov edi, AN_TYPE_PTR
+    jmp tn_prefix
+tn_ref:
+    mov edi, AN_TYPE_REF
+tn_prefix:
+    call ast_new_node
+    mov r12, rax
+    mov rdi, r12
+    call ast_ptr
+    mov [rax + AN_TOKIDX], r15
+    mov rdi, r13
+    call tt_ptr
+    mov rdi, [rax + TT_NEXT]
+    call parse_skip_trivia
+    test rax, rax
+    je tn_prefix_missing
+    mov rdi, rax
+    mov rsi, r15
+    call parse_type_node
+    mov [TN_FIRST], rdx
+    mov rdi, r12
+    mov rsi, rax
+    call ast_append_child
+    mov rax, r12
+    mov rdx, [TN_FIRST]
+    jmp tn_done
+tn_prefix_missing:
     mov rdi, r15
     lea rsi, [rel pmsg_expected_type]
     lea rdx, [rel pmsg_expected_type_end]
     call die_tok
-pt_bad_literal:
+tn_bad_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_type]
+    lea rdx, [rel pmsg_expected_type_end]
+    call die_tok
+tn_bad_literal:
     mov rdi, r15
     lea rsi, [rel pmsg_invalid_literal]
     lea rdx, [rel pmsg_invalid_literal_end]
     call die_tok
-pt_bad_char:
+tn_bad_char:
     mov rdi, r15
     lea rsi, [rel pmsg_invalid_char]
     lea rdx, [rel pmsg_invalid_char_end]
     call die_tok
-pt_paren:
-    mov r14, [rax + TT_NEXT]
-    mov r15, [rax + TT_FIRST]
+tn_paren:
+    mov rbx, [rax + TT_NEXT]
+    mov [TN_OUTER], rbx
+    mov rcx, [rax + TT_TOKIDX]
+    mov [TN_GROUP], rcx
+    mov r14, [rax + TT_FIRST]
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je tn_paren_unit
+    mov rdi, r14
+    mov rsi, [TN_GROUP]
+    call parse_type_node
+    mov r12, rax
+    mov [TN_FIRST], rax
+    mov r14, rdx
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je tn_paren_unwrap
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne tn_bad_sep
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
     mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne tn_bad_sep
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne tn_bad_sep
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2c
+    jne tn_bad_sep
+    mov [TN_GROUP], r15
+    mov r14, rbx
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov [TN_LIST], rax
+    mov rdi, rax
+    mov rsi, [TN_FIRST]
+    call ast_append_child
+    test r14, r14
+    je tn_tuple_finish
+tn_tuple_loop:
+    mov rdi, r14
+    mov rsi, [TN_GROUP]
+    call parse_type_node
+    mov r12, rax
+    mov r14, rdx
+    mov rdi, [TN_LIST]
+    mov rsi, r12
+    call ast_append_child
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je tn_tuple_finish
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne tn_bad_sep
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne tn_bad_sep
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne tn_bad_sep
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2c
+    jne tn_bad_sep
+    mov [TN_GROUP], r15
+    mov r14, rbx
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    jne tn_tuple_loop
+tn_tuple_finish:
+    xor edi, edi
+    call type_new_node
+    mov r12, rax
+    mov rdi, r12
+    mov rsi, [TN_LIST]
+    call ast_append_child
+    mov rax, r12
+    mov rdx, [TN_OUTER]
+    jmp tn_done
+tn_paren_unit:
+    call type_new_empty_tuple
+    mov rdx, [TN_OUTER]
+    jmp tn_done
+tn_paren_unwrap:
+    mov rax, [TN_FIRST]
+    mov rdx, [TN_OUTER]
+    jmp tn_done
+tn_func:
+    mov [TN_FNTOK], r15
+    mov rdi, AN_TYPE_FUNC
+    call ast_new_node
+    mov [TN_FUNC], rax
+    mov rdi, rax
+    call ast_ptr
+    mov rcx, [TN_FNTOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov [TN_PLIST], rax
+    mov rdi, [TN_FUNC]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, r13
+    call parse_calling_convention
+    mov [TN_CONV], rdx
+    test rcx, rcx
+    je tn_func_conv_saved
+    mov rdx, [TN_CONV]
+    or rdx, AN_TYPE_CONV_EXPLICIT
+    mov [TN_CONV], rdx
+tn_func_conv_saved:
+    mov r13, rax
+    mov rdi, [TN_FUNC]
+    call ast_ptr
+    mov rcx, [TN_CONV]
+    mov [rax + AN_OP_ID], rcx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je tn_func_missing_paren
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_PAREN
+    jne tn_func_missing_paren
+    mov rcx, [rax + TT_NEXT]
+    mov [TN_OUTER], rcx
+    mov r14, [rax + TT_FIRST]
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+tn_func_ploop:
+    test r14, r14
+    je tn_func_ret
+    mov rdi, r14
+    mov rsi, [TN_FNTOK]
+    call parse_type_node
+    mov r14, rdx
+    mov rdi, [TN_PLIST]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je tn_func_ret
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne tn_func_bad_sep_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne tn_func_bad_sep_tok
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne tn_func_bad_sep_tok
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2c
+    jne tn_func_bad_sep_tok
+    mov r14, rbx
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    jmp tn_func_ploop
+tn_func_bad_sep_group:
+    mov rdi, r14
+    lea rsi, [rel pmsg_expected_comma_or_rparen]
+    lea rdx, [rel pmsg_expected_comma_or_rparen_end]
+    call die_tt
+tn_func_bad_sep_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_comma_or_rparen]
+    lea rdx, [rel pmsg_expected_comma_or_rparen_end]
+    call die_tok
+tn_func_missing_paren:
+    mov rdi, [TN_FNTOK]
+    lea rsi, [rel pmsg_expected_lparen]
+    lea rdx, [rel pmsg_expected_lparen_end]
+    call die_tok
+tn_func_ret:
+    mov r13, [TN_OUTER]
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je tn_func_default_ret
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne tn_func_default_ret
+    mov r14, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne tn_func_default_ret
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne tn_func_default_ret
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2d
+    jne tn_func_default_ret
+    mov rcx, [rax + TK_PTR]
+    add rcx, [rax + TK_LEN]
+    mov [TN_PREV_END], rcx
+    test r14, r14
+    je tn_func_default_ret
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne tn_func_default_ret
+    mov rcx, [rax + TT_TOKIDX]
+    mov [TN_GT_TOK], rcx
+    mov rbx, [rax + TT_NEXT]
+    mov rdi, rcx
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne tn_func_default_ret
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne tn_func_default_ret
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3e
+    jne tn_func_default_ret
+    mov rcx, [rax + TK_PTR]
+    cmp rcx, [TN_PREV_END]
+    jne tn_func_default_ret
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    mov rdi, r13
+    mov rsi, [TN_GT_TOK]
+    call parse_type_node
+    mov [TN_CUR], rdx
+    mov rdi, [TN_FUNC]
+    mov rsi, rax
+    call ast_append_child
+    mov r13, [TN_CUR]
+    jmp tn_func_done
+tn_func_default_ret:
+    mov [TN_CUR], r13
+    call type_new_empty_tuple
+    mov rdi, [TN_FUNC]
+    mov rsi, rax
+    call ast_append_child
+    mov r13, [TN_CUR]
+tn_func_done:
+    mov rax, [TN_FUNC]
+    mov rdx, r13
+    jmp tn_done
+tn_bracket:
+    mov rcx, [rax + TT_NEXT]
+    mov [TN_OUTER], rcx
+    mov rcx, [rax + TT_TOKIDX]
+    mov [TN_GROUP], rcx
+    mov r14, [rax + TT_FIRST]
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je tn_array_missing_elem
+    mov rdi, r14
+    mov rsi, [TN_GROUP]
+    call parse_type_node
+    mov r12, rax
+    mov r14, rdx
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je tn_array_missing_semi
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne tn_array_semi_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne tn_array_semi_tok
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne tn_array_semi_tok
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3b
+    jne tn_array_semi_tok
+    mov rdi, rbx
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je tn_array_missing_len
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne tn_array_len_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_LITERAL
+    jne tn_array_len_tok
+    mov rcx, [rax + TK_SUB]
+    cmp rcx, SU_LIT_RADIX
+    ja tn_array_len_tok
+    mov rcx, [rax + TK_PTR]
+    mov [TN_FIRST], rcx
+    mov rcx, [rax + TK_LEN]
+    mov [TN_LIST], rcx
+    mov rdi, rbx
     call parse_skip_trivia
     test rax, rax
-    jne pt_paren_nonempty
-    mov rdi, [PT_PARENT]
-    xor esi, esi
-    call type_append_node
-    mov rax, r14
-    jmp pt_done
-pt_paren_nonempty:
+    jne tn_array_extra_group
+    mov rdi, AN_TYPE_ARRAY
+    call ast_new_node
+    mov [TN_FUNC], rax
     mov rdi, rax
-    lea rsi, [rel pmsg_unexpected_type_token]
-    lea rdx, [rel pmsg_unexpected_type_token_end]
+    call ast_ptr
+    mov rcx, [TN_GROUP]
+    mov [rax + AN_TOKIDX], rcx
+    mov rcx, [TN_FIRST]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [TN_LIST]
+    mov [rax + AN_TEXT_LEN], rcx
+    mov rdi, [TN_FUNC]
+    mov rsi, r12
+    call ast_append_child
+    mov rax, [TN_FUNC]
+    mov rdx, [TN_OUTER]
+    jmp tn_done
+tn_array_missing_elem:
+    mov rdi, [TN_GROUP]
+    lea rsi, [rel pmsg_expected_type]
+    lea rdx, [rel pmsg_expected_type_end]
+    call die_tok
+tn_array_missing_semi:
+    mov rdi, [TN_GROUP]
+    lea rsi, [rel pmsg_expected_array_semi]
+    lea rdx, [rel pmsg_expected_array_semi_end]
+    call die_tok
+tn_array_semi_group:
+    mov rdi, r14
+    lea rsi, [rel pmsg_expected_array_semi]
+    lea rdx, [rel pmsg_expected_array_semi_end]
     call die_tt
-pt_bad_group:
+tn_array_semi_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_array_semi]
+    lea rdx, [rel pmsg_expected_array_semi_end]
+    call die_tok
+tn_array_missing_len:
+    mov rdi, [TN_GROUP]
+    lea rsi, [rel pmsg_expected_array_len]
+    lea rdx, [rel pmsg_expected_array_len_end]
+    call die_tok
+tn_array_len_group:
+    mov rdi, r14
+    lea rsi, [rel pmsg_expected_array_len]
+    lea rdx, [rel pmsg_expected_array_len_end]
+    call die_tt
+tn_array_len_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_array_len]
+    lea rdx, [rel pmsg_expected_array_len_end]
+    call die_tok
+tn_array_extra_group:
+    mov rdi, rax
+    lea rsi, [rel pmsg_unexpected_array_type]
+    lea rdx, [rel pmsg_unexpected_array_type_end]
+    call die_tt
+tn_bad_sep:
+    mov rdi, r14
+    lea rsi, [rel pmsg_expected_comma_or_rparen]
+    lea rdx, [rel pmsg_expected_comma_or_rparen_end]
+    call die_tt
+tn_bad_group:
     mov rdi, r13
     lea rsi, [rel pmsg_expected_type]
     lea rdx, [rel pmsg_expected_type_end]
     call die_tt
-pt_missing:
-    mov rdi, [PT_FALLBACK]
+tn_missing:
+    mov rdi, [TN_FALLBACK]
     lea rsi, [rel pmsg_expected_type]
     lea rdx, [rel pmsg_expected_type_end]
     call die_tok
-pt_done:
-    add rsp, 0x10
+tn_done:
+    add rsp, 0x60
     pop r15
     pop r14
     pop r13

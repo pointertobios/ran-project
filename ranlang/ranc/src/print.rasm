@@ -3,16 +3,19 @@
     .include "std/io/stdio.rasmh"
 
     .extern tok1_ptr, ast_ptr
-    .extern out_init, out_append, out_static, out_byte, out_indent, die_simple
+    .extern out_init, out_append, out_static, out_byte, out_indent, out_dec, die_simple
 
-    .export print_tree
-print_tree: // rdi=语法树根节点索引
+    .export print_ast
+print_ast: // rdi=ast 根节点索引
 {
-    alias PT_ROOT = rsp
+    alias PT_AST = rsp
     sub rsp, 0x8
-    mov [PT_ROOT], rdi
+    mov [PT_AST], rdi
     call out_init
-    mov rdi, [PT_ROOT]
+    lea rdi, [rel prs_ast_header]
+    lea rsi, [rel prs_ast_header_end]
+    call out_static
+    mov rdi, [PT_AST]
     xor esi, esi
     call print_node
     mov rdi, [OUT_BUF + RB_PTR]
@@ -43,6 +46,10 @@ print_node: // rdi=节点索引, rsi=缩进深度
     mov rax, [r14 + AN_KIND]
     cmp rax, AN_ROOT
     je pn_root
+    cmp rax, AN_AST_ROOT
+    je pn_astroot
+    cmp rax, AN_SCOPE
+    je pn_scope
     cmp rax, AN_FUNC
     je pn_func
     cmp rax, AN_PARAMS
@@ -51,6 +58,8 @@ print_node: // rdi=节点索引, rsi=缩进深度
     je pn_args
     cmp rax, AN_CALLEE
     je pn_callee
+    cmp rax, AN_TYPES
+    je pn_types
     cmp rax, AN_PARAM
     je pn_param
     cmp rax, AN_BODY
@@ -59,12 +68,38 @@ print_node: // rdi=节点索引, rsi=缩进深度
     je pn_typealias
     cmp rax, AN_TYPE
     je pn_type
+    cmp rax, AN_TYPE_BUILTIN
+    je pn_type_builtin
+    cmp rax, AN_TYPE_ALIAS
+    je pn_type_alias
+    cmp rax, AN_TYPE_FUNC
+    je pn_type_func
+    cmp rax, AN_TYPE_PTR
+    je pn_type_ptr
+    cmp rax, AN_TYPE_REF
+    je pn_type_ref
+    cmp rax, AN_TYPE_REF_HINT
+    je pn_type_ref
+    cmp rax, AN_TYPE_ARRAY
+    je pn_type_array
+    cmp rax, AN_TYPE_MUT
+    je pn_type_mut
     cmp rax, AN_RETURNTYPE
     je pn_returntype
     cmp rax, AN_LET
     je pn_let
     cmp rax, AN_STATEMENT
     je pn_statement
+    cmp rax, AN_FOR
+    je pn_for
+    cmp rax, AN_WHILE
+    je pn_while
+    cmp rax, AN_BREAK
+    je pn_break
+    cmp rax, AN_CONTINUE
+    je pn_continue
+    cmp rax, AN_RETURN
+    je pn_return
     cmp rax, AN_EXPR_IDENT
     je pn_expr_ident
     cmp rax, AN_EXPR_LITERAL
@@ -77,24 +112,55 @@ print_node: // rdi=节点索引, rsi=缩进深度
     je pn_expr_call
     cmp rax, AN_EXPR_OP
     je pn_expr_op
+    cmp rax, AN_EXPR_IF
+    je pn_expr_if
+    cmp rax, AN_EXPR_ARRAY
+    je pn_expr_array
     jmp pn_done
 pn_root:
     lea rdi, [rel prs_root]
     lea rsi, [rel prs_root_end]
     call out_static
     jmp pn_newline
+pn_astroot:
+    lea rdi, [rel prs_astroot]
+    lea rsi, [rel prs_astroot_end]
+    call out_static
+    jmp pn_newline
+pn_scope:
+    lea rdi, [rel prs_scope]
+    lea rsi, [rel prs_scope_end]
+    call out_static
+    jmp pn_newline
 pn_func:
     lea rdi, [rel prs_func]
     lea rsi, [rel prs_func_end]
     call out_static
+    mov rax, [r14 + AN_DECL_FLAGS]
+    test rax, AN_FLAG_EXTERN
+    je pn_func_check_export
+    lea rdi, [rel prs_extern]
+    lea rsi, [rel prs_extern_end]
+    call out_static
+pn_func_check_export:
+    mov rax, [r14 + AN_DECL_FLAGS]
+    test rax, AN_FLAG_EXPORT
+    je pn_func_conv
+    lea rdi, [rel prs_export]
+    lea rsi, [rel prs_export_end]
+    call out_static
+pn_func_conv:
+    mov rdi, [r14 + AN_DECL_FLAGS]
+    call print_func_conv
+pn_func_name:
     mov rdi, [r14 + AN_TOKIDX]
     test rdi, rdi
     je pn_newline
     lea rdi, [rel prs_name]
     lea rsi, [rel prs_name_end]
     call out_static
-    mov rdi, [r14 + AN_TOKIDX]
-    call print_raw_tok
+    mov rdi, r14
+    call print_node_name
     jmp pn_newline
 pn_params:
     lea rdi, [rel prs_params]
@@ -104,6 +170,11 @@ pn_params:
 pn_args:
     lea rdi, [rel prs_args]
     lea rsi, [rel prs_args_end]
+    call out_static
+    jmp pn_newline
+pn_types:
+    lea rdi, [rel prs_types]
+    lea rsi, [rel prs_types_end]
     call out_static
     jmp pn_newline
 pn_callee:
@@ -133,16 +204,85 @@ pn_type:
     mov rdi, [r14 + AN_TOKIDX]
     test rdi, rdi
     jne pn_type_ident
-    lea rdi, [rel prs_unit_type]
-    lea rsi, [rel prs_unit_type_end]
+    lea rdi, [rel prs_tuple_type]
+    lea rsi, [rel prs_tuple_type_end]
     call out_static
+    mov rdi, r14
+    call print_type_mut_suffix
     jmp pn_newline
 pn_type_ident:
     lea rdi, [rel prs_name]
     lea rsi, [rel prs_name_end]
     call out_static
-    mov rdi, [r14 + AN_TOKIDX]
-    call print_raw_tok
+    mov rdi, r14
+    call print_node_name
+    mov rdi, r14
+    call print_type_mut_suffix
+    jmp pn_newline
+pn_type_builtin:
+    lea rdi, [rel prs_type_builtin]
+    lea rsi, [rel prs_type_builtin_end]
+    call out_static
+    mov rdi, r14
+    call print_node_name
+    mov rdi, r14
+    call print_type_mut_suffix
+    jmp pn_newline
+pn_type_alias:
+    lea rdi, [rel prs_type_alias]
+    lea rsi, [rel prs_type_alias_end]
+    call out_static
+    mov rdi, r14
+    call print_node_name
+    mov rdi, r14
+    call print_type_mut_suffix
+    jmp pn_newline
+pn_type_func:
+    lea rdi, [rel prs_type_func]
+    lea rsi, [rel prs_type_func_end]
+    call out_static
+    mov rdi, r14
+    call print_type_conv
+    mov rdi, r14
+    call print_type_mut_suffix
+    jmp pn_newline
+pn_type_ptr:
+    lea rdi, [rel prs_type_ptr]
+    lea rsi, [rel prs_type_ptr_end]
+    call out_static
+    mov rdi, r14
+    call print_type_mut_suffix
+    jmp pn_newline
+pn_type_ref:
+    lea rdi, [rel prs_type_ref]
+    lea rsi, [rel prs_type_ref_end]
+    call out_static
+    mov rdi, r14
+    call print_type_mut_suffix
+    jmp pn_newline
+pn_type_mut:
+    lea rdi, [rel prs_type_mut]
+    lea rsi, [rel prs_type_mut_end]
+    call out_static
+    jmp pn_newline
+pn_type_array:
+    lea rdi, [rel prs_type_array]
+    lea rsi, [rel prs_type_array_end]
+    call out_static
+    mov rdi, [r14 + AN_TEXT_PTR]
+    test rdi, rdi
+    je pn_type_array_num
+    mov rsi, [r14 + AN_TEXT_LEN]
+    call out_append
+    jmp pn_type_array_mut
+pn_type_array_num:
+    mov rdi, [r14 + AN_OP_ID]
+    shl rdi, 2
+    shr rdi, 2
+    call out_dec
+pn_type_array_mut:
+    mov rdi, r14
+    call print_type_mut_suffix
     jmp pn_newline
 pn_returntype:
     lea rdi, [rel prs_returntype]
@@ -153,6 +293,12 @@ pn_let:
     lea rdi, [rel prs_let]
     lea rsi, [rel prs_let_end]
     call out_static
+    mov rax, [r14 + AN_DECL_FLAGS]
+    test rax, AN_FLAG_EXTERN
+    je pn_named_attr
+    lea rdi, [rel prs_extern]
+    lea rsi, [rel prs_extern_end]
+    call out_static
 pn_named_attr:
     mov rdi, [r14 + AN_TOKIDX]
     test rdi, rdi
@@ -160,12 +306,37 @@ pn_named_attr:
     lea rdi, [rel prs_name]
     lea rsi, [rel prs_name_end]
     call out_static
-    mov rdi, [r14 + AN_TOKIDX]
-    call print_raw_tok
+    mov rdi, r14
+    call print_node_name
     jmp pn_newline
 pn_statement:
     lea rdi, [rel prs_statement]
     lea rsi, [rel prs_statement_end]
+    call out_static
+    jmp pn_newline
+pn_for:
+    lea rdi, [rel prs_for]
+    lea rsi, [rel prs_for_end]
+    call out_static
+    jmp pn_newline
+pn_while:
+    lea rdi, [rel prs_while]
+    lea rsi, [rel prs_while_end]
+    call out_static
+    jmp pn_newline
+pn_break:
+    lea rdi, [rel prs_break]
+    lea rsi, [rel prs_break_end]
+    call out_static
+    jmp pn_newline
+pn_continue:
+    lea rdi, [rel prs_continue]
+    lea rsi, [rel prs_continue_end]
+    call out_static
+    jmp pn_newline
+pn_return:
+    lea rdi, [rel prs_return]
+    lea rsi, [rel prs_return_end]
     call out_static
     jmp pn_newline
 pn_expr_ident:
@@ -226,6 +397,22 @@ pn_expr_op:
     mov rsi, [r14 + AN_TEXT_LEN]
     call out_append
     jmp pn_newline
+pn_expr_if:
+    lea rdi, [rel prs_expr]
+    lea rsi, [rel prs_expr_end]
+    call out_static
+    lea rdi, [rel prs_expr_if]
+    lea rsi, [rel prs_expr_if_end]
+    call out_static
+    jmp pn_newline
+pn_expr_array:
+    lea rdi, [rel prs_expr]
+    lea rsi, [rel prs_expr_end]
+    call out_static
+    lea rdi, [rel prs_expr_array]
+    lea rsi, [rel prs_expr_array_end]
+    call out_static
+    jmp pn_newline
 pn_newline:
     mov edi, 0xa
     call out_byte
@@ -249,11 +436,125 @@ pn_done:
     ret
 }
 
+print_type_mut_suffix: // rdi=节点指针
+    mov rcx, [rdi + AN_OP_ID]
+    shr rcx, 63
+    test ecx, ecx
+    je ptms_done
+    lea rdi, [rel prs_type_mut_suffix]
+    lea rsi, [rel prs_type_mut_suffix_end]
+    jmp out_static
+ptms_done:
+    ret
+
+print_func_conv: // rdi=声明 flags
+{
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rbx
+    shr r12, 3
+    and r12, 3
+    mov r13, rbx
+    shr r13, 5
+    and r13, 3
+    test rbx, AN_FLAG_CONV_EXPLICIT
+    jne pfc_show
+    cmp r12, r13
+    je pfc_done
+pfc_show:
+    lea rdi, [rel prs_conv]
+    lea rsi, [rel prs_conv_end]
+    call out_static
+    mov edi, r12d
+    call print_conv_name
+    cmp r12, r13
+    je pfc_done
+    lea rdi, [rel prs_abi]
+    lea rsi, [rel prs_abi_end]
+    call out_static
+    mov edi, r13d
+    call print_conv_name
+pfc_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+print_conv_name: // edi=约定编码
+    cmp edi, AN_CONV_C
+    je pcn_c
+    cmp edi, AN_CONV_STDCALL
+    je pcn_stdcall
+    lea rdi, [rel prs_conv_ranlang]
+    lea rsi, [rel prs_conv_ranlang_end]
+    jmp out_static
+pcn_c:
+    lea rdi, [rel prs_conv_c]
+    lea rsi, [rel prs_conv_c_end]
+    jmp out_static
+pcn_stdcall:
+    lea rdi, [rel prs_conv_stdcall]
+    lea rsi, [rel prs_conv_stdcall_end]
+    jmp out_static
+
+print_type_conv: // rdi=类型节点指针
+{
+    push rbx
+    push r12
+    mov rbx, [rdi + AN_OP_ID]
+    mov rax, rbx
+    shl rax, 61
+    shr rax, 61
+    mov r12, rax
+    and r12d, AN_TYPE_CONV_MASK
+    mov rcx, rax
+    shr rcx, 2
+    and ecx, 1
+    test ecx, ecx
+    jne ptc_show
+    cmp r12d, AN_CONV_RANLANG
+    je ptc_done
+ptc_show:
+    lea rdi, [rel prs_conv]
+    lea rsi, [rel prs_conv_end]
+    call out_static
+    mov edi, r12d
+    call print_conv_name
+ptc_done:
+    pop r12
+    pop rbx
+    ret
+}
+
 print_raw_tok: // rdi=1-based token 索引，直接输出原文
     call tok1_ptr
     mov rdi, [rax + TK_PTR]
     mov rsi, [rax + TK_LEN]
     jmp out_append
+
+print_node_name: // rdi=节点指针，优先输出路径文本，否则输出名称 token
+{
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + AN_TEXT_PTR]
+    test rdi, rdi
+    je pnn_token
+    mov rsi, [rbx + AN_TEXT_LEN]
+    call out_append
+    pop rbx
+    ret
+pnn_token:
+    mov rdi, [rbx + AN_TOKIDX]
+    test rdi, rdi
+    je pnn_done
+    call print_raw_tok
+pnn_done:
+    pop rbx
+    ret
+}
 
 print_hex_digit: // edi=0..15
     lea rax, [rel prs_hex]
@@ -339,9 +640,21 @@ prmsg_write_fail:
     .str "cannot write output"
 prmsg_write_fail_end:
 
+prs_rst_header:
+    .str "RST\n"
+prs_rst_header_end:
+prs_ast_header:
+    .str "AST\n"
+prs_ast_header_end:
 prs_root:
     .str "Root"
 prs_root_end:
+prs_astroot:
+    .str "AstRoot"
+prs_astroot_end:
+prs_scope:
+    .str "Scope"
+prs_scope_end:
 prs_func:
     .str "FunctionDecl"
 prs_func_end:
@@ -351,6 +664,9 @@ prs_params_end:
 prs_args:
     .str "Args"
 prs_args_end:
+prs_types:
+    .str "Types"
+prs_types_end:
 prs_callee:
     .str "Callee"
 prs_callee_end:
@@ -366,9 +682,30 @@ prs_typealias_end:
 prs_type_node:
     .str "Type"
 prs_type_node_end:
-prs_unit_type:
-    .str " name=()"
-prs_unit_type_end:
+prs_type_builtin:
+    .str "Type builtin="
+prs_type_builtin_end:
+prs_type_alias:
+    .str "Type alias="
+prs_type_alias_end:
+prs_type_func:
+    .str "Type function"
+prs_type_func_end:
+prs_type_ptr:
+    .str "Type ptr"
+prs_type_ptr_end:
+prs_type_ref:
+    .str "Type ref"
+prs_type_ref_end:
+prs_type_mut:
+    .str "Type mut"
+prs_type_mut_end:
+prs_tuple_type:
+    .str " tuple"
+prs_tuple_type_end:
+prs_type_mut_suffix:
+    .str " mut"
+prs_type_mut_suffix_end:
 prs_returntype:
     .str "ReturnType"
 prs_returntype_end:
@@ -378,9 +715,45 @@ prs_let_end:
 prs_name:
     .str " name="
 prs_name_end:
+prs_extern:
+    .str " extern"
+prs_extern_end:
+prs_export:
+    .str " export"
+prs_export_end:
+prs_conv:
+    .str " conv="
+prs_conv_end:
+prs_abi:
+    .str " abi="
+prs_abi_end:
+prs_conv_ranlang:
+    .str "ranlang"
+prs_conv_ranlang_end:
+prs_conv_c:
+    .str "C"
+prs_conv_c_end:
+prs_conv_stdcall:
+    .str "stdcall"
+prs_conv_stdcall_end:
 prs_statement:
     .str "Statement"
 prs_statement_end:
+prs_for:
+    .str "For"
+prs_for_end:
+prs_while:
+    .str "While"
+prs_while_end:
+prs_break:
+    .str "Break"
+prs_break_end:
+prs_return:
+    .str "Return"
+prs_return_end:
+prs_continue:
+    .str "Continue"
+prs_continue_end:
 prs_expr:
     .str "Expression"
 prs_expr_end:
@@ -399,6 +772,15 @@ prs_expr_paren_end:
 prs_expr_call:
     .str " call"
 prs_expr_call_end:
+prs_expr_if:
+    .str " if"
+prs_expr_if_end:
+prs_type_array:
+    .str "Type array len="
+prs_type_array_end:
+prs_expr_array:
+    .str " array"
+prs_expr_array_end:
 prs_esc_quote:
     .u8 0x5c, 0x22
 prs_esc_quote_end:

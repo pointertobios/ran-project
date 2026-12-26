@@ -1,0 +1,160 @@
+AST
+AstRoot
+  TypeAlias name=Arr
+    Type array len=3
+      Type builtin=i32
+  FunctionDecl name=f
+    Params
+      Param name=xs
+        Type array len=3
+          Type builtin=i32
+      Param name=r
+        Type ref
+          Type builtin=i32
+      Param name=m
+        Type builtin=i32 mut
+    ReturnType
+      Type array len=2
+        Type builtin=i32
+    Body
+      Let name=a
+        Type array len=3
+          Type builtin=i32
+        Expression array
+          Type array len=3
+            Type builtin=i32
+          Expression literal text="1"
+            Type builtin=i32
+          Expression literal text="2"
+            Type builtin=i32
+          Expression literal text="3"
+            Type builtin=i32
+      Let name=b
+        Type array len=2
+          Type builtin=i32
+        Expression array
+          Type array len=2
+            Type builtin=i32
+          Expression identifier name=r
+            Type ref
+              Type builtin=i32
+          Expression identifier name=m
+            Type builtin=i32 mut
+      Let name=c
+        Expression array
+          Type array len=2
+            Type builtin=i32
+          Expression literal text="1i32"
+            Type builtin=i32
+          Expression literal text="2i32"
+            Type builtin=i32
+      Let name=d
+        Type alias=Arr
+        Expression array
+          Type array len=3
+            Type builtin=i32
+          Expression literal text="1"
+            Type builtin=i32
+          Expression literal text="2"
+            Type builtin=i32
+          Expression literal text="3"
+            Type builtin=i32
+      Let name=e
+        Type array len=0
+          Type builtin=usize
+        Expression array
+          Type array len=0
+            Type builtin=usize
+      Let name=g
+        Type array len=2
+          Type ref
+            Type builtin=i32
+        Expression array
+          Type array len=2
+            Type ref
+              Type builtin=i32
+          Expression identifier name=r
+            Type ref
+              Type builtin=i32
+          Expression identifier name=r
+            Type ref
+              Type builtin=i32
+      Let name=h
+        Type array len=2
+          Type builtin=i32
+        Expression array
+          Type array len=2
+            Type builtin=i32
+          Expression identifier name=m
+            Type builtin=i32 mut
+          Expression identifier name=m
+            Type builtin=i32 mut
+      Let name=aa
+        Type array len=2
+          Type array len=2
+            Type builtin=i32
+        Expression array
+          Type array len=2
+            Type array len=2
+              Type builtin=i32
+          Expression array
+            Type array len=2
+              Type builtin=i32
+            Expression literal text="1"
+              Type builtin=i32
+            Expression literal text="2"
+              Type builtin=i32
+          Expression array
+            Type array len=2
+              Type builtin=i32
+            Expression literal text="3"
+              Type builtin=i32
+            Expression literal text="4"
+              Type builtin=i32
+      Let name=w
+        Type builtin=usize
+        Expression sizeof
+          Type builtin=usize
+          Type array len=2
+            Type builtin=i32
+      Let name=u
+        Expression array
+          Type array len=2
+            Type builtin=usize
+          Expression literal text="1"
+            Type builtin=usize
+          Expression literal text="2"
+            Type builtin=usize
+      Let name=v
+        Expression array
+          Type array len=2
+            Type builtin=i32
+          Expression identifier name=r
+            Type ref
+              Type builtin=i32
+          Expression identifier name=m
+            Type builtin=i32 mut
+      Expression array
+        Type array len=2
+          Type builtin=i32
+        Expression literal text="1"
+          Type builtin=i32
+        Expression literal text="2"
+          Type builtin=i32
+  FunctionDecl name=z
+    Params
+      Param name=v
+        Type array len=2
+          Type builtin=i32
+    ReturnType
+      Type builtin=usize
+    Body
+      Expression sizeof
+        Type builtin=usize
+        Expression paren
+          Type array len=2
+            Type builtin=i32
+          Args
+            Expression identifier name=v
+              Type array len=2
+                Type builtin=i32

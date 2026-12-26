@@ -1,0 +1,4 @@
+fn inc(x: i32) -> i32 { x }
+fn main(args: (usize, *str)) -> i32 {
+    let g: fn "C"(i32) -> i32 = inc;
+}

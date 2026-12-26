@@ -1,0 +1,43 @@
+fn f(n: usize, start: mut usize, flag: bool) -> usize {
+    while flag {
+        break;
+    }
+    while n < start {
+        continue;
+    }
+    for let i: usize = 0; i < n; i + 1 {
+        let local = i;
+        if local < n {
+            continue;
+        } else {
+            break;
+        }
+    }
+    for let j: mut usize = start; j < n; j = j + 1 {
+        let inner = j;
+        inner;
+    }
+    for n < start; n + 1 {
+        break;
+    }
+    {
+        for let k: usize = 0; k < n; k + 1 {
+            while flag {
+                if flag {
+                    break;
+                }
+                continue;
+            }
+        }
+    }
+    for let s: usize = 0; s < n; s + 1 {
+        let s: usize = 1;
+        s;
+    }
+    let outer = n;
+    while flag {
+        let outer = start;
+        outer;
+    }
+    outer
+}

@@ -1,0 +1,298 @@
+path_put_bytes: // rdi=src, rsi=len -> 追加到路径 arena
+{
+    mov rax, [PATH_ARENA_NEXT]
+    xor r9d, r9d
+path_put_loop:
+    cmp r9, rsi
+    jae path_put_done
+    mov r10b, [rdi + r9]
+    mov [rax + r9], r10b
+    inc r9
+    jmp path_put_loop
+path_put_done:
+    add rax, rsi
+    mov [PATH_ARENA_NEXT], rax
+    ret
+}
+
+parse_path: // rdi=当前 tt 节点, rsi=fallback token, rdx=目标 AST 节点, rcx=模式（0=任意路径，1=extern 完整路径名） -> rax=路径之后 tt 节点
+{
+    alias MP_TT = rsp
+    alias MP_FALLBACK = rsp + 0x8
+    alias MP_TARGET = rsp + 0x10
+    alias MP_MODE = rsp + 0x18
+    alias MP_START = rsp + 0x20
+    alias MP_FIRST = rsp + 0x28
+    alias MP_ROOT = rsp + 0x30
+    alias MP_SEGS = rsp + 0x38
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x40
+    mov [MP_TT], rdi
+    mov [MP_FALLBACK], rsi
+    mov [MP_TARGET], rdx
+    mov [MP_MODE], rcx
+    mov rax, [PATH_ARENA_NEXT]
+    mov [MP_START], rax
+    mov qword [MP_FIRST], 0
+    mov qword [MP_ROOT], 0
+    mov qword [MP_SEGS], 0
+    mov r14, rdi
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je mp_missing_start
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne mp_error_path
+    mov rbx, [rax + TT_TOKIDX]
+    mov [MP_FIRST], rbx
+    mov rdi, rbx
+    call tok1_ptr
+    mov r12, rax
+    mov rcx, [r12 + TK_KIND]
+    cmp rcx, TK_IDENT
+    je mp_first_ident
+    cmp rcx, TK_PUNCT
+    je mp_first_colon
+    jmp mp_error_path
+mp_first_colon:
+    mov rcx, [r12 + TK_SUB]
+    test rcx, rcx
+    jne mp_error_path
+    mov rcx, [r12 + TK_PTR]
+    movzx ecx, byte [rcx]
+    cmp ecx, 0x3a
+    jne mp_error_path
+    mov rdi, r14
+    call tt_ptr
+    mov r13, [rax + TT_NEXT]
+    test r13, r13
+    je mp_error_path
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne mp_error_path
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne mp_error_path
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne mp_error_path
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3a
+    jne mp_error_path
+    mov rcx, [r12 + TK_PTR]
+    add rcx, [r12 + TK_LEN]
+    mov rdx, [rax + TK_PTR]
+    cmp rdx, rcx
+    jne mp_error_path
+    mov rdi, r13
+    call tt_ptr
+    mov r14, [rax + TT_NEXT]
+    mov qword [MP_ROOT], 1
+    lea rdi, [rel path_sep_str]
+    mov esi, 2
+    call path_put_bytes
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je mp_finish
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne mp_finish
+    mov r13, [rax + TT_TOKIDX]
+    mov rdi, r13
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_IDENT
+    jne mp_finish
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne mp_finish
+    jmp mp_segment_check
+mp_first_ident:
+    mov rcx, [r12 + TK_SUB]
+    test rcx, rcx
+    jne mp_error_path
+mp_segment_check:
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne mp_error_path
+    mov r13, [rax + TT_TOKIDX]
+    mov rdi, r13
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_IDENT
+    jne mp_error_path
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne mp_error_path
+    mov rbx, [rax + TK_PTR]
+    mov r12, [rax + TK_LEN]
+    mov rdi, rbx
+    mov rsi, r12
+    call path_put_bytes
+    cmp r12, 5
+    jne mp_seg_normal
+    cmp byte [rbx], 0x73
+    jne mp_seg_normal
+    cmp byte [rbx + 0x1], 0x75
+    jne mp_seg_normal
+    cmp byte [rbx + 0x2], 0x70
+    jne mp_seg_normal
+    cmp byte [rbx + 0x3], 0x65
+    jne mp_seg_normal
+    cmp byte [rbx + 0x4], 0x72
+    jne mp_seg_normal
+    mov rax, [MP_SEGS]
+    test rax, rax
+    je mp_super_error
+    dec rax
+    mov [MP_SEGS], rax
+    jmp mp_after_segment
+mp_seg_normal:
+    inc qword [MP_SEGS]
+mp_after_segment:
+    mov rdi, r14
+    call tt_ptr
+    mov r14, [rax + TT_NEXT]
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je mp_finish
+    mov rdi, r14
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne mp_finish
+    mov r13, [rax + TT_TOKIDX]
+    mov rdi, r13
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne mp_finish
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne mp_finish
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3a
+    jne mp_finish
+    mov rbx, [rax + TK_PTR]
+    add rbx, [rax + TK_LEN]
+    mov rdi, r14
+    call tt_ptr
+    mov r15, [rax + TT_NEXT]
+    test r15, r15
+    je mp_finish
+    mov rdi, r15
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne mp_finish
+    mov r13, [rax + TT_TOKIDX]
+    mov rdi, r13
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne mp_finish
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne mp_finish
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3a
+    jne mp_finish
+    mov rcx, [rax + TK_PTR]
+    cmp rcx, rbx
+    jne mp_finish
+    mov rdi, r15
+    call tt_ptr
+    mov r14, [rax + TT_NEXT]
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r14, rax
+    test r14, r14
+    je mp_error_path
+    lea rdi, [rel path_sep_str]
+    mov esi, 2
+    call path_put_bytes
+    jmp mp_segment_check
+mp_finish:
+    mov rax, [PATH_ARENA_NEXT]
+    mov rdx, rax
+    sub rdx, [MP_START]
+    cmp qword [MP_MODE], 0
+    je mp_store
+    cmp qword [MP_ROOT], 0
+    je mp_bad_extern_path
+    cmp rdx, 2
+    jbe mp_bad_extern_path
+mp_store:
+    mov rdi, [MP_TARGET]
+    call ast_ptr
+    mov rcx, [MP_START]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov [rax + AN_TEXT_LEN], rdx
+    mov rcx, [MP_FIRST]
+    mov [rax + AN_TOKIDX], rcx
+    mov rax, r14
+    jmp mp_exit
+mp_missing_start:
+    mov rdi, [MP_FALLBACK]
+    lea rsi, [rel pmsg_invalid_path]
+    lea rdx, [rel pmsg_invalid_path_end]
+    call die_tok
+mp_error_path:
+    mov rdi, [MP_FIRST]
+    test rdi, rdi
+    jne mp_error_path_tok
+    mov rdi, [MP_FALLBACK]
+mp_error_path_tok:
+    lea rsi, [rel pmsg_invalid_path]
+    lea rdx, [rel pmsg_invalid_path_end]
+    call die_tok
+mp_super_error:
+    mov rdi, r13
+    lea rsi, [rel pmsg_super_root]
+    lea rdx, [rel pmsg_super_root_end]
+    call die_tok
+mp_bad_extern_path:
+    mov rdi, [MP_FIRST]
+    test rdi, rdi
+    jne mp_bad_extern_tok
+    mov rdi, [MP_FALLBACK]
+mp_bad_extern_tok:
+    lea rsi, [rel pmsg_expected_absolute_path]
+    lea rdx, [rel pmsg_expected_absolute_path_end]
+    call die_tok
+mp_exit:
+    add rsp, 0x40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+path_sep_str:
+    .str "::"

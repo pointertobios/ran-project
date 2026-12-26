@@ -1,0 +1,101 @@
+AST
+AstRoot
+  TypeAlias name=R
+    Type ref
+      Type builtin=i32 mut
+  FunctionDecl name=f
+    Params
+      Param name=x
+        Type builtin=i32 mut
+      Param name=r
+        Type ref
+          Type builtin=i32
+      Param name=p
+        Type ptr
+          Type builtin=i32 mut
+      Param name=mp
+        Type ptr mut
+          Type builtin=i32
+      Param name=pp
+        Type ptr
+          Type ptr
+            Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Let name=a
+        Type builtin=i32
+        Expression +
+          Type builtin=i32
+          Expression identifier name=x
+            Type builtin=i32 mut
+          Expression identifier name=r
+            Type ref
+              Type builtin=i32
+      Let name=b
+        Type builtin=i32 mut
+        Expression *
+          Type builtin=i32 mut
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32 mut
+      Let name=c
+        Type builtin=i32
+        Expression *
+          Type builtin=i32
+          Expression identifier name=mp
+            Type ptr mut
+              Type builtin=i32
+      Let name=d
+        Type builtin=i32
+        Expression *
+          Type builtin=i32
+          Expression *
+            Type ptr
+              Type builtin=i32
+            Expression identifier name=pp
+              Type ptr
+                Type ptr
+                  Type builtin=i32
+      Let name=e
+        Type builtin=i32
+        Expression identifier name=r
+          Type ref
+            Type builtin=i32
+      Let name=h
+        Type builtin=i32 mut
+        Expression identifier name=x
+          Type builtin=i32 mut
+      Let name=k
+        Type builtin=i32
+        Expression if
+          Type builtin=i32
+          Expression ==
+            Type builtin=bool
+            Expression identifier name=r
+              Type ref
+                Type builtin=i32
+            Expression identifier name=x
+              Type builtin=i32 mut
+          Expression scope
+            Type builtin=i32 mut
+            Scope
+              Expression *
+                Type builtin=i32 mut
+                Expression identifier name=p
+                  Type ptr
+                    Type builtin=i32 mut
+          Expression scope
+            Type builtin=i32
+            Scope
+              Expression *
+                Type builtin=i32
+                Expression *
+                  Type ptr
+                    Type builtin=i32
+                  Expression identifier name=pp
+                    Type ptr
+                      Type ptr
+                        Type builtin=i32
+      Expression identifier name=k
+        Type builtin=i32

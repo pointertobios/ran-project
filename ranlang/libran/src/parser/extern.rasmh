@@ -1,0 +1,387 @@
+parse_extern_decl: // rdi=父 AST, rsi=extern 关键字所在 tt 节点 -> rax=声明之后 tt 节点
+{
+    alias PE_PARENT = rsp
+    alias PE_TOK = rsp + 0x8
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x10
+    mov [PE_PARENT], rdi
+    mov r13, rsi
+    mov rdi, r13
+    call tt_ptr
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov [PE_TOK], r15
+    mov rdi, rbx
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je px_expected_item
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne px_expected_item
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_IDENT
+    jne px_expected_item
+    mov rdx, [rax + TK_SUB]
+    test rdx, rdx
+    jne px_expected_item
+    mov rcx, [rax + TK_LEN]
+    mov rdx, [rax + TK_PTR]
+    cmp rcx, 0x3
+    je px_try_let
+    cmp rcx, 0x2
+    je px_try_fn
+    jmp px_expected_item
+px_try_let:
+    cmp byte [rdx], 0x6c
+    jne px_expected_item
+    cmp byte [rdx + 0x1], 0x65
+    jne px_expected_item
+    cmp byte [rdx + 0x2], 0x74
+    jne px_expected_item
+    mov rdi, [PE_PARENT]
+    mov rsi, r13
+    call parse_extern_let
+    jmp px_done
+px_try_fn:
+    cmp byte [rdx], 0x66
+    jne px_expected_item
+    cmp byte [rdx + 0x1], 0x6e
+    jne px_expected_item
+    mov rdi, [PE_PARENT]
+    mov rsi, r13
+    call parse_extern_fn
+    jmp px_done
+px_expected_item:
+    mov rdi, [PE_TOK]
+    lea rsi, [rel pmsg_expected_extern_item]
+    lea rdx, [rel pmsg_expected_extern_item_end]
+    call die_tok
+px_done:
+    add rsp, 0x10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+parse_extern_let: // rdi=父 AST, rsi=let 关键字 tt 节点 -> rax=声明之后 tt 节点
+{
+    alias EL_PARENT = rsp
+    alias EL_LAST = rsp + 0x8
+    alias EL_COLON = rsp + 0x10
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x18
+    mov [EL_PARENT], rdi
+    mov r13, rsi
+    mov rdi, AN_LET
+    call ast_new_node
+    mov r12, rax
+    mov rdi, rax
+    call ast_ptr
+    mov qword [rax + AN_DECL_FLAGS], AN_FLAG_EXTERN
+    mov rdi, [EL_PARENT]
+    mov rsi, r12
+    call ast_append_child
+    mov rdi, r13
+    call tt_ptr
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov [EL_LAST], r15
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je el_missing_name
+    mov rdi, r13
+    mov rsi, [EL_LAST]
+    mov rdx, r12
+    mov ecx, 1
+    call parse_path
+    mov r13, rax
+    mov rdi, r12
+    call ast_ptr
+    mov r15, [rax + AN_TOKIDX]
+    mov [EL_LAST], r15
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je el_missing_colon
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne el_colon_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne el_colon_tok
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne el_colon_tok
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3a
+    jne el_colon_tok
+    mov [EL_COLON], r15
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, [EL_COLON]
+    call parse_type
+    mov r13, rax
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je el_missing_semi
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne el_semi_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne el_semi_tok
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne el_semi_tok
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3b
+    jne el_semi_tok
+    mov rax, rbx
+    add rsp, 0x18
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+el_missing_name:
+    mov rdi, [EL_LAST]
+    lea rsi, [rel pmsg_expected_let_name]
+    lea rdx, [rel pmsg_expected_let_name_end]
+    call die_tok
+el_bad_name_group:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_let_name]
+    lea rdx, [rel pmsg_expected_let_name_end]
+    call die_tt
+el_bad_name_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_let_name]
+    lea rdx, [rel pmsg_expected_let_name_end]
+    call die_tok
+el_missing_colon:
+    mov rdi, [EL_LAST]
+    lea rsi, [rel pmsg_expected_colon]
+    lea rdx, [rel pmsg_expected_colon_end]
+    call die_tok
+el_colon_group:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_colon]
+    lea rdx, [rel pmsg_expected_colon_end]
+    call die_tt
+el_colon_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_colon]
+    lea rdx, [rel pmsg_expected_colon_end]
+    call die_tok
+el_missing_semi:
+    mov rdi, [EL_COLON]
+    lea rsi, [rel pmsg_expected_semicolon]
+    lea rdx, [rel pmsg_expected_semicolon_end]
+    call die_tok
+el_semi_group:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_semicolon]
+    lea rdx, [rel pmsg_expected_semicolon_end]
+    call die_tt
+el_semi_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_semicolon]
+    lea rdx, [rel pmsg_expected_semicolon_end]
+    call die_tok
+}
+
+parse_extern_fn: // rdi=父 AST, rsi=fn 关键字 tt 节点 -> rax=声明之后 tt 节点
+{
+    alias EF_PARENT = rsp
+    alias EF_LAST = rsp + 0x8
+    alias EF_CONV = rsp + 0x10
+    alias EF_EXPLICIT = rsp + 0x18
+    alias EF_FLAGS = rsp + 0x20
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x30
+    mov [EF_PARENT], rdi
+    mov r13, rsi
+    mov rdi, AN_FUNC
+    call ast_new_node
+    mov r12, rax
+    mov rdi, rax
+    call ast_ptr
+    mov qword [rax + AN_DECL_FLAGS], AN_FLAG_EXTERN
+    mov rdi, [EF_PARENT]
+    mov rsi, r12
+    call ast_append_child
+    mov rdi, r13
+    call tt_ptr
+    mov r15, [rax + TT_TOKIDX]
+    mov [EF_LAST], r15
+    mov rdi, r13
+    call parse_calling_convention
+    mov [EF_CONV], rdx
+    mov [EF_EXPLICIT], rcx
+    mov r13, rax
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je ef_missing_name
+    mov rdi, r13
+    mov rsi, [EF_LAST]
+    mov rdx, r12
+    mov ecx, 1
+    call parse_path
+    mov r13, rax
+    xor edi, edi
+    mov edi, AN_FLAG_EXTERN
+    mov rsi, [EF_CONV]
+    mov rdx, [EF_EXPLICIT]
+    call parse_decl_flags
+    mov [EF_FLAGS], rax
+    mov rdi, r12
+    call ast_ptr
+    mov r15, [rax + AN_TOKIDX]
+    mov [EF_LAST], r15
+    mov rcx, [EF_FLAGS]
+    mov [rax + AN_DECL_FLAGS], rcx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je ef_missing_paren
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_PAREN
+    jne ef_missing_paren
+    mov rbx, [rax + TT_NEXT]
+    mov rdi, AN_PARAMS
+    call ast_new_node
+    mov r15, rax
+    mov rdi, r12
+    mov rsi, r15
+    call ast_append_child
+    mov rdi, r13
+    mov rsi, r15
+    call parse_params
+    mov r13, rbx
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    mov rdi, r12
+    mov rsi, r13
+    call parse_return_type
+    mov r13, rax
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    test r13, r13
+    je ef_missing_semi
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne ef_semi_group
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne ef_semi_tok
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne ef_semi_tok
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3b
+    jne ef_semi_tok
+    mov rax, rbx
+    add rsp, 0x30
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+ef_missing_name:
+    mov rdi, [EF_LAST]
+    lea rsi, [rel pmsg_expected_fn_name]
+    lea rdx, [rel pmsg_expected_fn_name_end]
+    call die_tok
+ef_bad_name_group:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_fn_name]
+    lea rdx, [rel pmsg_expected_fn_name_end]
+    call die_tt
+ef_bad_name_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_fn_name]
+    lea rdx, [rel pmsg_expected_fn_name_end]
+    call die_tok
+ef_missing_paren:
+    mov rdi, [EF_LAST]
+    lea rsi, [rel pmsg_expected_lparen]
+    lea rdx, [rel pmsg_expected_lparen_end]
+    call die_tok
+ef_missing_semi:
+    mov rdi, [EF_LAST]
+    lea rsi, [rel pmsg_expected_semicolon]
+    lea rdx, [rel pmsg_expected_semicolon_end]
+    call die_tok
+ef_semi_group:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_semicolon]
+    lea rdx, [rel pmsg_expected_semicolon_end]
+    call die_tt
+ef_semi_tok:
+    mov rdi, r15
+    lea rsi, [rel pmsg_expected_semicolon]
+    lea rdx, [rel pmsg_expected_semicolon_end]
+    call die_tok
+}

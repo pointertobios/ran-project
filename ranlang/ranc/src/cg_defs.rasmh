@@ -1,0 +1,57 @@
+// ranc 后端共享定义
+
+alias CG_VAR_BUF = 0x582000
+alias CG_GLOB_BUF = 0x582018
+alias CG_DATA_BUF = 0x582030
+alias CG_SLOT_TOP = 0x582048
+alias CG_LABEL_SEQ = 0x582050
+alias CG_STR_SEQ = 0x582058
+alias CG_FUNC_SEQ = 0x582060
+alias CG_PATCH_POS = 0x582068
+alias CG_RET_SLOT = 0x582070
+alias CG_HIDDEN_SLOT = 0x582078
+alias CG_RET_SIZE = 0x582080
+alias CG_RET_TYPE = 0x582088
+alias CG_RET_LABEL = 0x582090
+alias CG_CUR_CONV = 0x582098
+alias CG_CUR_SRET = 0x5820a0
+alias CG_CUR_STACK_CLEAN = 0x5820a8
+alias CG_LOOP_DEPTH = 0x5820b0
+alias CG_LOOP_BREAK = 0x5820b8
+alias CG_LOOP_CONT = 0x5822b8
+alias CG_SAVE_SLOT = 0x5824b8
+alias CG_SAVE_RET_SLOT = 0x5824c0
+alias CG_SAVE_HIDDEN = 0x5824c8
+alias CG_SAVE_RET_SIZE = 0x5824d0
+alias CG_SAVE_RET_TYPE = 0x5824d8
+alias CG_SAVE_RET_LABEL = 0x5824e0
+alias CG_SAVE_CONV = 0x5824e8
+alias CG_SAVE_SRET = 0x5824f0
+alias CG_SAVE_PATCH = 0x582508
+alias CG_ARGS_TOP = 0x582510
+alias CG_ARGS_BASE = 0x583000
+alias CG_SAVE_STACK_CLEAN = 0x5824f8
+alias CG_SAVE_LOOP_DEPTH = 0x582500
+
+// 局部作用域条目
+alias CV_NAME_PTR = 0x0
+alias CV_NAME_LEN = 0x8
+alias CV_KIND = 0x10
+alias CV_OFFSET = 0x18
+alias CV_TYPE = 0x20
+alias CV_ENTRY_SIZE = 0x28
+alias CVK_LOCAL = 0
+alias CVK_GVAR = 1
+alias CVK_GFUNC = 2
+alias CVK_LFUNC = 3
+
+// 全局符号表条目
+alias CG_NAME_PTR = 0x0
+alias CG_NAME_LEN = 0x8
+alias CG_FLAGS = 0x10
+alias CG_GLOB_ENTRY_SIZE = 0x18
+alias CGF_VAR = 1
+alias CGF_FUNC = 2
+alias CGF_EXTERN = 4
+
+// 位编码复用 libran defs.rasmh 中的 AN_* / OP_* / BI_*

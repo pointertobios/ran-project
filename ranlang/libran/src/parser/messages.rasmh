@@ -10,6 +10,18 @@ pmsg_invalid_literal_end:
 pmsg_expected_fn:
     .str "expected 'fn' or 'type'"
 pmsg_expected_fn_end:
+pmsg_expected_extern_item:
+    .str "expected 'let' or 'fn' after 'extern'"
+pmsg_expected_extern_item_end:
+pmsg_invalid_path:
+    .str "invalid module path"
+pmsg_invalid_path_end:
+pmsg_super_root:
+    .str "super at root path"
+pmsg_super_root_end:
+pmsg_expected_absolute_path:
+    .str "expected absolute path name"
+pmsg_expected_absolute_path_end:
 pmsg_expected_alias_name:
     .str "expected type alias name"
 pmsg_expected_alias_name_end:
@@ -52,9 +64,6 @@ pmsg_expected_colon_end:
 pmsg_expected_type:
     .str "expected type name"
 pmsg_expected_type_end:
-pmsg_unexpected_type_token:
-    .str "unexpected token in type"
-pmsg_unexpected_type_token_end:
 pmsg_expected_comma:
     .str "expected ','"
 pmsg_expected_comma_end:
@@ -70,3 +79,30 @@ pmsg_unexpected_param_token_end:
 pmsg_unexpected_param_delimiter:
     .str "unexpected delimiter in parameters"
 pmsg_unexpected_param_delimiter_end:
+pmsg_expected_array_semi:
+    .str "expected ';' in array type"
+pmsg_expected_array_semi_end:
+pmsg_expected_array_len:
+    .str "expected array length literal"
+pmsg_expected_array_len_end:
+pmsg_unexpected_array_type:
+    .str "unexpected token in array type"
+pmsg_unexpected_array_type_end:
+pmsg_expected_comma_or_rbracket:
+    .str "expected ',' or ']'"
+pmsg_expected_comma_or_rbracket_end:
+pmsg_expected_index_end:
+    .str "expected ']' in array index"
+pmsg_expected_index_end_end:
+pexpr_index_op:
+    .u8 0x5b, 0x5d
+pexpr_index_op_end:
+pmsg_invalid_calling_convention:
+    .str "invalid calling convention"
+pmsg_invalid_calling_convention_end:
+pmsg_expected_export_fn:
+    .str "expected 'fn' after 'export'"
+pmsg_expected_export_fn_end:
+pmsg_export_on_extern:
+    .str "export cannot be used on extern function declaration"
+pmsg_export_on_extern_end:

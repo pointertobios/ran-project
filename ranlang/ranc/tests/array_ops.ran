@@ -1,0 +1,20 @@
+type Arr = [i32; 3];
+
+fn f(xs: [i32; 3], r: &i32, m: mut i32) -> [i32; 2] {
+    let a: [i32; 3] = [1, 2, 3];
+    let b: [i32; 2] = [r, m];
+    let c = [1i32, 2i32];
+    let d: Arr = [1, 2, 3];
+    let e: [usize; 0] = [];
+    let g: [&i32; 2] = [r, r];
+    let h: [i32; 2] = [m, m];
+    let aa: [[i32; 2]; 2] = [[1, 2], [3, 4]];
+    let w: usize = sizeof([i32; 2]);
+    let u = [1, 2];
+    let v = [r, m];
+    [1, 2]
+}
+
+fn z(v: [i32; 2]) -> usize {
+    sizeof(v)
+}

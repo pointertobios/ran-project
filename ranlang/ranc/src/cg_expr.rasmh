@@ -1,0 +1,508 @@
+// ranc 后端表达式代码生成
+
+cg_expr_into_slot: // rdi=表达式节点, rsi=目标类型, rdx=目标槽偏移
+{
+    alias EIS_EXPR = rsp
+    alias EIS_TYPE = rsp + 0x8
+    alias EIS_DST = rsp + 0x10
+    alias EIS_RAW = rsp + 0x18
+    alias EIS_CONV = rsp + 0x20
+    alias EIS_SIZE = rsp + 0x28
+    push rbx
+    sub rsp, 0x30
+    mov [EIS_EXPR], rdi
+    mov [EIS_TYPE], rsi
+    mov [EIS_DST], rdx
+    call cg_expr_raw
+    mov [EIS_RAW], rax
+    mov rdi, [EIS_EXPR]
+    call cg_expr_type
+    mov rdi, [EIS_RAW]
+    mov rsi, rax
+    mov rdx, [EIS_TYPE]
+    call cg_convert_slot
+    mov [EIS_CONV], rax
+    mov rdi, [EIS_CONV]
+    mov rsi, [EIS_DST]
+    mov rdx, [EIS_TYPE]
+    call cg_emit_value_copy
+cg_eis_done:
+    add rsp, 0x30
+    pop rbx
+    ret
+}
+
+cg_emit_ident: // rdi=标识符表达式节点 -> rax=槽偏移
+{
+    alias EI_NODE = rsp
+    alias EI_PTR = rsp + 0x8
+    alias EI_LEN = rsp + 0x10
+    alias EI_ENTRY = rsp + 0x18
+    alias EI_SLOT = rsp + 0x20
+    alias EI_SIZE = rsp + 0x28
+    push rbx
+    sub rsp, 0x30
+    mov [EI_NODE], rdi
+    call cg_node_name
+    mov [EI_PTR], rax
+    mov [EI_LEN], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call cg_var_find
+    mov [EI_ENTRY], rax
+    test rax, rax
+    je cg_ei_global
+    mov rbx, rax
+    mov rax, [rbx + CV_KIND]
+    cmp rax, CVK_LOCAL
+    je cg_ei_local
+    cmp rax, CVK_GVAR
+    je cg_ei_global_var
+    cmp rax, CVK_GFUNC
+    je cg_ei_func
+    cmp rax, CVK_LFUNC
+    je cg_ei_func
+    jmp cg_ei_fail
+cg_ei_local:
+    mov rax, [rbx + CV_OFFSET]
+    jmp cg_ei_done
+cg_ei_global:
+    mov rdi, [EI_PTR]
+    mov rsi, [EI_LEN]
+    call cg_glob_find
+    test rax, rax
+    je cg_ei_fail
+    mov rcx, [rax + CG_FLAGS]
+    and rcx, 3
+    cmp rcx, CGF_VAR
+    je cg_ei_global_var
+    cmp rcx, CGF_FUNC
+    je cg_ei_func
+    jmp cg_ei_fail
+cg_ei_global_var:
+    mov rdi, [EI_NODE]
+    call cg_expr_type
+    mov rdi, rax
+    call cg_type_size
+    mov [EI_SIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [EI_SLOT], rax
+    mov rdi, 8
+    mov rsi, [EI_PTR]
+    mov rdx, [EI_LEN]
+    call cg_emit_lea_reg_sym
+    mov rdi, [EI_SLOT]
+    call cg_emit_lea_r10_off
+    mov rdi, [EI_SIZE]
+    call cg_emit_copy_r11_r10
+    mov rax, [EI_SLOT]
+    jmp cg_ei_done
+cg_ei_func:
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [EI_SLOT], rax
+    mov rdi, 0
+    mov rsi, [EI_PTR]
+    mov rdx, [EI_LEN]
+    call cg_emit_lea_reg_sym
+    mov rdi, 0
+    mov rsi, [EI_SLOT]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [EI_SLOT]
+    jmp cg_ei_done
+cg_ei_fail:
+    mov rdi, [EI_NODE]
+    jmp cg_unknown_name
+cg_ei_done:
+    add rsp, 0x30
+    pop rbx
+    ret
+}
+
+cg_emit_paren: // rdi=括号/元组表达式节点 -> rax=槽偏移
+{
+    alias EP_NODE = rsp
+    alias EP_TYPE = rsp + 0x8
+    alias EP_SIZE = rsp + 0x10
+    alias EP_SLOT = rsp + 0x18
+    alias EP_ARGS = rsp + 0x20
+    alias EP_ELEM = rsp + 0x28
+    alias EP_FIELD = rsp + 0x30
+    alias EP_OFF = rsp + 0x38
+    alias EP_COUNT = rsp + 0x40
+    push rbx
+    push r12
+    sub rsp, 0x48
+    mov [EP_NODE], rdi
+    call cg_expr_type
+    mov [EP_TYPE], rax
+    test rax, rax
+    je cg_ep_zslot
+    mov rdi, rax
+    call cg_type_unwrap
+    mov rbx, rax
+    shl rbx, 6
+    add rbx, [AST_BUF + RB_PTR]
+    cmp qword [rbx + AN_KIND], AN_TYPE
+    je cg_ep_tuple
+    // 非元组：统计 Args 内表达式数量
+    mov rdi, [EP_NODE]
+    mov rsi, AN_ARGS
+    call cg_find_child_kind
+    mov [EP_ARGS], rax
+    test rax, rax
+    je cg_ep_zslot
+    mov rdi, [EP_ARGS]
+    call cg_count_children
+    mov [EP_COUNT], rax
+    cmp rax, 0
+    je cg_ep_zslot
+    mov rdi, [EP_ARGS]
+    mov rsi, 0
+    call cg_nth_child
+    mov [EP_ELEM], rax
+    mov rdi, rax
+    call cg_expr_raw
+    mov rbx, rax
+    mov rdi, [EP_ELEM]
+    call cg_expr_type
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [EP_TYPE]
+    call cg_convert_slot
+    mov [EP_SLOT], rax
+    jmp cg_ep_done
+cg_ep_zslot:
+    mov rdi, 0
+    call cg_slot_alloc
+    jmp cg_ep_done
+cg_ep_tuple:
+    mov rdi, [EP_TYPE]
+    call cg_type_size
+    mov [EP_SIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [EP_SLOT], rax
+    mov rdi, [EP_NODE]
+    mov rsi, AN_ARGS
+    call cg_find_child_kind
+    mov [EP_ARGS], rax
+    test rax, rax
+    je cg_ep_done
+    mov rdi, rbx
+    // 取 Types 列表首字段
+    mov rdi, [EP_TYPE]
+    call cg_type_unwrap
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rdi, [rcx + AN_FIRST]
+    call ast_ptr
+    mov r12, [rax + AN_FIRST]
+    mov rbx, [EP_ARGS]
+    mov rdi, rbx
+    call ast_ptr
+    mov rbx, [rax + AN_FIRST]
+    mov qword [EP_OFF], 0
+cg_ep_field_loop:
+    test r12, r12
+    je cg_ep_done
+    test rbx, rbx
+    je cg_ep_done
+    mov rdi, r12
+    call cg_type_size
+    mov rdi, [EP_OFF]
+    mov rsi, rdx
+    call cg_align_up
+    mov [EP_OFF], rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [EP_SLOT]
+    sub rdx, rax
+    call cg_expr_into_slot
+    mov rdi, r12
+    call cg_type_size
+    add [EP_OFF], rax
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    mov rdi, rbx
+    call ast_ptr
+    mov rbx, [rax + AN_NEXT]
+    jmp cg_ep_field_loop
+cg_ep_done:
+    mov rax, [EP_SLOT]
+    add rsp, 0x48
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_emit_array: // rdi=数组表达式节点 -> rax=槽偏移
+{
+    alias EA_NODE = rsp
+    alias EA_TYPE = rsp + 0x8
+    alias EA_ARR = rsp + 0x10
+    alias EA_ELEM = rsp + 0x18
+    alias EA_SIZE = rsp + 0x20
+    alias EA_ESIZE = rsp + 0x28
+    alias EA_SLOT = rsp + 0x30
+    alias EA_IDX = rsp + 0x38
+    push rbx
+    push r12
+    sub rsp, 0x40
+    mov [EA_NODE], rdi
+    call cg_expr_type
+    mov [EA_TYPE], rax
+    test rax, rax
+    je cg_ea_zslot
+    mov rdi, rax
+    call cg_type_unwrap
+    mov [EA_ARR], rax
+    mov rbx, rax
+    shl rbx, 6
+    add rbx, [AST_BUF + RB_PTR]
+    cmp qword [rbx + AN_KIND], AN_TYPE_ARRAY
+    jne cg_ea_zslot
+    mov rdi, [EA_TYPE]
+    call cg_type_size
+    mov [EA_SIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [EA_SLOT], rax
+    mov rax, [EA_ARR]
+    shl rax, 6
+    add rax, [AST_BUF + RB_PTR]
+    mov rbx, [rax + AN_FIRST]
+    mov [EA_ELEM], rbx
+    mov rdi, rbx
+    call cg_type_size
+    mov [EA_ESIZE], rax
+    mov rdi, [EA_NODE]
+    call ast_ptr
+    mov rbx, [rax + AN_FIRST]
+    // 跳过结果类型子节点
+    mov rdi, rbx
+    call ast_ptr
+    mov rdi, [rax + AN_KIND]
+    call cg_is_type_kind
+    test eax, eax
+    je cg_ea_elem_start
+    mov rdi, rbx
+    call ast_ptr
+    mov rbx, [rax + AN_NEXT]
+cg_ea_elem_start:
+    mov qword [EA_IDX], 0
+cg_ea_loop:
+    test rbx, rbx
+    je cg_ea_done
+    mov rdi, rbx
+    mov rsi, [EA_ELEM]
+    mov rdx, [EA_SLOT]
+    mov rax, [EA_IDX]
+    imul rax, [EA_ESIZE]
+    sub rdx, rax
+    call cg_expr_into_slot
+    inc qword [EA_IDX]
+    mov rdi, rbx
+    call ast_ptr
+    mov rbx, [rax + AN_NEXT]
+    jmp cg_ea_loop
+cg_ea_zslot:
+    mov rdi, 0
+    call cg_slot_alloc
+cg_ea_done:
+    mov rax, [EA_SLOT]
+    add rsp, 0x40
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_emit_if: // rdi=if 表达式节点 -> rax=槽偏移
+{
+    alias EIF_NODE = rsp
+    alias EIF_TYPE = rsp + 0x8
+    alias EIF_SIZE = rsp + 0x10
+    alias EIF_SLOT = rsp + 0x18
+    alias EIF_COND = rsp + 0x20
+    alias EIF_THEN = rsp + 0x28
+    alias EIF_ELSE = rsp + 0x30
+    alias EIF_LID_ELSE = rsp + 0x38
+    alias EIF_LID_END = rsp + 0x40
+    alias EIF_CSLOT = rsp + 0x48
+    push rbx
+    sub rsp, 0x50
+    mov [EIF_NODE], rdi
+    call cg_expr_type
+    mov [EIF_TYPE], rax
+    mov rdi, rax
+    call cg_type_size
+    mov [EIF_SIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [EIF_SLOT], rax
+    mov rdi, [EIF_SLOT]
+    mov rsi, [EIF_SIZE]
+    call cg_emit_zero_slot
+    mov rdi, [EIF_NODE]
+    xor esi, esi
+    call cg_expr_operand
+    mov [EIF_COND], rax
+    mov rdi, [EIF_NODE]
+    mov esi, 1
+    call cg_expr_operand
+    mov [EIF_THEN], rax
+    mov rdi, [EIF_NODE]
+    mov esi, 2
+    call cg_expr_operand
+    mov [EIF_ELSE], rax
+    mov rdi, [EIF_COND]
+    call cg_eval_slot
+    mov [EIF_CSLOT], rax
+    mov rdi, 0
+    mov rsi, rax
+    mov rdx, 1
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    lea rdi, [rel cg_expr_test_rax]
+    lea rsi, [rel cg_expr_test_rax_end]
+    call out_static
+    call cg_new_label
+    mov [EIF_LID_ELSE], rax
+    mov rdi, 0
+    mov rsi, rax
+    call cg_emit_jcc_label
+    mov rdi, [EIF_THEN]
+    mov rsi, [EIF_TYPE]
+    mov rdx, [EIF_SLOT]
+    call cg_expr_into_slot
+    call cg_new_label
+    mov [EIF_LID_END], rax
+    mov rdi, rax
+    call cg_emit_jmp_label
+    mov rdi, [EIF_LID_ELSE]
+    call cg_emit_label
+    mov rdi, [EIF_ELSE]
+    mov rsi, [EIF_TYPE]
+    mov rdx, [EIF_SLOT]
+    call cg_expr_into_slot
+    mov rdi, [EIF_LID_END]
+    call cg_emit_label
+    mov rax, [EIF_SLOT]
+    add rsp, 0x50
+    pop rbx
+    ret
+}
+
+cg_emit_scope_expr: // rdi=作用域表达式节点 -> rax=槽偏移
+{
+    alias ESE_NODE = rsp
+    alias ESE_TYPE = rsp + 0x8
+    alias ESE_SIZE = rsp + 0x10
+    alias ESE_SLOT = rsp + 0x18
+    alias ESE_SCOPE = rsp + 0x20
+    push rbx
+    sub rsp, 0x28
+    mov [ESE_NODE], rdi
+    call cg_expr_type
+    mov [ESE_TYPE], rax
+    mov rdi, rax
+    call cg_type_size
+    mov [ESE_SIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [ESE_SLOT], rax
+    mov rdi, [ESE_SLOT]
+    mov rsi, [ESE_SIZE]
+    call cg_emit_zero_slot
+    mov rdi, [ESE_NODE]
+    mov rsi, AN_SCOPE
+    call cg_find_child_kind
+    mov [ESE_SCOPE], rax
+    test rax, rax
+    je cg_ese_done
+    mov rdi, rax
+    mov rsi, [ESE_TYPE]
+    mov rdx, [ESE_SLOT]
+    call cg_emit_block_items
+cg_ese_done:
+    mov rax, [ESE_SLOT]
+    add rsp, 0x28
+    pop rbx
+    ret
+}
+
+cg_expr_raw: // rdi=表达式节点 -> rax=原始值槽偏移
+{
+    alias ER_NODE = rsp
+    alias ER_KIND = rsp + 0x8
+    push rbx
+    sub rsp, 0x18
+    mov [ER_NODE], rdi
+    call ast_ptr
+    mov rcx, [rax + AN_KIND]
+    mov [ER_KIND], rcx
+    cmp rcx, AN_EXPR_IDENT
+    je cg_er_ident
+    cmp rcx, AN_EXPR_LITERAL
+    je cg_er_literal
+    cmp rcx, AN_EXPR_PAREN
+    je cg_er_paren
+    cmp rcx, AN_EXPR_ARRAY
+    je cg_er_array
+    cmp rcx, AN_EXPR_OP
+    je cg_er_op
+    cmp rcx, AN_EXPR_CALL
+    je cg_er_call
+    cmp rcx, AN_EXPR_IF
+    je cg_er_if
+    cmp rcx, AN_EXPR_SCOPE
+    je cg_er_scope
+    jmp cg_er_zero
+cg_er_ident:
+    mov rdi, [ER_NODE]
+    call cg_emit_ident
+    jmp cg_er_done
+cg_er_literal:
+    mov rdi, [ER_NODE]
+    call cg_emit_literal
+    jmp cg_er_done
+cg_er_paren:
+    mov rdi, [ER_NODE]
+    call cg_emit_paren
+    jmp cg_er_done
+cg_er_array:
+    mov rdi, [ER_NODE]
+    call cg_emit_array
+    jmp cg_er_done
+cg_er_op:
+    mov rdi, [ER_NODE]
+    call cg_emit_op
+    jmp cg_er_done
+cg_er_call:
+    mov rdi, [ER_NODE]
+    call cg_emit_call
+    jmp cg_er_done
+cg_er_if:
+    mov rdi, [ER_NODE]
+    call cg_emit_if
+    jmp cg_er_done
+cg_er_scope:
+    mov rdi, [ER_NODE]
+    call cg_emit_scope_expr
+    jmp cg_er_done
+cg_er_zero:
+    mov rdi, 0
+    call cg_slot_alloc
+cg_er_done:
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_expr_test_rax:
+    .str "    test rax, rax\n"
+cg_expr_test_rax_end:

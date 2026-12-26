@@ -1,8 +1,27 @@
-fn f() {
+fn g(a: i32, b: i32) {}
+fn q(x: i32) -> i32 { x }
+fn qt(x: i32) -> (i32, i32) { (x, x) }
+fn chain(x: i32) -> fn(i32) -> i32 { q }
+fn noop() {}
+
+fn f(
+    a: mut i32,
+    b: mut i32,
+    c: mut i32,
+    d: mut i32,
+    e: bool,
+    p: *i32,
+    s: usize,
+    t: usize,
+    pair: (i32, i32),
+    tt: ((i32, i32), i32),
+    tail: (),
+) {
     let x = a + b * c;
+    let tf = (q, x);
     a + b * c;
     a - b / c % d;
-    a << b >> c;
+    a << s >> t;
     a & b ^ c | d;
     a < b;
     a > b;
@@ -14,27 +33,40 @@ fn f() {
     ~a & b;
     (a + b) * c;
     ();
-    f();
+    noop();
     g(a, b,);
-    f(a)(b);
-    (f)(a);
-    { g(1); }(x);
-    -f(x);
+    chain(x)(x);
+    (q)(a);
+    { q }(x);
+    -q(x);
     (a, b);
     (a, b,);
-    a + b(c) * d;
-    (a + b)(c);
+    a + q(x) * d;
+    ((q))(x);
+    tt.0.1;
+    tf.0(x);
+    qt(x).0;
+    -pair.0;
+    pair . 0 + c;
+    (pair) . 0;
+    { (q(x), 1) }.0;
     ;
     {
-        type E = F;
-        let y = qux;
+        type E = u8;
+        let qux = x;
+        let last = qux;
         qux;
         {
+            let baz: E = 0x1Fu8;
             baz;
         }
         last
     }
     {};
-    "a\"b\n" + 0x1Fu8 + ##"raw"## + 'c' + (x);
+    "a\"b\n";
+    0x1Fu8;
+    ##"raw"##;
+    'c';
+    (x);
     tail
 }

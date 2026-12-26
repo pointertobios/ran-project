@@ -1,0 +1,194 @@
+AST
+AstRoot
+  FunctionDecl name=f
+    Params
+      Param name=n
+        Type builtin=usize
+      Param name=start
+        Type builtin=usize mut
+      Param name=flag
+        Type builtin=bool
+    ReturnType
+      Type builtin=usize
+    Body
+      While
+        Expression identifier name=flag
+          Type builtin=bool
+        Body
+          Break
+      While
+        Expression <
+          Type builtin=bool
+          Expression identifier name=n
+            Type builtin=usize
+          Expression identifier name=start
+            Type builtin=usize mut
+        Body
+          Continue
+      For
+        Let name=i
+          Type builtin=usize
+          Expression literal text="0"
+            Type builtin=usize
+        Expression <
+          Type builtin=bool
+          Expression identifier name=i
+            Type builtin=usize
+          Expression identifier name=n
+            Type builtin=usize
+        Expression +
+          Type builtin=usize
+          Expression identifier name=i
+            Type builtin=usize
+          Expression literal text="1"
+            Type builtin=usize
+        Body
+          Let name=local
+            Expression identifier name=i
+              Type builtin=usize
+          Expression if
+            Type tuple
+              Types
+            Expression <
+              Type builtin=bool
+              Expression identifier name=local
+                Type builtin=usize
+              Expression identifier name=n
+                Type builtin=usize
+            Expression scope
+              Type tuple
+                Types
+              Scope
+                Continue
+            Expression scope
+              Type tuple
+                Types
+              Scope
+                Break
+      For
+        Let name=j
+          Type builtin=usize mut
+          Expression identifier name=start
+            Type builtin=usize mut
+        Expression <
+          Type builtin=bool
+          Expression identifier name=j
+            Type builtin=usize mut
+          Expression identifier name=n
+            Type builtin=usize
+        Expression =
+          Type ref
+            Type builtin=usize mut
+          Expression identifier name=j
+            Type builtin=usize mut
+          Expression +
+            Type builtin=usize
+            Expression identifier name=j
+              Type builtin=usize mut
+            Expression literal text="1"
+              Type builtin=usize
+        Body
+          Let name=inner
+            Expression identifier name=j
+              Type builtin=usize mut
+          Statement
+            Expression identifier name=inner
+              Type builtin=usize mut
+      For
+        Expression <
+          Type builtin=bool
+          Expression identifier name=n
+            Type builtin=usize
+          Expression identifier name=start
+            Type builtin=usize mut
+        Expression +
+          Type builtin=usize
+          Expression identifier name=n
+            Type builtin=usize
+          Expression literal text="1"
+            Type builtin=usize
+        Body
+          Break
+      Statement
+        Expression scope
+          Type tuple
+            Types
+          Scope
+            For
+              Let name=k
+                Type builtin=usize
+                Expression literal text="0"
+                  Type builtin=usize
+              Expression <
+                Type builtin=bool
+                Expression identifier name=k
+                  Type builtin=usize
+                Expression identifier name=n
+                  Type builtin=usize
+              Expression +
+                Type builtin=usize
+                Expression identifier name=k
+                  Type builtin=usize
+                Expression literal text="1"
+                  Type builtin=usize
+              Body
+                While
+                  Expression identifier name=flag
+                    Type builtin=bool
+                  Body
+                    Statement
+                      Expression if
+                        Type tuple
+                          Types
+                        Expression identifier name=flag
+                          Type builtin=bool
+                        Expression scope
+                          Type tuple
+                            Types
+                          Scope
+                            Break
+                        Expression scope
+                          Type tuple
+                            Types
+                          Scope
+                    Continue
+      For
+        Let name=s
+          Type builtin=usize
+          Expression literal text="0"
+            Type builtin=usize
+        Expression <
+          Type builtin=bool
+          Expression identifier name=s
+            Type builtin=usize
+          Expression identifier name=n
+            Type builtin=usize
+        Expression +
+          Type builtin=usize
+          Expression identifier name=s
+            Type builtin=usize
+          Expression literal text="1"
+            Type builtin=usize
+        Body
+          Let name=s
+            Type builtin=usize
+            Expression literal text="1"
+              Type builtin=usize
+          Statement
+            Expression identifier name=s
+              Type builtin=usize
+      Let name=outer
+        Expression identifier name=n
+          Type builtin=usize
+      While
+        Expression identifier name=flag
+          Type builtin=bool
+        Body
+          Let name=outer
+            Expression identifier name=start
+              Type builtin=usize mut
+          Statement
+            Expression identifier name=outer
+              Type builtin=usize mut
+      Expression identifier name=outer
+        Type builtin=usize

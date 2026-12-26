@@ -1,0 +1,1 @@
+fn f(c: char) { let x = c + 'a'; }

@@ -1,0 +1,304 @@
+AST
+AstRoot
+  FunctionDecl name=f
+    Params
+      Param name=a
+        Type array len=3
+          Type builtin=i32
+      Param name=ma
+        Type array len=3 mut
+          Type builtin=i32
+      Param name=ra
+        Type ref
+          Type array len=3
+            Type builtin=i32
+      Param name=rma
+        Type ref
+          Type array len=3 mut
+            Type builtin=i32
+      Param name=idx
+        Type builtin=u8
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Let name=x
+        Type builtin=i32
+        Expression []
+          Type ref
+            Type builtin=i32
+          Expression identifier name=a
+            Type array len=3
+              Type builtin=i32
+          Expression literal text="0"
+            Type builtin=usize
+      Let name=r1
+        Type ref
+          Type builtin=i32
+        Expression []
+          Type ref
+            Type builtin=i32
+          Expression identifier name=a
+            Type array len=3
+              Type builtin=i32
+          Expression literal text="1"
+            Type builtin=usize
+      Let name=r2
+        Type ref
+          Type builtin=i32
+        Expression []
+          Type ref
+            Type builtin=i32
+          Expression identifier name=ra
+            Type ref
+              Type array len=3
+                Type builtin=i32
+          Expression identifier name=idx
+            Type builtin=u8
+      Let name=r3
+        Type ref
+          Type builtin=i32 mut
+        Expression []
+          Type ref
+            Type builtin=i32 mut
+          Expression identifier name=ma
+            Type array len=3 mut
+              Type builtin=i32
+          Expression literal text="2"
+            Type builtin=usize
+      Let name=r4
+        Type ref
+          Type builtin=i32 mut
+        Expression []
+          Type ref
+            Type builtin=i32 mut
+          Expression identifier name=rma
+            Type ref
+              Type array len=3 mut
+                Type builtin=i32
+          Expression literal text="0"
+            Type builtin=usize
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression []
+            Type ref
+              Type builtin=i32 mut
+            Expression identifier name=ma
+              Type array len=3 mut
+                Type builtin=i32
+            Expression literal text="1"
+              Type builtin=usize
+          Expression literal text="5"
+            Type builtin=i32
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression []
+            Type ref
+              Type builtin=i32 mut
+            Expression identifier name=rma
+              Type ref
+                Type array len=3 mut
+                  Type builtin=i32
+            Expression literal text="2"
+              Type builtin=usize
+          Expression literal text="6"
+            Type builtin=i32
+      Let name=p1
+        Expression as
+          Type tuple
+            Types
+              Type builtin=usize
+              Type ptr
+                Type builtin=i32
+          Expression identifier name=a
+            Type array len=3
+              Type builtin=i32
+      Let name=p2
+        Expression as
+          Type tuple
+            Types
+              Type builtin=usize
+              Type ptr
+                Type builtin=i32 mut
+          Expression identifier name=ma
+            Type array len=3 mut
+              Type builtin=i32
+      Let name=p3
+        Expression as
+          Type tuple
+            Types
+              Type builtin=usize
+              Type ptr
+                Type builtin=i32
+          Expression identifier name=ra
+            Type ref
+              Type array len=3
+                Type builtin=i32
+      Let name=p4
+        Expression as
+          Type tuple
+            Types
+              Type builtin=usize
+              Type ptr
+                Type builtin=i32 mut
+          Expression identifier name=rma
+            Type ref
+              Type array len=3 mut
+                Type builtin=i32
+      Let name=lit
+        Expression []
+          Type ref
+            Type builtin=i32
+          Expression identifier name=a
+            Type array len=3
+              Type builtin=i32
+          Expression +
+            Type builtin=u8
+            Expression literal text="1u8"
+              Type builtin=u8
+            Expression literal text="1"
+              Type builtin=u8
+      Let name=nested
+        Type array len=2
+          Type array len=2
+            Type builtin=i32
+        Expression array
+          Type array len=2
+            Type array len=2
+              Type builtin=i32
+          Expression array
+            Type array len=2
+              Type builtin=i32
+            Expression literal text="1"
+              Type builtin=i32
+            Expression literal text="2"
+              Type builtin=i32
+          Expression array
+            Type array len=2
+              Type builtin=i32
+            Expression literal text="3"
+              Type builtin=i32
+            Expression literal text="4"
+              Type builtin=i32
+      Let name=nr
+        Type ref
+          Type builtin=i32
+        Expression []
+          Type ref
+            Type builtin=i32
+          Expression []
+            Type ref
+              Type array len=2
+                Type builtin=i32
+            Expression identifier name=nested
+              Type array len=2
+                Type array len=2
+                  Type builtin=i32
+            Expression literal text="1"
+              Type builtin=usize
+          Expression literal text="0"
+            Type builtin=usize
+      Let name=mutn
+        Type array len=2 mut
+          Type array len=2
+            Type builtin=usize
+        Expression array
+          Type array len=2
+            Type array len=2
+              Type builtin=usize
+          Expression array
+            Type array len=2
+              Type builtin=usize
+            Expression literal text="1"
+              Type builtin=usize
+            Expression literal text="2"
+              Type builtin=usize
+          Expression array
+            Type array len=2
+              Type builtin=usize
+            Expression literal text="3"
+              Type builtin=usize
+            Expression literal text="4"
+              Type builtin=usize
+      Let name=nmr
+        Type ref
+          Type builtin=usize mut
+        Expression []
+          Type ref
+            Type builtin=usize mut
+          Expression []
+            Type ref
+              Type array len=2 mut
+                Type builtin=usize
+            Expression identifier name=mutn
+              Type array len=2 mut
+                Type array len=2
+                  Type builtin=usize
+            Expression literal text="0"
+              Type builtin=usize
+          Expression literal text="1"
+            Type builtin=usize
+      Let name=rlit2
+        Type ref
+          Type builtin=i32
+        Expression []
+          Type ref
+            Type builtin=i32
+          Expression array
+            Type array len=2
+              Type builtin=i32
+            Expression literal text="10i32"
+              Type builtin=i32
+            Expression literal text="20i32"
+              Type builtin=i32
+          Expression literal text="1"
+            Type builtin=usize
+      Let name=p5
+        Expression as
+          Type tuple
+            Types
+              Type builtin=usize
+              Type ptr
+                Type builtin=i32
+          Expression array
+            Type array len=2
+              Type builtin=i32
+            Expression literal text="1i32"
+              Type builtin=i32
+            Expression literal text="2i32"
+              Type builtin=i32
+      Let name=m2
+        Type array len=2 mut
+          Type builtin=usize
+        Expression array
+          Type array len=2
+            Type builtin=usize
+          Expression literal text="1"
+            Type builtin=usize
+          Expression literal text="2"
+            Type builtin=usize
+      Let name=mr
+        Type ref
+          Type builtin=usize mut
+        Expression []
+          Type ref
+            Type builtin=usize mut
+          Expression identifier name=m2
+            Type array len=2 mut
+              Type builtin=usize
+          Expression literal text="0"
+            Type builtin=usize
+      Let name=mp
+        Expression as
+          Type tuple
+            Types
+              Type builtin=usize
+              Type ptr
+                Type builtin=usize mut
+          Expression identifier name=m2
+            Type array len=2 mut
+              Type builtin=usize

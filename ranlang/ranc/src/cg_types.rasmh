@@ -1,0 +1,439 @@
+// ranc 后端类型布局与类型比较辅助
+
+cg_type_resolve_info: // rdi=类型节点 -> rax=解别名后节点, rdx=有效 mut 标志
+{
+    mov rax, rdi
+    xor edx, edx
+cg_tri_loop:
+    test rax, rax
+    je cg_tri_done
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov r8, [rcx + AN_OP_ID]
+    mov r9, r8
+    shr r9, 63
+    or rdx, r9
+    cmp qword [rcx + AN_KIND], AN_TYPE_ALIAS
+    jne cg_tri_done
+    mov rax, r8
+    shl rax, 2
+    shr rax, 2
+    jmp cg_tri_loop
+cg_tri_done:
+    ret
+}
+
+cg_type_unwrap: // rdi=类型节点 -> rax=解别名后节点
+    call cg_type_resolve_info
+    ret
+
+cg_align_up: // rdi=值, rsi=对齐 -> rax=向上对齐结果
+    mov rax, rdi
+    cmp rsi, 1
+    jbe cg_au_done
+    mov rcx, rsi
+    dec rcx
+    add rax, rcx
+    not rcx
+    and rax, rcx
+cg_au_done:
+    ret
+
+cg_type_builtin_size: // rdi=内建编号 -> rax=大小, rdx=对齐
+    cmp rdi, BI_CHAR
+    je cg_tbs_char
+    cmp rdi, BI_STR
+    je cg_tbs_str
+    cmp rdi, BI_BOOL
+    je cg_tbs_bool
+    cmp rdi, BI_I8
+    je cg_tbs_1
+    cmp rdi, BI_U8
+    je cg_tbs_1
+    cmp rdi, BI_I16
+    je cg_tbs_2
+    cmp rdi, BI_U16
+    je cg_tbs_2
+    cmp rdi, BI_I32
+    je cg_tbs_4
+    cmp rdi, BI_U32
+    je cg_tbs_4
+    cmp rdi, BI_I128
+    je cg_tbs_16
+    cmp rdi, BI_U128
+    je cg_tbs_16
+    cmp rdi, BI_NULLPTR
+    je cg_tbs_8
+    mov eax, 0x8
+    mov edx, 0x8
+    ret
+cg_tbs_char:
+    mov eax, 0x4
+    mov edx, 0x4
+    ret
+cg_tbs_str:
+    mov eax, 0x10
+    mov edx, 0x8
+    ret
+cg_tbs_bool:
+    mov eax, 0x1
+    mov edx, 0x1
+    ret
+cg_tbs_1:
+    mov eax, 0x1
+    mov edx, 0x1
+    ret
+cg_tbs_2:
+    mov eax, 0x2
+    mov edx, 0x2
+    ret
+cg_tbs_4:
+    mov eax, 0x4
+    mov edx, 0x4
+    ret
+cg_tbs_16:
+    mov eax, 0x10
+    mov edx, 0x8
+    ret
+cg_tbs_8:
+    mov eax, 0x8
+    mov edx, 0x8
+    ret
+
+cg_type_size: // rdi=类型节点 -> rax=大小, rdx=对齐
+{
+    alias CTS_NODE = rsp
+    alias CTS_ELEM = rsp + 0x8
+    alias CTS_ESIZE = rsp + 0x10
+    alias CTS_EALIGN = rsp + 0x18
+    alias CTS_OFF = rsp + 0x20
+    alias CTS_MAXALIGN = rsp + 0x28
+    alias CTS_LEN = rsp + 0x30
+    alias CTS_TMP = rsp + 0x38
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x40
+    mov [CTS_NODE], rdi
+    test rdi, rdi
+    je cg_ts_zero
+    call cg_type_resolve_info
+    mov [CTS_NODE], rax
+    test rax, rax
+    je cg_ts_zero
+    mov r12, rax
+    shl r12, 6
+    add r12, [AST_BUF + RB_PTR]
+    mov rax, [r12 + AN_KIND]
+    cmp rax, AN_TYPE_BUILTIN
+    je cg_ts_builtin
+    cmp rax, AN_TYPE_PTR
+    je cg_ts_ptr
+    cmp rax, AN_TYPE_REF
+    je cg_ts_ptr
+    cmp rax, AN_TYPE_FUNC
+    je cg_ts_ptr
+    cmp rax, AN_TYPE_ARRAY
+    je cg_ts_array
+    cmp rax, AN_TYPE
+    je cg_ts_tuple
+    jmp cg_ts_zero
+cg_ts_builtin:
+    mov rdi, [r12 + AN_OP_ID]
+    shl rdi, 2
+    shr rdi, 2
+    call cg_type_builtin_size
+    jmp cg_ts_done
+cg_ts_ptr:
+    mov eax, 0x8
+    mov edx, 0x8
+    jmp cg_ts_done
+cg_ts_array:
+    mov rdi, [r12 + AN_FIRST]
+    mov [CTS_ELEM], rdi
+    call cg_type_size
+    mov [CTS_ESIZE], rax
+    mov [CTS_EALIGN], rdx
+    mov rax, [r12 + AN_OP_ID]
+    shl rax, 2
+    shr rax, 2
+    mov [CTS_LEN], rax
+    imul rax, [CTS_ESIZE]
+    mov rdx, [CTS_EALIGN]
+    jmp cg_ts_done
+cg_ts_tuple:
+    mov r13, [r12 + AN_FIRST]
+    test r13, r13
+    je cg_ts_zero
+    mov rdi, r13
+    call ast_ptr
+    mov r14, [rax + AN_FIRST]
+    mov qword [CTS_OFF], 0
+    mov qword [CTS_MAXALIGN], 1
+cg_ts_tuple_loop:
+    test r14, r14
+    je cg_ts_tuple_done
+    mov rdi, r14
+    call ast_ptr
+    mov rbx, rax
+    mov rdi, r14
+    call cg_type_size
+    mov [CTS_ESIZE], rax
+    mov [CTS_EALIGN], rdx
+    mov rdi, [CTS_OFF]
+    mov rsi, [CTS_EALIGN]
+    call cg_align_up
+    mov [CTS_OFF], rax
+    add rax, [CTS_ESIZE]
+    mov [CTS_OFF], rax
+    mov rcx, [CTS_EALIGN]
+    cmp rcx, [CTS_MAXALIGN]
+    jbe cg_ts_tuple_next
+    mov [CTS_MAXALIGN], rcx
+cg_ts_tuple_next:
+    mov r14, [rbx + AN_NEXT]
+    jmp cg_ts_tuple_loop
+cg_ts_tuple_done:
+    mov rdi, [CTS_OFF]
+    mov rsi, [CTS_MAXALIGN]
+    call cg_align_up
+    mov rdx, [CTS_MAXALIGN]
+    jmp cg_ts_done
+cg_ts_zero:
+    xor eax, eax
+    mov edx, 0x1
+cg_ts_done:
+    add rsp, 0x40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_type_list_equal: // rdi=列表A节点, rsi=列表B节点 -> eax=1/0
+{
+    alias CTLE_A = rsp
+    alias CTLE_B = rsp + 0x8
+    alias CTLE_NA = rsp + 0x10
+    alias CTLE_NB = rsp + 0x18
+    push rbx
+    push r12
+    sub rsp, 0x20
+    mov rdi, rdi
+    test rdi, rdi
+    je ctle_no
+    test rsi, rsi
+    je ctle_no
+    mov [CTLE_A], rdi
+    mov [CTLE_B], rsi
+    mov rdi, [CTLE_A]
+    call ast_ptr
+    mov r12, [rax + AN_FIRST]
+    mov rdi, [CTLE_B]
+    call ast_ptr
+    mov rbx, [rax + AN_FIRST]
+ctle_loop:
+    test r12, r12
+    je ctle_a_end
+    test rbx, rbx
+    je ctle_no
+    mov rdi, r12
+    mov rsi, rbx
+    call cg_type_equal
+    test eax, eax
+    je ctle_no
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    mov rdi, rbx
+    call ast_ptr
+    mov rbx, [rax + AN_NEXT]
+    jmp ctle_loop
+ctle_a_end:
+    test rbx, rbx
+    jne ctle_no
+    mov eax, 0x1
+    jmp ctle_done
+ctle_no:
+    xor eax, eax
+ctle_done:
+    add rsp, 0x20
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_type_equal: // rdi=A, rsi=B -> eax=1/0（忽略别名与 mut）
+{
+    alias CTEQ_A = rsp
+    alias CTEQ_B = rsp + 0x8
+    alias CTEQ_NA = rsp + 0x10
+    alias CTEQ_NB = rsp + 0x18
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 0x20
+    mov [CTEQ_A], rdi
+    mov [CTEQ_B], rsi
+    test rdi, rdi
+    je cteq_no
+    test rsi, rsi
+    je cteq_no
+    call cg_type_unwrap
+    mov [CTEQ_NA], rax
+    mov rdi, [CTEQ_B]
+    call cg_type_unwrap
+    mov [CTEQ_NB], rax
+    mov r12, [CTEQ_NA]
+    shl r12, 6
+    add r12, [AST_BUF + RB_PTR]
+    mov r13, [CTEQ_NB]
+    shl r13, 6
+    add r13, [AST_BUF + RB_PTR]
+    mov rax, [r12 + AN_KIND]
+    cmp rax, [r13 + AN_KIND]
+    jne cteq_no
+    cmp rax, AN_TYPE_BUILTIN
+    je cteq_builtin
+    cmp rax, AN_TYPE
+    je cteq_tuple
+    cmp rax, AN_TYPE_PTR
+    je cteq_wrap
+    cmp rax, AN_TYPE_REF
+    je cteq_wrap
+    cmp rax, AN_TYPE_ARRAY
+    je cteq_array
+    cmp rax, AN_TYPE_FUNC
+    je cteq_func
+    jmp cteq_no
+cteq_builtin:
+    mov rax, [r12 + AN_OP_ID]
+    shl rax, 2
+    shr rax, 2
+    mov rcx, [r13 + AN_OP_ID]
+    shl rcx, 2
+    shr rcx, 2
+    cmp rax, rcx
+    je cteq_yes
+    jmp cteq_no
+cteq_tuple:
+    mov rdi, [r12 + AN_FIRST]
+    mov rsi, [r13 + AN_FIRST]
+    call cg_type_list_equal
+    jmp cteq_done
+cteq_wrap:
+    mov rdi, [r12 + AN_FIRST]
+    mov rsi, [r13 + AN_FIRST]
+    call cg_type_equal
+    jmp cteq_done
+cteq_array:
+    mov rax, [r12 + AN_OP_ID]
+    shl rax, 2
+    shr rax, 2
+    mov rcx, [r13 + AN_OP_ID]
+    shl rcx, 2
+    shr rcx, 2
+    cmp rax, rcx
+    jne cteq_no
+    mov rdi, [r12 + AN_FIRST]
+    mov rsi, [r13 + AN_FIRST]
+    call cg_type_equal
+    jmp cteq_done
+cteq_func:
+    mov rdi, [r12 + AN_FIRST]
+    mov rsi, [r13 + AN_FIRST]
+    call cg_type_list_equal
+    test eax, eax
+    je cteq_no
+    mov rdi, [r12 + AN_FIRST]
+    call ast_ptr
+    mov rbx, [rax + AN_NEXT]
+    mov rdi, [r13 + AN_FIRST]
+    call ast_ptr
+    mov rsi, [rax + AN_NEXT]
+    mov rdi, rbx
+    call cg_type_equal
+    jmp cteq_done
+cteq_yes:
+    mov eax, 0x1
+    jmp cteq_done
+cteq_no:
+    xor eax, eax
+cteq_done:
+    add rsp, 0x20
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_type_eval_node: // rdi=类型节点 -> rax=求值类型节点（解别名并剥离所有引用）
+{
+    push rbx
+    mov rax, rdi
+cg_ten_loop:
+    test rax, rax
+    je cg_ten_done
+    mov rdi, rax
+    call cg_type_unwrap
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_REF
+    jne cg_ten_done
+    mov rax, [rcx + AN_FIRST]
+    jmp cg_ten_loop
+cg_ten_done:
+    pop rbx
+    ret
+}
+
+cg_type_is_signed: // rdi=类型节点 -> eax=1/0
+{
+    call cg_type_unwrap
+    test rax, rax
+    je cgis_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_BUILTIN
+    jne cgis_no
+    mov rax, [rcx + AN_OP_ID]
+    shl rax, 2
+    shr rax, 2
+    cmp rax, BI_I8
+    jb cgis_no
+    cmp rax, BI_ISIZE
+    ja cgis_no
+    mov eax, 0x1
+    ret
+cgis_no:
+    xor eax, eax
+    ret
+}
+
+cg_type_builtin_id: // rdi=类型节点 -> eax=内建编号或 -1
+{
+    call cg_type_unwrap
+    test rax, rax
+    je cg_tbi_none
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_BUILTIN
+    jne cg_tbi_none
+    mov rax, [rcx + AN_OP_ID]
+    shl rax, 2
+    shr rax, 2
+    ret
+cg_tbi_none:
+    mov rax, -1
+    ret
+}

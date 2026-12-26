@@ -1,0 +1,919 @@
+// ranc 后端名称、符号表、槽分配与内存拷贝辅助
+
+cg_bytes_equal: // rdi=p1, rsi=l1, rdx=p2, rcx=l2 -> eax=1/0
+    cmp rsi, rcx
+    jne cg_be_no
+    xor r8d, r8d
+cg_be_loop:
+    cmp r8, rsi
+    jae cg_be_yes
+    mov al, [rdi + r8]
+    cmp al, [rdx + r8]
+    jne cg_be_no
+    inc r8
+    jmp cg_be_loop
+cg_be_yes:
+    mov eax, 0x1
+    ret
+cg_be_no:
+    xor eax, eax
+    ret
+
+cg_path_equal: // rdi=p1, rsi=l1, rdx=p2, rcx=l2 -> eax=1/0（规范化路径比较）
+{
+    alias PE_P1 = rsp
+    alias PE_L1 = rsp + 0x8
+    alias PE_P2 = rsp + 0x10
+    alias PE_L2 = rsp + 0x18
+    alias PE_I = rsp + 0x20
+    alias PE_J = rsp + 0x28
+    sub rsp, 0x30
+    mov [PE_P1], rdi
+    mov [PE_L1], rsi
+    mov [PE_P2], rdx
+    mov [PE_L2], rcx
+    cmp qword [PE_L1], 2
+    jb cg_pe_strip2
+    mov rax, [PE_P1]
+    cmp byte [rax], 0x3a
+    jne cg_pe_strip2
+    cmp byte [rax + 1], 0x3a
+    jne cg_pe_strip2
+    add qword [PE_P1], 2
+    sub qword [PE_L1], 2
+cg_pe_strip2:
+    cmp qword [PE_L2], 2
+    jb cg_pe_start
+    mov rax, [PE_P2]
+    cmp byte [rax], 0x3a
+    jne cg_pe_start
+    cmp byte [rax + 1], 0x3a
+    jne cg_pe_start
+    add qword [PE_P2], 2
+    sub qword [PE_L2], 2
+cg_pe_start:
+    mov qword [PE_I], 0
+    mov qword [PE_J], 0
+cg_pe_loop:
+    mov rax, [PE_I]
+    cmp rax, [PE_L1]
+    jb cg_pe_have1
+    mov rax, [PE_J]
+    cmp rax, [PE_L2]
+    jb cg_pe_no
+    mov eax, 1
+    jmp cg_pe_done
+cg_pe_have1:
+    mov rax, [PE_J]
+    cmp rax, [PE_L2]
+    jae cg_pe_no
+    mov rax, [PE_P1]
+    mov rcx, [PE_I]
+    movzx r8d, byte [rax + rcx]
+    mov r9, 1
+    cmp r8b, 0x3a
+    jne cg_pe_b1_done
+    lea rdx, [rcx + 1]
+    cmp rdx, [PE_L1]
+    jae cg_pe_b1_done
+    cmp byte [rax + rdx], 0x3a
+    jne cg_pe_b1_done
+    mov r8d, 0x2e
+    mov r9, 2
+cg_pe_b1_done:
+    mov rax, [PE_P2]
+    mov rcx, [PE_J]
+    movzx r10d, byte [rax + rcx]
+    mov r11, 1
+    cmp r10b, 0x3a
+    jne cg_pe_b2_done
+    lea rdx, [rcx + 1]
+    cmp rdx, [PE_L2]
+    jae cg_pe_b2_done
+    cmp byte [rax + rdx], 0x3a
+    jne cg_pe_b2_done
+    mov r10d, 0x2e
+    mov r11, 2
+cg_pe_b2_done:
+    cmp r8d, r10d
+    jne cg_pe_no
+    add [PE_I], r9
+    add [PE_J], r11
+    jmp cg_pe_loop
+cg_pe_no:
+    xor eax, eax
+cg_pe_done:
+    add rsp, 0x30
+    ret
+}
+cg_node_name: // rdi=节点索引 -> rax=名称指针, rdx=长度, rcx=首个 token 索引
+{
+    alias NN_ADDR = rsp
+    alias NN_TOK = rsp + 0x8
+    sub rsp, 0x18
+    call ast_ptr
+    mov [NN_ADDR], rax
+    mov rcx, [rax + AN_TOKIDX]
+    mov [NN_TOK], rcx
+    mov rdx, [rax + AN_TEXT_LEN]
+    mov rax, [rax + AN_TEXT_PTR]
+    test rax, rax
+    jne cg_nn_done
+    mov rdi, [NN_TOK]
+    call tok1_ptr
+    mov rcx, [NN_TOK]
+    mov rdx, [rax + TK_LEN]
+    mov rax, [rax + TK_PTR]
+cg_nn_done:
+    add rsp, 0x18
+    ret
+}
+
+cg_is_type_kind: // rdi=节点种类 -> eax=1/0
+    cmp rdi, AN_TYPE
+    je cg_itk_yes
+    cmp rdi, AN_TYPE_BUILTIN
+    je cg_itk_yes
+    cmp rdi, AN_TYPE_ALIAS
+    je cg_itk_yes
+    cmp rdi, AN_TYPE_FUNC
+    je cg_itk_yes
+    cmp rdi, AN_TYPE_PTR
+    je cg_itk_yes
+    cmp rdi, AN_TYPE_REF
+    je cg_itk_yes
+    cmp rdi, AN_TYPE_ARRAY
+    je cg_itk_yes
+    cmp rdi, AN_TYPE_INT_LIT
+    je cg_itk_yes
+    xor eax, eax
+    ret
+cg_itk_yes:
+    mov eax, 0x1
+    ret
+
+cg_expr_type: // rdi=表达式节点索引 -> rax=首子 Type 节点索引或 0
+{
+    alias ET_NODE = rsp
+    push rbx
+    sub rsp, 0x10
+    mov [ET_NODE], rdi
+    call ast_ptr
+    mov rbx, [rax + AN_FIRST]
+    test rbx, rbx
+    je cg_et_none
+    mov rdi, rbx
+    call ast_ptr
+    mov rdi, [rax + AN_KIND]
+    call cg_is_type_kind
+    test eax, eax
+    je cg_et_none
+    mov rax, rbx
+    jmp cg_et_done
+cg_et_none:
+    xor eax, eax
+cg_et_done:
+    add rsp, 0x10
+    pop rbx
+    ret
+}
+
+cg_find_type_child: // rdi=声明节点索引 -> rax=子 Type 节点索引或 0
+{
+    alias FTC_NODE = rsp
+    alias FTC_CUR = rsp + 0x8
+    push rbx
+    sub rsp, 0x18
+    mov [FTC_NODE], rdi
+    call ast_ptr
+    mov rax, [rax + AN_FIRST]
+    mov [FTC_CUR], rax
+cg_ftc_loop:
+    mov rcx, [FTC_CUR]
+    test rcx, rcx
+    je cg_ftc_none
+    mov rdi, rcx
+    call ast_ptr
+    mov rbx, rax
+    mov rdi, [rbx + AN_KIND]
+    call cg_is_type_kind
+    test eax, eax
+    jne cg_ftc_yes
+    mov rcx, [rbx + AN_NEXT]
+    mov [FTC_CUR], rcx
+    jmp cg_ftc_loop
+cg_ftc_yes:
+    mov rax, [FTC_CUR]
+    jmp cg_ftc_done
+cg_ftc_none:
+    xor eax, eax
+cg_ftc_done:
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_slot_alloc: // rdi=字节数 -> rax=新的槽偏移（正值，rbp-offset 为槽基址）
+{
+    push rbx
+    mov rbx, rdi
+    cmp rbx, 1
+    jae cg_sa_round
+    mov rbx, 1
+cg_sa_round:
+    add rbx, 7
+    shr rbx, 3
+    shl rbx, 3
+    mov rax, [CG_SLOT_TOP]
+    add rax, rbx
+    mov [CG_SLOT_TOP], rax
+    pop rbx
+    ret
+}
+
+cg_var_add: // rdi=名称指针, rsi=长度, rdx=种类, rcx=偏移, r8=类型节点
+{
+    alias VA_NAME = rsp
+    alias VA_LEN = rsp + 0x8
+    alias VA_KIND = rsp + 0x10
+    alias VA_OFF = rsp + 0x18
+    alias VA_TYPE = rsp + 0x20
+    push rbx
+    sub rsp, 0x28
+    mov [VA_NAME], rdi
+    mov [VA_LEN], rsi
+    mov [VA_KIND], rdx
+    mov [VA_OFF], rcx
+    mov [VA_TYPE], r8
+    mov rdi, CG_VAR_BUF
+    mov rsi, [CG_VAR_BUF + RB_LEN]
+    add rsi, CV_ENTRY_SIZE
+    call std.buf.reserve
+    mov rax, [CG_VAR_BUF + RB_PTR]
+    add rax, [CG_VAR_BUF + RB_LEN]
+    mov rcx, [VA_NAME]
+    mov [rax + CV_NAME_PTR], rcx
+    mov rcx, [VA_LEN]
+    mov [rax + CV_NAME_LEN], rcx
+    mov rcx, [VA_KIND]
+    mov [rax + CV_KIND], rcx
+    mov rcx, [VA_OFF]
+    mov [rax + CV_OFFSET], rcx
+    mov rcx, [VA_TYPE]
+    mov [rax + CV_TYPE], rcx
+    add qword [CG_VAR_BUF + RB_LEN], CV_ENTRY_SIZE
+    add rsp, 0x28
+    pop rbx
+    ret
+}
+
+cg_var_find: // rdi=名称指针, rsi=长度 -> rax=条目地址或 0
+{
+    alias VF_PTR = rsp
+    alias VF_LEN = rsp + 0x8
+    alias VF_OFF = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov [VF_PTR], rdi
+    mov [VF_LEN], rsi
+    mov rax, [CG_VAR_BUF + RB_LEN]
+    mov [VF_OFF], rax
+cg_vf_loop:
+    mov rax, [VF_OFF]
+    test rax, rax
+    je cg_vf_none
+    sub rax, CV_ENTRY_SIZE
+    mov [VF_OFF], rax
+    mov rbx, [CG_VAR_BUF + RB_PTR]
+    add rbx, rax
+    mov rsi, [rbx + CV_NAME_LEN]
+    cmp rsi, [VF_LEN]
+    jne cg_vf_loop
+    mov rdi, [rbx + CV_NAME_PTR]
+    mov rdx, [VF_PTR]
+    mov rcx, [VF_LEN]
+    call cg_bytes_equal
+    test eax, eax
+    je cg_vf_loop
+    mov rax, rbx
+    jmp cg_vf_done
+cg_vf_none:
+    xor eax, eax
+cg_vf_done:
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_glob_add: // rdi=名称指针, rsi=长度, rdx=标志
+{
+    alias GA_NAME = rsp
+    alias GA_LEN = rsp + 0x8
+    alias GA_FLAGS = rsp + 0x10
+    sub rsp, 0x18
+    mov [GA_NAME], rdi
+    mov [GA_LEN], rsi
+    mov [GA_FLAGS], rdx
+    mov rdi, CG_GLOB_BUF
+    mov rsi, [CG_GLOB_BUF + RB_LEN]
+    add rsi, CG_GLOB_ENTRY_SIZE
+    call std.buf.reserve
+    mov rax, [CG_GLOB_BUF + RB_PTR]
+    add rax, [CG_GLOB_BUF + RB_LEN]
+    mov rcx, [GA_NAME]
+    mov [rax + CG_NAME_PTR], rcx
+    mov rcx, [GA_LEN]
+    mov [rax + CG_NAME_LEN], rcx
+    mov rcx, [GA_FLAGS]
+    mov [rax + CG_FLAGS], rcx
+    add qword [CG_GLOB_BUF + RB_LEN], CG_GLOB_ENTRY_SIZE
+    add rsp, 0x18
+    ret
+}
+
+cg_glob_find: // rdi=名称指针, rsi=长度 -> rax=条目地址或 0
+{
+    alias GF_PTR = rsp
+    alias GF_LEN = rsp + 0x8
+    alias GF_OFF = rsp + 0x10
+    push rbx
+    sub rsp, 0x18
+    mov [GF_PTR], rdi
+    mov [GF_LEN], rsi
+    mov rax, [CG_GLOB_BUF + RB_LEN]
+    mov [GF_OFF], rax
+cg_gf_loop:
+    mov rax, [GF_OFF]
+    test rax, rax
+    je cg_gf_none
+    sub rax, CG_GLOB_ENTRY_SIZE
+    mov [GF_OFF], rax
+    mov rbx, [CG_GLOB_BUF + RB_PTR]
+    add rbx, rax
+    mov rsi, [rbx + CG_NAME_LEN]
+    mov rdi, [rbx + CG_NAME_PTR]
+    mov rdx, [GF_PTR]
+    mov rcx, [GF_LEN]
+    call cg_path_equal
+    test eax, eax
+    je cg_gf_loop
+    mov rax, rbx
+    jmp cg_gf_done
+cg_gf_none:
+    xor eax, eax
+cg_gf_done:
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_emit_lea_r10_off: // rdi=偏移(正值) -> lea r10, [rbp - off]
+    push rbx
+    mov rbx, rdi
+    lea rdi, [rel cg_v_lea_r10]
+    lea rsi, [rel cg_v_lea_r10_end]
+    call out_static
+    mov rdi, rbx
+    call out_dec
+    lea rdi, [rel cg_v_rbrack_nl]
+    lea rsi, [rel cg_v_rbrack_nl_end]
+    call out_static
+    pop rbx
+    ret
+
+cg_emit_load_ptr_reg_off: // rdi=寄存器编号, rsi=偏移 -> 从槽中加载指针值到寄存器
+{
+    alias LP_REG = rsp
+    alias LP_OFF = rsp + 0x8
+    sub rsp, 0x18
+    mov [LP_REG], rdi
+    mov [LP_OFF], rsi
+    mov rdi, [LP_OFF]
+    call cg_emit_lea_r11_off
+    mov rdi, [LP_REG]
+    call cg_emit_mov_reg_r11
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_copy_r11_r10: // rdi=字节数，r11=源地址，r10=目的地址
+{
+    alias CP_SIZE = rsp
+    alias CP_LID = rsp + 0x8
+    push rbx
+    sub rsp, 0x18
+    mov [CP_SIZE], rdi
+    cmp qword [CP_SIZE], 0
+    je cg_cp_done
+    lea rdi, [rel cg_v_mov_rcx]
+    lea rsi, [rel cg_v_mov_rcx_end]
+    call out_static
+    mov rdi, [CP_SIZE]
+    call out_dec
+    call cg_emit_nl
+    call cg_new_label
+    mov [CP_LID], rax
+    mov rdi, rax
+    call cg_emit_label
+cg_cp_loop:
+    lea rdi, [rel cg_v_cp_body]
+    lea rsi, [rel cg_v_cp_body_end]
+    call out_static
+    mov rdi, 1
+    mov rsi, [CP_LID]
+    call cg_emit_jcc_label
+cg_cp_done:
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
+cg_emit_copy_slot_slot: // rdi=源偏移, rsi=目的偏移, rdx=大小
+{
+    alias CSS_SRC = rsp
+    alias CSS_DST = rsp + 0x8
+    alias CSS_SIZE = rsp + 0x10
+    sub rsp, 0x18
+    mov [CSS_SRC], rdi
+    mov [CSS_DST], rsi
+    mov [CSS_SIZE], rdx
+    cmp qword [CSS_SIZE], 0
+    je cg_css_done
+    mov rdi, [CSS_SRC]
+    call cg_emit_lea_r11_off
+    mov rdi, [CSS_DST]
+    call cg_emit_lea_r10_off
+    mov rdi, [CSS_SIZE]
+    call cg_emit_copy_r11_r10
+cg_css_done:
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_copy_ptr_slot: // rdi=指针值所在槽偏移, rsi=目的槽偏移, rdx=大小
+{
+    alias CPS_PTR = rsp
+    alias CPS_DST = rsp + 0x8
+    alias CPS_SIZE = rsp + 0x10
+    sub rsp, 0x18
+    mov [CPS_PTR], rdi
+    mov [CPS_DST], rsi
+    mov [CPS_SIZE], rdx
+    cmp qword [CPS_SIZE], 0
+    je cg_cps_done
+    mov rdi, 8
+    mov rsi, [CPS_PTR]
+    call cg_emit_load_ptr_reg_off
+    mov rdi, [CPS_DST]
+    call cg_emit_lea_r10_off
+    mov rdi, [CPS_SIZE]
+    call cg_emit_copy_r11_r10
+cg_cps_done:
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_copy_slot_ptr: // rdi=源槽偏移, rsi=指针值所在槽偏移, rdx=大小
+{
+    alias CSP_SRC = rsp
+    alias CSP_PTR = rsp + 0x8
+    alias CSP_SIZE = rsp + 0x10
+    sub rsp, 0x18
+    mov [CSP_SRC], rdi
+    mov [CSP_PTR], rsi
+    mov [CSP_SIZE], rdx
+    cmp qword [CSP_SIZE], 0
+    je cg_csp_done
+    mov rdi, 7
+    mov rsi, [CSP_PTR]
+    call cg_emit_load_ptr_reg_off
+    mov rdi, [CSP_SRC]
+    call cg_emit_lea_r11_off
+    mov rdi, [CSP_SIZE]
+    call cg_emit_copy_r11_r10
+cg_csp_done:
+    add rsp, 0x18
+    ret
+}
+
+cg_type_default_is_copy: // rdi=类型节点 -> eax=1 表示默认拷贝，0 表示默认移动
+    mov eax, 1
+    ret
+
+cg_type_has_str: // rdi=类型节点 -> eax=1/0（类型值是否递归包含 str 数据）
+{
+    alias THS_TYPE = rsp
+    alias THS_NODE = rsp + 0x8
+    alias THS_CHILD = rsp + 0x10
+    push rbx
+    sub rsp, 0x20
+    mov [THS_TYPE], rdi
+    test rdi, rdi
+    je ths_no
+    call cg_type_unwrap
+    test rax, rax
+    je ths_no
+    mov [THS_NODE], rax
+    mov rbx, rax
+    shl rbx, 6
+    add rbx, [AST_BUF + RB_PTR]
+    mov rax, [rbx + AN_KIND]
+    cmp rax, AN_TYPE_BUILTIN
+    je ths_builtin
+    cmp rax, AN_TYPE
+    je ths_tuple
+    cmp rax, AN_TYPE_ARRAY
+    je ths_array
+    jmp ths_no
+ths_builtin:
+    mov rdi, [THS_NODE]
+    call cg_type_builtin_id
+    cmp rax, BI_STR
+    je ths_yes
+    jmp ths_no
+ths_array:
+    mov rdi, [rbx + AN_FIRST]
+    call cg_type_has_str
+    test eax, eax
+    jne ths_yes
+    jmp ths_no
+ths_tuple:
+    mov rax, [rbx + AN_FIRST]
+    test rax, rax
+    je ths_no
+    mov rdi, rax
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [THS_CHILD], rcx
+ths_tuple_loop:
+    mov rcx, [THS_CHILD]
+    test rcx, rcx
+    je ths_no
+    mov rdi, rcx
+    call cg_type_has_str
+    test eax, eax
+    jne ths_yes
+    mov rdi, [THS_CHILD]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [THS_CHILD], rcx
+    jmp ths_tuple_loop
+ths_yes:
+    mov eax, 1
+    jmp ths_done
+ths_no:
+    xor eax, eax
+ths_done:
+    add rsp, 0x20
+    pop rbx
+    ret
+}
+
+cg_type_needs_resource_copy: // rdi=类型节点 -> eax=1/0（默认拷贝且值中包含 str 时需要深拷贝）
+{
+    alias TNR_TYPE = rsp
+    sub rsp, 0x18
+    mov [TNR_TYPE], rdi
+    call cg_type_default_is_copy
+    test eax, eax
+    je tnr_no
+    mov rdi, [TNR_TYPE]
+    call cg_type_has_str
+    test eax, eax
+    je tnr_no
+    mov eax, 1
+    jmp tnr_done
+tnr_no:
+    xor eax, eax
+tnr_done:
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_dup_str: // rdi=源 str 槽偏移, rsi=目的 str 槽偏移
+{
+    alias DUPS_SRC = rsp
+    alias DUPS_DST = rsp + 0x8
+    alias DUPS_ZOK = rsp + 0x10
+    alias DUPS_DONE = rsp + 0x18
+    alias DUPS_FWD = rsp + 0x20
+    alias DUPS_TOP = rsp + 0x28
+    push rbx
+    sub rsp, 0x30
+    mov [DUPS_SRC], rdi
+    mov [DUPS_DST], rsi
+    mov rdi, 0
+    mov rsi, [DUPS_SRC]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    lea rdi, [rel cg_dup_round_alloc]
+    lea rsi, [rel cg_dup_round_alloc_end]
+    call out_static
+    call cg_new_label
+    mov [DUPS_ZOK], rax
+    mov rdi, 1
+    mov rsi, rax
+    call cg_emit_jcc_label
+    mov rdi, 0
+    mov rsi, 16
+    call cg_emit_mov_reg_imm
+    mov rdi, [DUPS_ZOK]
+    call cg_emit_label
+    lea rdi, [rel cg_dup_sub_rsp_rax]
+    lea rsi, [rel cg_dup_sub_rsp_rax_end]
+    call out_static
+    mov rdi, 3
+    mov rsi, [DUPS_DST]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    lea rdi, [rel cg_dup_mov_rax_rsp]
+    lea rsi, [rel cg_dup_mov_rax_rsp_end]
+    call out_static
+    mov rdi, 0
+    mov rsi, [DUPS_DST]
+    sub rsi, 8
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rdi, 4
+    mov rsi, [DUPS_SRC]
+    sub rsi, 8
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    lea rdi, [rel cg_dup_test_rsi]
+    lea rsi, [rel cg_dup_test_rsi_end]
+    call out_static
+    call cg_new_label
+    mov [DUPS_DONE], rax
+    mov rdi, 0
+    mov rsi, rax
+    call cg_emit_jcc_label
+    lea rdi, [rel cg_dup_cmp_rsp_rdi]
+    lea rsi, [rel cg_dup_cmp_rsp_rdi_end]
+    call out_static
+    call cg_new_label
+    mov [DUPS_FWD], rax
+    mov rdi, 7
+    mov rsi, rax
+    call cg_emit_jcc_label
+    lea rdi, [rel cg_dup_backward_setup]
+    lea rsi, [rel cg_dup_backward_setup_end]
+    call out_static
+    call cg_new_label
+    mov [DUPS_TOP], rax
+    mov rdi, rax
+    call cg_emit_label
+    lea rdi, [rel cg_dup_backward_body]
+    lea rsi, [rel cg_dup_backward_body_end]
+    call out_static
+    mov rdi, 1
+    mov rsi, [DUPS_TOP]
+    call cg_emit_jcc_label
+    mov rdi, [DUPS_DONE]
+    call cg_emit_jmp_label
+    mov rdi, [DUPS_FWD]
+    call cg_emit_label
+    lea rdi, [rel cg_dup_forward_setup]
+    lea rsi, [rel cg_dup_forward_setup_end]
+    call out_static
+    call cg_new_label
+    mov [DUPS_TOP], rax
+    mov rdi, rax
+    call cg_emit_label
+    lea rdi, [rel cg_dup_forward_body]
+    lea rsi, [rel cg_dup_forward_body_end]
+    call out_static
+    mov rdi, 1
+    mov rsi, [DUPS_TOP]
+    call cg_emit_jcc_label
+    mov rdi, [DUPS_DONE]
+    call cg_emit_label
+    add rsp, 0x30
+    pop rbx
+    ret
+}
+
+cg_emit_dup_resources: // rdi=源槽偏移, rsi=目的槽偏移, rdx=类型节点 -> 按默认拷贝语义深拷贝 str 资源
+{
+    alias DRP_SRC = rsp
+    alias DRP_DST = rsp + 0x8
+    alias DRP_TYPE = rsp + 0x10
+    alias DRP_NODE = rsp + 0x18
+    alias DRP_ELEM = rsp + 0x20
+    alias DRP_ESIZE = rsp + 0x28
+    alias DRP_OFF = rsp + 0x30
+    alias DRP_FTYPE = rsp + 0x38
+    alias DRP_CUR = rsp + 0x40
+    alias DRP_IDX = rsp + 0x48
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x50
+    mov [DRP_SRC], rdi
+    mov [DRP_DST], rsi
+    mov [DRP_TYPE], rdx
+    test rdx, rdx
+    je drp_done
+    mov rdi, rdx
+    call cg_type_default_is_copy
+    test eax, eax
+    je drp_done
+    mov rdi, [DRP_TYPE]
+    call cg_type_unwrap
+    test rax, rax
+    je drp_done
+    mov [DRP_NODE], rax
+    mov rbx, rax
+    shl rbx, 6
+    add rbx, [AST_BUF + RB_PTR]
+    mov rax, [rbx + AN_KIND]
+    cmp rax, AN_TYPE_BUILTIN
+    je drp_builtin
+    cmp rax, AN_TYPE
+    je drp_tuple
+    cmp rax, AN_TYPE_ARRAY
+    je drp_array
+    jmp drp_done
+drp_builtin:
+    mov rdi, [DRP_NODE]
+    call cg_type_builtin_id
+    cmp rax, BI_STR
+    jne drp_done
+    mov rdi, [DRP_SRC]
+    mov rsi, [DRP_DST]
+    call cg_emit_dup_str
+    jmp drp_done
+drp_array:
+    mov rax, [rbx + AN_FIRST]
+    mov [DRP_ELEM], rax
+    mov rdi, rax
+    call cg_type_size
+    mov [DRP_ESIZE], rax
+    mov r12, [rbx + AN_OP_ID]
+    shl r12, 2
+    shr r12, 2
+    xor r13d, r13d
+drp_array_loop:
+    cmp r13, r12
+    jae drp_done
+    mov rax, r13
+    imul rax, [DRP_ESIZE]
+    mov rdi, [DRP_SRC]
+    sub rdi, rax
+    mov rsi, [DRP_DST]
+    sub rsi, rax
+    mov rdx, [DRP_ELEM]
+    call cg_emit_dup_resources
+    inc r13
+    jmp drp_array_loop
+drp_tuple:
+    mov rax, [rbx + AN_FIRST]
+    test rax, rax
+    je drp_done
+    mov rdi, rax
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [DRP_CUR], rcx
+    mov qword [DRP_IDX], 0
+drp_tuple_loop:
+    mov rcx, [DRP_CUR]
+    test rcx, rcx
+    je drp_done
+    mov rdi, [DRP_NODE]
+    mov rsi, [DRP_IDX]
+    call cg_tuple_field_info
+    mov [DRP_OFF], rax
+    mov [DRP_FTYPE], rdx
+    mov rax, [DRP_OFF]
+    mov rdi, [DRP_SRC]
+    sub rdi, rax
+    mov rsi, [DRP_DST]
+    sub rsi, rax
+    mov rdx, [DRP_FTYPE]
+    call cg_emit_dup_resources
+    inc qword [DRP_IDX]
+    mov rdi, [DRP_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [DRP_CUR], rcx
+    jmp drp_tuple_loop
+drp_done:
+    add rsp, 0x50
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_emit_value_copy: // rdi=源槽偏移, rsi=目的槽偏移, rdx=类型节点 -> 按类型默认传递语义复制值
+{
+    alias VC_SRC = rsp
+    alias VC_DST = rsp + 0x8
+    alias VC_TYPE = rsp + 0x10
+    alias VC_SIZE = rsp + 0x18
+    push rbx
+    sub rsp, 0x20
+    mov [VC_SRC], rdi
+    mov [VC_DST], rsi
+    mov [VC_TYPE], rdx
+    mov rdi, rdx
+    call cg_type_size
+    mov [VC_SIZE], rax
+    cmp qword [VC_SIZE], 0
+    je vc_done
+    mov rdi, [VC_SRC]
+    mov rsi, [VC_DST]
+    mov rdx, [VC_SIZE]
+    call cg_emit_copy_slot_slot
+    mov rdi, [VC_SRC]
+    mov rsi, [VC_DST]
+    mov rdx, [VC_TYPE]
+    call cg_emit_dup_resources
+vc_done:
+    add rsp, 0x20
+    pop rbx
+    ret
+}
+
+cg_emit_zero_slot: // rdi=槽偏移, rsi=大小
+{
+    alias ZS_OFF = rsp
+    alias ZS_SIZE = rsp + 0x8
+    alias ZS_LID = rsp + 0x10
+    sub rsp, 0x18
+    mov [ZS_OFF], rdi
+    mov [ZS_SIZE], rsi
+    cmp qword [ZS_SIZE], 0
+    je cg_zs_done
+    mov rdi, [ZS_OFF]
+    call cg_emit_lea_r10_off
+    mov rdi, 0
+    mov rsi, 0
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_v_mov_rcx]
+    lea rsi, [rel cg_v_mov_rcx_end]
+    call out_static
+    mov rdi, [ZS_SIZE]
+    call out_dec
+    call cg_emit_nl
+    call cg_new_label
+    mov [ZS_LID], rax
+    mov rdi, rax
+    call cg_emit_label
+    lea rdi, [rel cg_v_zero_body]
+    lea rsi, [rel cg_v_zero_body_end]
+    call out_static
+    mov rdi, 1
+    mov rsi, [ZS_LID]
+    call cg_emit_jcc_label
+cg_zs_done:
+    add rsp, 0x18
+    ret
+}
+
+cg_v_lea_r10:
+    .str "    lea r10, [rbp - "
+cg_v_lea_r10_end:
+cg_v_rbrack_nl:
+    .str "]\n"
+cg_v_rbrack_nl_end:
+cg_v_mov_rcx:
+    .str "    mov rcx, "
+cg_v_mov_rcx_end:
+cg_v_cp_body:
+    .str "    mov al, byte [r11]\n    mov byte [r10], al\n    inc r11\n    inc r10\n    dec rcx\n"
+cg_v_cp_body_end:
+cg_v_zero_body:
+    .str "    mov byte [r10], al\n    inc r10\n    dec rcx\n"
+cg_v_zero_body_end:
+
+cg_dup_round_alloc:
+    .str "    mov rsi, rax\n    add rax, 15\n    and rax, -16\n    cmp rax, 0\n"
+cg_dup_round_alloc_end:
+cg_dup_sub_rsp_rax:
+    .str "    sub rsp, rax\n"
+cg_dup_sub_rsp_rax_end:
+cg_dup_mov_rax_rsp:
+    .str "    mov rax, rsp\n"
+cg_dup_mov_rax_rsp_end:
+cg_dup_test_rsi:
+    .str "    test rsi, rsi\n"
+cg_dup_test_rsi_end:
+cg_dup_cmp_rsp_rdi:
+    .str "    cmp rsp, rdi\n"
+cg_dup_cmp_rsp_rdi_end:
+cg_dup_backward_setup:
+    .str "    mov r8, rsp\n    add r8, rsi\n    dec r8\n    mov r9, rdi\n    add r9, rsi\n    dec r9\n    mov rcx, rsi\n"
+cg_dup_backward_setup_end:
+cg_dup_backward_body:
+    .str "    mov al, byte [r9]\n    mov byte [r8], al\n    dec r9\n    dec r8\n    dec rcx\n"
+cg_dup_backward_body_end:
+cg_dup_forward_setup:
+    .str "    mov r8, rsp\n    mov r9, rdi\n    mov rcx, rsi\n"
+cg_dup_forward_setup_end:
+cg_dup_forward_body:
+    .str "    mov al, byte [r9]\n    mov byte [r8], al\n    inc r9\n    inc r8\n    dec rcx\n"
+cg_dup_forward_body_end:

@@ -1,10 +1,23 @@
 // lead
 type A = B;
+type B = char;
 type U = ();
-let g = 1 + 2;
+type T = (A, ());
+type One = (i32,);
+type Paren = (A);
+type Nested = (A, (B, ()));
+type All = (char, str, i8, i16, i32, i64, i128, u8, u16, u32, u64, u128, isize, usize);
+let g: i32 = 1 + 2;
+extern let ::e: i32;
+extern fn ::ext(a: A, b: ()) -> i32;
+extern fn ::ext2();
 fn f( /* nested /* c */ */ x: A, u: (), ) -> i32 {
-    type C = D;
-    let v = g;
+    type C = B;
+    let v: C = 'c';
+    extern let ::p: A;
+    extern fn ::q() -> ();
     fn g() -> () {}
 }
 fn h() {}
+let fwd: L = 1;
+type L = u8;

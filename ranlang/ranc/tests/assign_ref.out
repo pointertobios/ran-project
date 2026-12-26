@@ -1,0 +1,91 @@
+AST
+AstRoot
+  TypeAlias name=RM
+    Type ref
+      Type builtin=i32 mut
+  FunctionDecl name=f
+    Params
+      Param name=x
+        Type builtin=i32 mut
+      Param name=r
+        Type alias=RM
+      Param name=m
+        Type ptr mut
+          Type builtin=i32
+      Param name=p
+        Type ptr
+          Type builtin=i32
+      Param name=ap
+        Type ptr
+          Type builtin=i32 mut
+      Param name=ri
+        Type ref
+          Type builtin=i32
+      Param name=y
+        Type builtin=i32 mut
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression identifier name=x
+            Type builtin=i32 mut
+          Expression literal text="1"
+            Type builtin=i32
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression identifier name=x
+            Type builtin=i32 mut
+          Expression identifier name=r
+            Type alias=RM
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression identifier name=x
+            Type builtin=i32 mut
+          Expression identifier name=ri
+            Type ref
+              Type builtin=i32
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression identifier name=x
+            Type builtin=i32 mut
+          Expression identifier name=y
+            Type builtin=i32 mut
+      Statement
+        Expression =
+          Type alias=RM
+          Expression identifier name=r
+            Type alias=RM
+          Expression literal text="2"
+            Type builtin=i32
+      Statement
+        Expression =
+          Type ref
+            Type ptr mut
+              Type builtin=i32
+          Expression identifier name=m
+            Type ptr mut
+              Type builtin=i32
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression *
+            Type builtin=i32 mut
+            Expression identifier name=ap
+              Type ptr
+                Type builtin=i32 mut
+          Expression literal text="3"
+            Type builtin=i32

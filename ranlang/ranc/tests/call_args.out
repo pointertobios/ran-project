@@ -1,0 +1,159 @@
+AST
+AstRoot
+  FunctionDecl name=take
+    Params
+      Param name=a
+        Type builtin=i32
+      Param name=b
+        Type builtin=i32 mut
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl name=id
+    Params
+      Param name=x
+        Type builtin=i32 mut
+    ReturnType
+      Type builtin=i32 mut
+    Body
+      Expression identifier name=x
+        Type builtin=i32 mut
+  FunctionDecl name=f
+    Params
+      Param name=r
+        Type ref
+          Type builtin=i32
+      Param name=m
+        Type ref
+          Type builtin=i32 mut
+      Param name=v
+        Type builtin=i32 mut
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Statement
+        Expression call
+          Type tuple
+            Types
+          Callee
+            Expression identifier name=take
+              Type function
+                Types
+                  Type builtin=i32
+                  Type builtin=i32 mut
+                Type tuple
+                  Types
+          Args
+            Expression literal text="1"
+              Type builtin=i32
+            Expression identifier name=v
+              Type builtin=i32 mut
+      Statement
+        Expression call
+          Type tuple
+            Types
+          Callee
+            Expression identifier name=take
+              Type function
+                Types
+                  Type builtin=i32
+                  Type builtin=i32 mut
+                Type tuple
+                  Types
+          Args
+            Expression identifier name=r
+              Type ref
+                Type builtin=i32
+            Expression identifier name=v
+              Type builtin=i32 mut
+      Statement
+        Expression call
+          Type tuple
+            Types
+          Callee
+            Expression identifier name=take
+              Type function
+                Types
+                  Type builtin=i32
+                  Type builtin=i32 mut
+                Type tuple
+                  Types
+          Args
+            Expression identifier name=m
+              Type ref
+                Type builtin=i32 mut
+            Expression identifier name=v
+              Type builtin=i32 mut
+      Statement
+        Expression call
+          Type tuple
+            Types
+          Callee
+            Expression identifier name=take
+              Type function
+                Types
+                  Type builtin=i32
+                  Type builtin=i32 mut
+                Type tuple
+                  Types
+          Args
+            Expression call
+              Type builtin=i32 mut
+              Callee
+                Expression identifier name=id
+                  Type function
+                    Types
+                      Type builtin=i32 mut
+                    Type builtin=i32 mut
+              Args
+                Expression identifier name=m
+                  Type ref
+                    Type builtin=i32 mut
+            Expression identifier name=v
+              Type builtin=i32 mut
+      Statement
+        Expression call
+          Type tuple
+            Types
+          Callee
+            Expression identifier name=take
+              Type function
+                Types
+                  Type builtin=i32
+                  Type builtin=i32 mut
+                Type tuple
+                  Types
+          Args
+            Expression scope
+              Type ref
+                Type builtin=i32 mut
+              Scope
+                Expression identifier name=m
+                  Type ref
+                    Type builtin=i32 mut
+            Expression identifier name=v
+              Type builtin=i32 mut
+      Statement
+        Expression call
+          Type tuple
+            Types
+          Callee
+            Expression identifier name=take
+              Type function
+                Types
+                  Type builtin=i32
+                  Type builtin=i32 mut
+                Type tuple
+                  Types
+          Args
+            Expression paren
+              Type ref
+                Type builtin=i32 mut
+              Args
+                Expression identifier name=m
+                  Type ref
+                    Type builtin=i32 mut
+            Expression identifier name=v
+              Type builtin=i32 mut

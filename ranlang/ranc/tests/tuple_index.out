@@ -1,0 +1,83 @@
+AST
+AstRoot
+  TypeAlias name=T
+    Type tuple
+      Types
+        Type builtin=i32
+        Type ref
+          Type builtin=u8
+  FunctionDecl name=f
+    Params
+      Param name=t
+        Type alias=T
+      Param name=r
+        Type ref
+          Type tuple
+            Types
+              Type builtin=i32
+              Type builtin=u8
+    ReturnType
+      Type ref
+        Type builtin=u8
+    Body
+      Let name=a
+        Type builtin=i32
+        Expression .
+          Type builtin=i32
+          Expression identifier name=t
+            Type alias=T
+          Expression literal text="0"
+            Type builtin=usize
+      Let name=b
+        Type ref
+          Type builtin=u8
+        Expression .
+          Type ref
+            Type builtin=u8
+          Expression identifier name=t
+            Type alias=T
+          Expression literal text="1usize"
+            Type builtin=usize
+      Let name=c
+        Type builtin=u8
+        Expression .
+          Type builtin=u8
+          Expression identifier name=r
+            Type ref
+              Type tuple
+                Types
+                  Type builtin=i32
+                  Type builtin=u8
+          Expression literal text="1"
+            Type builtin=usize
+      Let name=d
+        Type builtin=i32
+        Expression .
+          Type builtin=i32
+          Expression paren
+            Type tuple
+              Types
+                Type builtin=i32
+                Type builtin=u32
+            Args
+              Expression literal text="1i32"
+                Type builtin=i32
+              Expression literal text="2u32"
+                Type builtin=u32
+          Expression literal text="0"
+            Type builtin=usize
+      Let name=e
+        Type builtin=u8
+        Expression .
+          Type builtin=u8
+          Expression identifier name=r
+            Type ref
+              Type tuple
+                Types
+                  Type builtin=i32
+                  Type builtin=u8
+          Expression literal text="0x1"
+            Type builtin=usize
+      Expression identifier name=b
+        Type ref
+          Type builtin=u8

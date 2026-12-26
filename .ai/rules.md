@@ -14,9 +14,8 @@
 每次修改 `rasm/src/` 中模块增加新的指令/语法支持并汇编出新的 `rasm` 后，必须立即：
 
 1. 用新支持把 `rasm/src/` 中对应模块的原始字节/旧写法替换为汇编语句；
-2. 用新支持把 `texted/texted.rasm` 中对应的原始字节/旧写法替换为汇编语句；
-3. 用新 `rasm` 重新汇编 `rasm/src/` 各模块与 `texted/texted.rasm`，确认输出均与替换前逐字节一致；
-4. 验证新 `rasm` 汇编自身源码输出与自身逐字节一致（自举保持）。
+2. 用新 `rasm` 重新汇编 `rasm/src/` 各模块，确认输出均与替换前逐字节一致；
+3. 验证新 `rasm` 汇编自身源码输出与自身逐字节一致（自举保持）。
 
 文本源码修改优先通过 `.install/texted` 完成。项目 `README.md` 用于快速理解项目结构、开发流程与约定。
 
@@ -24,10 +23,10 @@
 
 - 基础工具链与库（`rasm`、`rld`、`texted`、`rmake`、`ranc`、`libran`）以及标准库的所有中间产物与目标产物都必须放在仓库根目录 `build/` 中，并按原程序目录结构分目录存放；构建目标只写入 `build/`，不得写入 `.install/`。
 - 构建标准库时，各 `std/src` 模块由 `rasm` 汇编后经 `rld ranlib` 合并为 `build/std/std.ranlib`，另构建仅含 `std.core` 模块的 `build/std/std.core.ranlib`。
-- 安装由根目录 `Makefile` 的 `install` 目标完成，将 `build/` 目标产物 `rasm`、`rld`、`texted`、`rmake`、`ranc`、`libran.ranlib`、`std.ranlib` 与 `std.core.ranlib` 复制到 `.install/`；构建目标不得直接写入 `.install/`。
-- `.install/rasm`、`.install/rld`、`.install/texted` 是当前工具链与文本编辑器的使用入口，`.install/rmake` 是 makefile 构建工具入口，`.install/ranc` 是 ranc 编译器入口，`.install/libran.ranlib` 是编译器前端库链接入口，`.install/std.ranlib` 与 `.install/std.core.ranlib` 是标准库链接入口；`rasm/`、`rld/`、`texted/` 源目录不再放置可执行文件。
+- 安装由根目录 `Makefile` 的 `install` 目标完成，将 `build/` 目标产物 `rasm`、`rld`、`texted`、`rmake`、`ranc`、`linux_startup.obj`、`libran.ranlib`、`std.ranlib` 与 `std.core.ranlib` 复制到 `.install/`；构建目标不得直接写入 `.install/`。
+- `.install/rasm`、`.install/rld`、`.install/texted` 是当前工具链与文本编辑器的使用入口，`.install/rmake` 是 makefile 构建工具入口，`.install/ranc` 是 ranc 编译器入口，`.install/linux_startup.obj` 是 ranc Linux ELF 启动对象链接入口，`.install/libran.ranlib` 是编译器前端库链接入口，`.install/std.ranlib` 与 `.install/std.core.ranlib` 是标准库链接入口；`rasm/`、`rld/`、`texted/` 源目录不再放置可执行文件。
 - 其它程序链接完整标准库时直接使用 `.install/std.ranlib`，仅需平台无关 `std.core` 的程序链接 `.install/std.core.ranlib`，不再逐个列出 std 对象文件。
-- `.install/rasm`、`.install/rld` 与 `.install/rmake` 纳入 git；`.install/texted`、`.install/ranc`、`.install/libran.ranlib`、`.install/std.ranlib` 与 `.install/std.core.ranlib` 由 `install` 目标安装生成。
+- `.install/rasm`、`.install/rld` 与 `.install/rmake` 纳入 git；`.install/texted`、`.install/ranc`、`.install/linux_startup.obj`、`.install/libran.ranlib`、`.install/std.ranlib` 与 `.install/std.core.ranlib` 由 `install` 目标安装生成。
 - 根目录 `Makefile` 由 rmake 执行，使用 `subproject <target_name>: <path>` 声明各程序子项目，并通过 `./.install/rmake <子项目> [目标...]` 分发到各程序自己的 Makefile（`std/Makefile`、`rasm/Makefile`、`rld/Makefile`、`texted/Makefile`、`rmake/Makefile`、`ranlang/Makefile`、`metaverse/Makefile`），其中 `ranlang/Makefile` 通过 `include` 引入 `ranlang/libran/Makefile` 与 `ranlang/ranc/Makefile`：各程序构建过程放在自身 Makefile 中，`all` 与各具体目标只在 `build/` 中构建，`install` 目标安装到 `.install/`；各 Makefile 通过 `include` 引入 `Makefile.common`，其中基于 rmake 内建变量 `$(RMAKE_PROJECT_DIR)` 定义 `BUILD_DIR`、`INSTALL_DIR`、`RASM`、`RLD`、`RMAKE`、`STD_INCLUDE_DIR` 等变量；rmake 的 Makefile 子集与构建方式见 `rmake/README.md`，配方行可用空格或制表符缩进，不强制制表符。
 
 ## 源码与模块约定
@@ -43,6 +42,12 @@
 - 禁止任何 C 式字符串（依赖终止符的字符串）：所有字符串都必须带显式长度（汇编期常量或运行时计算值），接口统一传递 `ptr` 与 `len`；不得提出或添加 C 字符串形式的标准库接口。
 - 所有源码文件必须以换行符结尾。
 - 符号的 `.export` 指令写在对应标签定义紧邻上方，保持可读性。
+- ranlang 源码中，作为语句使用的 `if` 表达式结尾不写分号（语法允许省略），推荐统一省略。
+- ranlang 函数结尾的返回值直接写表达式，不使用 `return`（仅用于提前返回）；无返回值函数结尾省略 `return;`。
+- ranlang 整数字面量仅在无法由期望类型推断或需要特定类型时加后缀；函数返回值、显式 let 标注、函数实参、赋值右侧与运算符另一侧等可推断处不写类型后缀。
+- 编译器不能因类型大小不确定或类型过大而生成隐式内存分配行为：生成代码不得隐式分配堆内存；大小未定类型的按值复制只能使用寄存器或栈空间，堆内存分配必须是程序的显式行为。
+- ranlang 中面向字符串的包装函数接收 `&str` 或 `&mut str` 参数，在函数内部再转换为 `(usize, *u8)` 或调用底层 `ptr`/`len` 接口。
+- ranlang 的 `let` 声明不写不必要的类型标注，仅在右侧表达式类型不易直接看出时标注；可变建议 `: mut` 与引用建议 `: &` 按需保留。
 
 ## 注释风格
 

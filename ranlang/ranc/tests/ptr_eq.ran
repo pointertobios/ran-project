@@ -1,0 +1,11 @@
+fn f(p: *i32, q: *i32, mp: *mut i32, mq: *mut i32, z: mut *i32) {
+    let a = p == q;
+    let b = p != q;
+    let c = mp == mq;
+    let d = p == nullptr;
+    let e = nullptr == p;
+    let g = nullptr != nullptr;
+    let h = mp == nullptr;
+    let j = p == z;
+    let k = p as usize == 0;
+}

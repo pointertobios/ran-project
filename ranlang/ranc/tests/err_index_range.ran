@@ -1,0 +1,4 @@
+fn f(a: [i32; 2], i: u8) {
+    let x = a[i];
+    let y = a[2u8];
+}

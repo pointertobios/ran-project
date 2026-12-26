@@ -1,0 +1,1562 @@
+sem_type_unwrap_alias: // rdi=类型描述节点 -> rax=解别名后的描述节点（不处理 mut 标志）
+{
+    mov rax, rdi
+sua_loop:
+    test rax, rax
+    je sua_done
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_ALIAS
+    jne sua_done
+    mov rax, [rcx + AN_OP_ID]
+    shl rax, 1
+    shr rax, 1
+    jmp sua_loop
+sua_done:
+    ret
+}
+
+sem_type_resolve_info: // rdi=类型描述节点 -> rax=非别名节点, rdx=有效 mut 标志(0/1)
+{
+    mov rax, rdi
+    xor edx, edx
+sri_loop:
+    test rax, rax
+    je sri_done
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov r9, [rcx + AN_OP_ID]
+    mov r10, r9
+    shr r10, 63
+    or rdx, r10
+    cmp qword [rcx + AN_KIND], AN_TYPE_ALIAS
+    jne sri_done
+    mov rax, r9
+    shl rax, 1
+    shr rax, 1
+    jmp sri_loop
+sri_done:
+    ret
+}
+
+sem_type_materialize_clear: // rdi=非别名描述节点索引 -> rax=清除该节点自身 mut 标志后的节点
+{
+    test rdi, rdi
+    je smc_same
+    mov rcx, rdi
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rcx, [rcx + AN_OP_ID]
+    shr rcx, 63
+    test ecx, ecx
+    je smc_same
+    sub rsp, 0x8
+    call sem_type_clone
+    add rsp, 0x8
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rdx, [rcx + AN_OP_ID]
+    shl rdx, 1
+    shr rdx, 1
+    mov [rcx + AN_OP_ID], rdx
+    ret
+smc_same:
+    mov rax, rdi
+    ret
+}
+
+sem_type_eval: // rdi=类型描述节点 -> rax=求值类型（剥离所有引用后再剥离一次最外层 mut）
+{
+    alias SEV_CUR = rsp
+    alias SEV_NODE = rsp + 0x8
+    sub rsp, 0x18
+    mov [SEV_CUR], rdi
+sev_loop:
+    mov rdi, [SEV_CUR]
+    test rdi, rdi
+    je sev_zero
+    call sem_type_resolve_info
+    test rax, rax
+    je sev_zero
+    mov [SEV_NODE], rax
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_REF
+    jne sev_nonref
+    mov rdi, [rcx + AN_FIRST]
+    mov [SEV_CUR], rdi
+    jmp sev_loop
+sev_nonref:
+    mov rdi, [SEV_NODE]
+    call sem_type_materialize_clear
+    jmp sev_done
+sev_zero:
+    xor eax, eax
+sev_done:
+    add rsp, 0x18
+    ret
+}
+
+sem_type_place: // rdi=表达式原始类型 -> rax=求位置类型, rdx=位置类型；失败时 rax=0
+{
+    alias STP_SRC = rsp
+    alias STP_NODE = rsp + 0x8
+    alias STP_CHILD = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov [STP_SRC], rdi
+    call sem_type_resolve_info
+    test rax, rax
+    je stp_fail
+    mov [STP_NODE], rax
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_REF
+    je stp_ref
+    test rdx, rdx
+    je stp_fail
+    mov rdi, [STP_NODE]
+    call sem_type_materialize_clear
+    mov r12, rax
+    mov rdi, [STP_SRC]
+    call sem_type_clone
+    mov [STP_CHILD], rax
+    mov rdi, AN_TYPE_REF
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, [STP_CHILD]
+    call ast_append_child
+    mov rax, rbx
+    mov rdx, r12
+    jmp stp_done
+stp_ref:
+    mov rdi, [rcx + AN_FIRST]
+    call sem_type_resolve_info
+    test rax, rax
+    je stp_fail
+    test rdx, rdx
+    je stp_fail
+    mov rdi, rax
+    call sem_type_materialize_clear
+    mov rdx, rax
+    mov rax, [STP_SRC]
+    jmp stp_done
+stp_fail:
+    xor eax, eax
+    xor edx, edx
+stp_done:
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_chain_match: // rdi=表达式类型, rsi=目标类型 -> eax=1/0（拷贝求值链上的某一步匹配目标）
+{
+    alias SCM_CUR = rsp
+    alias SCM_TGT = rsp + 0x8
+    alias SCM_NODE = rsp + 0x10
+    sub rsp, 0x18
+    mov [SCM_CUR], rdi
+    mov [SCM_TGT], rsi
+scm_loop:
+    mov rdi, [SCM_CUR]
+    test rdi, rdi
+    je scm_no
+    mov rsi, [SCM_TGT]
+    test rsi, rsi
+    je scm_no
+    call sem_type_equal
+    test eax, eax
+    jne scm_yes
+    mov rdi, [SCM_CUR]
+    mov rsi, [SCM_TGT]
+    call sem_type_can_degrade_array
+    test eax, eax
+    jne scm_yes
+    mov rdi, [SCM_CUR]
+    call sem_type_resolve_info
+    test rax, rax
+    je scm_no
+    mov [SCM_NODE], rax
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_REF
+    jne scm_nonref
+    mov rdi, [rcx + AN_FIRST]
+    mov [SCM_CUR], rdi
+    jmp scm_loop
+scm_nonref:
+    test rdx, rdx
+    je scm_no
+    mov rdi, [SCM_NODE]
+    call sem_type_materialize_clear
+    mov [SCM_CUR], rax
+    jmp scm_loop
+scm_yes:
+    mov eax, 0x1
+    jmp scm_done
+scm_no:
+    xor eax, eax
+scm_done:
+    add rsp, 0x18
+    ret
+}
+
+sem_type_is_flex: // rdi=类型描述节点 -> eax=1/0
+    test rdi, rdi
+    je stf_no
+    mov rcx, rdi
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_INT_LIT
+    jne stf_no
+    mov eax, 0x1
+    ret
+stf_no:
+    xor eax, eax
+    ret
+
+sem_type_is_concrete_int: // rdi=类型描述节点 -> eax=1/0
+{
+    call sem_type_eval
+    test rax, rax
+    je stci_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_BUILTIN
+    jne stci_no
+    mov rdx, [rcx + AN_OP_ID]
+    cmp rdx, BI_I8
+    jb stci_no
+    cmp rdx, BI_USIZE
+    ja stci_no
+    mov eax, 0x1
+    ret
+stci_no:
+    xor eax, eax
+    ret
+}
+
+sem_type_is_bool: // rdi=类型描述节点 -> eax=1/0
+{
+    call sem_type_eval
+    test rax, rax
+    je stb_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_BUILTIN
+    jne stb_no
+    cmp qword [rcx + AN_OP_ID], BI_BOOL
+    jne stb_no
+    mov eax, 0x1
+    ret
+stb_no:
+    xor eax, eax
+    ret
+}
+
+sem_type_is_usize: // rdi=类型描述节点 -> eax=1/0
+{
+    call sem_type_eval
+    test rax, rax
+    je stu_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_BUILTIN
+    jne stu_no
+    cmp qword [rcx + AN_OP_ID], BI_USIZE
+    jne stu_no
+    mov eax, 0x1
+    ret
+stu_no:
+    xor eax, eax
+    ret
+}
+
+sem_type_is_ptr: // rdi=类型描述节点 -> eax=1/0
+{
+    call sem_type_eval
+    test rax, rax
+    je stip_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_PTR
+    jne stip_no
+    mov eax, 0x1
+    ret
+stip_no:
+    xor eax, eax
+    ret
+}
+sem_type_is_nullptr: // rdi=类型描述节点 -> eax=1/0
+{
+    call sem_type_eval
+    test rax, rax
+    je stinp_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_BUILTIN
+    jne stinp_no
+    cmp qword [rcx + AN_OP_ID], BI_NULLPTR
+    jne stinp_no
+    mov eax, 0x1
+    ret
+stinp_no:
+    xor eax, eax
+    ret
+}
+
+sem_type_is_char: // rdi=类型描述节点 -> eax=1/0
+{
+    call sem_type_eval
+    test rax, rax
+    je stic_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_BUILTIN
+    jne stic_no
+    cmp qword [rcx + AN_OP_ID], BI_CHAR
+    jne stic_no
+    mov eax, 0x1
+    ret
+stic_no:
+    xor eax, eax
+    ret
+}
+
+sem_type_is_str: // rdi=类型描述节点 -> eax=1/0
+{
+    call sem_type_eval
+    test rax, rax
+    je stis_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_BUILTIN
+    jne stis_no
+    cmp qword [rcx + AN_OP_ID], BI_STR
+    jne stis_no
+    mov eax, 0x1
+    ret
+stis_no:
+    xor eax, eax
+    ret
+}
+
+sem_type_is_u8: // rdi=类型描述节点 -> eax=1/0
+{
+    call sem_type_eval
+    test rax, rax
+    je stiu_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_BUILTIN
+    jne stiu_no
+    cmp qword [rcx + AN_OP_ID], BI_U8
+    jne stiu_no
+    mov eax, 0x1
+    ret
+stiu_no:
+    xor eax, eax
+    ret
+}
+
+sem_type_is_unsigned_int: // rdi=类型描述节点 -> eax=1/0（求值类型为无符号整数）
+{
+    call sem_type_eval
+    test rax, rax
+    je stui_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_BUILTIN
+    jne stui_no
+    mov rdx, [rcx + AN_OP_ID]
+    cmp rdx, BI_U8
+    jb stui_no
+    cmp rdx, BI_USIZE
+    ja stui_no
+    mov eax, 0x1
+    ret
+stui_no:
+    xor eax, eax
+    ret
+}
+
+sem_type_is_ptr_u8: // rdi=类型描述节点 -> eax=1/0（求值类型为指向 u8 的指针）
+{
+    push rbx
+    call sem_type_eval
+    test rax, rax
+    je sipu_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_PTR
+    jne sipu_no
+    mov rdi, [rcx + AN_FIRST]
+    call sem_type_is_u8
+    test eax, eax
+    je sipu_no
+    mov eax, 0x1
+    pop rbx
+    ret
+sipu_no:
+    xor eax, eax
+    pop rbx
+    ret
+}
+
+sem_type_is_sized: // rdi=类型描述节点 -> eax=1/0（类型内存大小是否固定）
+{
+    push rbx
+    push r12
+    mov rbx, rdi
+    test rbx, rbx
+    je sis_yes
+    mov rdi, rbx
+    call sem_type_resolve_info
+    test rax, rax
+    je sis_yes
+    mov rbx, rax
+    mov rcx, rbx
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rax, [rcx + AN_KIND]
+    cmp rax, AN_TYPE_BUILTIN
+    je sis_builtin
+    cmp rax, AN_TYPE
+    je sis_tuple
+    cmp rax, AN_TYPE_ARRAY
+    je sis_array
+    jmp sis_yes
+sis_builtin:
+    cmp qword [rcx + AN_OP_ID], BI_STR
+    je sis_no
+    jmp sis_yes
+sis_tuple:
+    mov rdi, [rcx + AN_FIRST]
+    test rdi, rdi
+    je sis_yes
+    call ast_ptr
+    mov r12, [rax + AN_FIRST]
+sis_tuple_loop:
+    test r12, r12
+    je sis_yes
+    mov rdi, r12
+    call sem_type_is_sized
+    test eax, eax
+    je sis_no
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    jmp sis_tuple_loop
+sis_array:
+    mov rdi, [rcx + AN_FIRST]
+    call sem_type_is_sized
+    test eax, eax
+    je sis_no
+    jmp sis_yes
+sis_yes:
+    mov eax, 0x1
+    pop r12
+    pop rbx
+    ret
+sis_no:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_is_int_operand: // rdi=已求值类型节点 -> eax=1/0
+{
+    test rdi, rdi
+    je stio_no
+    mov rcx, rdi
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov rax, [rcx + AN_KIND]
+    cmp rax, AN_TYPE_INT_LIT
+    je stio_yes
+    cmp rax, AN_TYPE_BUILTIN
+    jne stio_no
+    mov rdx, [rcx + AN_OP_ID]
+    cmp rdx, BI_I8
+    jb stio_no
+    cmp rdx, BI_USIZE
+    ja stio_no
+stio_yes:
+    mov eax, 0x1
+    ret
+stio_no:
+    xor eax, eax
+    ret
+}
+
+sem_type_is_signed: // rdi=类型描述节点 -> eax=1/0
+{
+    call sem_type_eval
+    test rax, rax
+    je sts_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_INT_LIT
+    je sts_flex
+    cmp qword [rcx + AN_KIND], AN_TYPE_BUILTIN
+    jne sts_no
+    mov rdx, [rcx + AN_OP_ID]
+    cmp rdx, BI_I8
+    jb sts_no
+    cmp rdx, BI_ISIZE
+    ja sts_no
+    mov eax, 0x1
+    ret
+sts_flex:
+    mov rax, [rcx + AN_OP_ID]
+    ret
+sts_no:
+    xor eax, eax
+    ret
+}
+
+sem_type_builtin_from_entry: // rdi=类型条目偏移, rsi=文本指针(0 用条目名), rdx=文本长度 -> rax=描述节点
+{
+    alias BFE_OFF = rsp
+    alias BFE_PTR = rsp + 0x8
+    alias BFE_LEN = rsp + 0x10
+    push rbx
+    sub rsp, 0x20
+    mov [BFE_OFF], rdi
+    mov [BFE_PTR], rsi
+    mov [BFE_LEN], rdx
+    mov rdi, AN_TYPE_BUILTIN
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, rbx
+    call ast_ptr
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, [BFE_OFF]
+    mov rcx, [r11 + TE_BUILTIN_ID]
+    mov [rax + AN_OP_ID], rcx
+    mov rcx, [BFE_PTR]
+    test rcx, rcx
+    jne bfe_override
+    mov rcx, [r11 + TE_NAME_PTR]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [r11 + TE_NAME_LEN]
+    mov [rax + AN_TEXT_LEN], rcx
+    jmp bfe_done
+bfe_override:
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [BFE_LEN]
+    mov [rax + AN_TEXT_LEN], rcx
+bfe_done:
+    mov rax, rbx
+    add rsp, 0x20
+    pop rbx
+    ret
+}
+
+sem_type_builtin_by_name: // rdi=ptr, rsi=len -> rax=描述节点或 0
+{
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    call sem_find_type_root
+    cmp rax, -1
+    je stbn_none
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, rax
+    cmp qword [r11 + TE_KIND], TE_KIND_BUILTIN
+    jne stbn_none
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx
+    call sem_type_builtin_from_entry
+    pop r12
+    pop rbx
+    ret
+stbn_none:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_flex_new: // rdi=有符号默认标志 -> rax=未定整数字面量描述节点
+{
+    alias TFN_SIGNED = rsp
+    push rbx
+    sub rsp, 0x10
+    mov [TFN_SIGNED], rdi
+    mov rdi, AN_TYPE_INT_LIT
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, rbx
+    call ast_ptr
+    mov rcx, [TFN_SIGNED]
+    mov [rax + AN_OP_ID], rcx
+    mov rax, rbx
+    add rsp, 0x10
+    pop rbx
+    ret
+}
+
+sem_type_unit_new: // -> rax=空元组类型描述节点
+{
+    push rbx
+    mov rdi, AN_TYPE
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_append_child
+    mov rax, rbx
+    pop rbx
+    ret
+}
+
+sem_type_clone: // rdi=类型描述节点 -> rax=克隆的新节点
+{
+    alias TC_SRC = rsp
+    alias TC_RET = rsp + 0x8
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x10
+    mov [TC_SRC], rdi
+    test rdi, rdi
+    je tc_null
+    call ast_ptr
+    mov r14, rax
+    mov rax, [r14 + AN_KIND]
+    cmp rax, AN_TYPE_BUILTIN
+    je tc_leaf
+    cmp rax, AN_TYPE_ALIAS
+    je tc_leaf
+    cmp rax, AN_TYPE_INT_LIT
+    je tc_leaf
+    cmp rax, AN_TYPE
+    je tc_tuple
+    cmp rax, AN_TYPE_FUNC
+    je tc_func
+    cmp rax, AN_TYPE_PTR
+    je tc_wrap
+    cmp rax, AN_TYPE_REF
+    je tc_wrap
+    cmp rax, AN_TYPE_ARRAY
+    je tc_wrap
+tc_wrap:
+    mov rdi, [r14 + AN_KIND]
+    call ast_new_node
+    mov r15, rax
+    mov rdi, [TC_SRC]
+    call ast_ptr
+    mov r14, rax
+    mov rdi, r15
+    call ast_ptr
+    mov rcx, [r14 + AN_TEXT_PTR]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [r14 + AN_TEXT_LEN]
+    mov [rax + AN_TEXT_LEN], rcx
+    mov rcx, [r14 + AN_TOKIDX]
+    mov [rax + AN_TOKIDX], rcx
+    mov rcx, [r14 + AN_OP_ID]
+    mov [rax + AN_OP_ID], rcx
+    mov rdi, [r14 + AN_FIRST]
+    call sem_type_clone
+    mov rdi, r15
+    mov rsi, rax
+    call ast_append_child
+    mov rax, r15
+    jmp tc_done
+tc_null:
+    xor eax, eax
+    jmp tc_done
+tc_leaf:
+    mov rdi, [r14 + AN_KIND]
+    call ast_new_node
+    mov r15, rax
+    mov rdi, [TC_SRC]
+    call ast_ptr
+    mov r14, rax
+    mov rdi, r15
+    call ast_ptr
+    mov rcx, [r14 + AN_TEXT_PTR]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [r14 + AN_TEXT_LEN]
+    mov [rax + AN_TEXT_LEN], rcx
+    mov rcx, [r14 + AN_TOKIDX]
+    mov [rax + AN_TOKIDX], rcx
+    mov rcx, [r14 + AN_OP_ID]
+    mov [rax + AN_OP_ID], rcx
+    mov rax, r15
+    jmp tc_done
+tc_tuple:
+    mov rdi, AN_TYPE
+    call ast_new_node
+    mov r15, rax
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov r12, rax
+    mov rdi, r15
+    mov rsi, r12
+    call ast_append_child
+    mov rdi, [TC_SRC]
+    call ast_ptr
+    mov r14, rax
+    mov rcx, [r14 + AN_OP_ID]
+    mov rdi, r15
+    call ast_ptr
+    mov [rax + AN_OP_ID], rcx
+    mov rdi, [r14 + AN_FIRST]
+    test rdi, rdi
+    je tc_tuple_done
+    call ast_ptr
+    mov r13, [rax + AN_FIRST]
+tc_tuple_loop:
+    test r13, r13
+    je tc_tuple_done
+    mov rdi, r13
+    call sem_type_clone
+    mov rdi, r12
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, r13
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    jmp tc_tuple_loop
+tc_tuple_done:
+    mov rax, r15
+    jmp tc_done
+tc_func:
+    mov rdi, AN_TYPE_FUNC
+    call ast_new_node
+    mov r15, rax
+    mov rdi, AN_TYPES
+    call ast_new_node
+    mov r12, rax
+    mov rdi, r15
+    mov rsi, r12
+    call ast_append_child
+    mov rdi, [TC_SRC]
+    call ast_ptr
+    mov r14, rax
+    mov rcx, [r14 + AN_OP_ID]
+    mov rdi, r15
+    call ast_ptr
+    mov [rax + AN_OP_ID], rcx
+    mov rdi, [r14 + AN_FIRST]
+    test rdi, rdi
+    je tc_func_done
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    mov [TC_RET], r13
+    mov rdi, [r14 + AN_FIRST]
+    call ast_ptr
+    mov r13, [rax + AN_FIRST]
+tc_func_loop:
+    test r13, r13
+    je tc_func_ret
+    mov rdi, r13
+    call sem_type_clone
+    mov rdi, r12
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, r13
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    jmp tc_func_loop
+tc_func_ret:
+    mov rdi, [TC_RET]
+    call sem_type_clone
+    mov rdi, r15
+    mov rsi, rax
+    call ast_append_child
+tc_func_done:
+    mov rax, r15
+tc_done:
+    add rsp, 0x10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_array_new: // rdi=元素类型描述, rsi=长度 -> rax=数组类型描述节点
+{
+    alias SAN_ELEM = rsp
+    alias SAN_LEN = rsp + 0x8
+    push rbx
+    push r12
+    sub rsp, 0x10
+    mov [SAN_ELEM], rdi
+    mov [SAN_LEN], rsi
+    mov rdi, AN_TYPE_ARRAY
+    call ast_new_node
+    mov r12, rax
+    mov rdi, rax
+    call ast_ptr
+    mov rcx, [SAN_LEN]
+    shl rcx, 2
+    shr rcx, 2
+    mov [rax + AN_OP_ID], rcx
+    mov rdi, [SAN_ELEM]
+    call sem_type_clone
+    mov rdi, r12
+    mov rsi, rax
+    call ast_append_child
+    mov rax, r12
+    add rsp, 0x10
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_array_info: // rdi=原始类型 -> rax=数组元素类型描述或 0, rdx=数组类型可变性(0/1), rcx=数组长度
+{
+    alias SAI_CUR = rsp
+    alias SAI_NODE = rsp + 0x8
+    sub rsp, 0x18
+    mov [SAI_CUR], rdi
+sai_loop:
+    mov rdi, [SAI_CUR]
+    test rdi, rdi
+    je sai_fail
+    call sem_type_resolve_info
+    test rax, rax
+    je sai_fail
+    mov [SAI_NODE], rax
+    mov r8, rax
+    shl r8, 6
+    add r8, [AST_BUF + RB_PTR]
+    mov r9, [r8 + AN_KIND]
+    cmp r9, AN_TYPE_REF
+    je sai_ref
+    cmp r9, AN_TYPE_ARRAY
+    je sai_array
+    jmp sai_fail
+sai_ref:
+    mov rdi, [r8 + AN_FIRST]
+    mov [SAI_CUR], rdi
+    jmp sai_loop
+sai_array:
+    mov rax, [r8 + AN_FIRST]
+    mov rcx, [r8 + AN_OP_ID]
+    shl rcx, 2
+    shr rcx, 2
+    jmp sai_done
+sai_fail:
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+sai_done:
+    add rsp, 0x18
+    ret
+}
+
+sem_type_array_elem: // rdi=数组表达式原始类型 -> rax=按数组可变性调整后的元素类型克隆或 0
+{
+    alias SAE_SRC = rsp
+    alias SAE_ELEM = rsp + 0x8
+    alias SAE_MUT = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov [SAE_SRC], rdi
+    call sem_type_array_info
+    test rax, rax
+    je sae_fail
+    mov [SAE_ELEM], rax
+    mov [SAE_MUT], rdx
+    mov rdi, rax
+    call sem_type_clone
+    mov r12, rax
+    cmp qword [SAE_MUT], 0
+    je sae_done
+    mov rdi, [SAE_ELEM]
+    call sem_type_unwrap_alias
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_REF
+    je sae_done
+    mov rdi, r12
+    call ast_ptr
+    mov rcx, [rax + AN_OP_ID]
+    mov rdx, 1
+    shl rdx, 63
+    or rcx, rdx
+    mov [rax + AN_OP_ID], rcx
+    mov rax, r12
+    jmp sae_done
+sae_fail:
+    xor eax, eax
+sae_done:
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_array_elem_compat: // rdi=源元素类型, rsi=目标元素类型 -> eax=1/0（允许源元素外层 mut 退化为不可变）
+{
+    alias SEC_SRC = rsp
+    alias SEC_TGT = rsp + 0x8
+    alias SEC_NS = rsp + 0x10
+    alias SEC_NT = rsp + 0x18
+    alias SEC_MS = rsp + 0x20
+    alias SEC_MT = rsp + 0x28
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x30
+    mov [SEC_SRC], rdi
+    mov [SEC_TGT], rsi
+    call sem_type_resolve_info
+    mov [SEC_NS], rax
+    mov [SEC_MS], rdx
+    mov rdi, [SEC_TGT]
+    call sem_type_resolve_info
+    mov [SEC_NT], rax
+    mov [SEC_MT], rdx
+    cmp qword [SEC_NS], 0
+    je sec_fail
+    cmp qword [SEC_NT], 0
+    je sec_fail
+    mov rcx, [SEC_MS]
+    cmp rcx, [SEC_MT]
+    je sec_mut_ok
+    cmp rcx, 1
+    jne sec_fail
+    cmp qword [SEC_MT], 0
+    jne sec_fail
+sec_mut_ok:
+    mov r12, [SEC_NS]
+    shl r12, 6
+    add r12, [AST_BUF + RB_PTR]
+    mov r13, [SEC_NT]
+    shl r13, 6
+    add r13, [AST_BUF + RB_PTR]
+    mov rax, [r12 + AN_KIND]
+    cmp rax, [r13 + AN_KIND]
+    jne sec_fail
+    cmp rax, AN_TYPE_ARRAY
+    je sec_array
+    mov rcx, [SEC_MS]
+    cmp rcx, [SEC_MT]
+    jne sec_clear_src
+    mov rdi, [SEC_NS]
+    mov rsi, [SEC_NT]
+    call sem_type_equal
+    jmp sec_done
+sec_clear_src:
+    mov rdi, [SEC_NS]
+    call sem_type_materialize_clear
+    mov rdi, rax
+    mov rsi, [SEC_NT]
+    call sem_type_equal
+    jmp sec_done
+sec_array:
+    mov rax, [r12 + AN_OP_ID]
+    shl rax, 2
+    shr rax, 2
+    mov rcx, [r13 + AN_OP_ID]
+    shl rcx, 2
+    shr rcx, 2
+    cmp rax, rcx
+    jne sec_fail
+    mov rdi, [r12 + AN_FIRST]
+    mov rsi, [r13 + AN_FIRST]
+    call sem_type_array_elem_compat
+    jmp sec_done
+sec_fail:
+    xor eax, eax
+sec_done:
+    add rsp, 0x30
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_can_degrade_array: // rdi=源类型, rsi=目标类型 -> eax=1/0（顶层数组元素可变性可退化匹配）
+{
+    alias SCD_SRC = rsp
+    alias SCD_TGT = rsp + 0x8
+    alias SCD_NS = rsp + 0x10
+    alias SCD_NT = rsp + 0x18
+    alias SCD_MS = rsp + 0x20
+    alias SCD_MT = rsp + 0x28
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x30
+    mov [SCD_SRC], rdi
+    mov [SCD_TGT], rsi
+    call sem_type_resolve_info
+    mov [SCD_NS], rax
+    mov [SCD_MS], rdx
+    mov rdi, [SCD_TGT]
+    call sem_type_resolve_info
+    mov [SCD_NT], rax
+    mov [SCD_MT], rdx
+    cmp qword [SCD_NS], 0
+    je scd_fail
+    cmp qword [SCD_NT], 0
+    je scd_fail
+    mov r12, [SCD_NS]
+    shl r12, 6
+    add r12, [AST_BUF + RB_PTR]
+    mov r13, [SCD_NT]
+    shl r13, 6
+    add r13, [AST_BUF + RB_PTR]
+    cmp qword [r12 + AN_KIND], AN_TYPE_ARRAY
+    jne scd_fail
+    cmp qword [r13 + AN_KIND], AN_TYPE_ARRAY
+    jne scd_fail
+    mov rcx, [SCD_MS]
+    cmp rcx, [SCD_MT]
+    je scd_mut_ok
+    cmp rcx, 1
+    jne scd_fail
+    cmp qword [SCD_MT], 0
+    jne scd_fail
+scd_mut_ok:
+    mov rax, [r12 + AN_OP_ID]
+    shl rax, 2
+    shr rax, 2
+    mov rcx, [r13 + AN_OP_ID]
+    shl rcx, 2
+    shr rcx, 2
+    cmp rax, rcx
+    jne scd_fail
+    mov rdi, [r12 + AN_FIRST]
+    mov rsi, [r13 + AN_FIRST]
+    call sem_type_array_elem_compat
+    jmp scd_done
+scd_fail:
+    xor eax, eax
+scd_done:
+    add rsp, 0x30
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_degrade_elem_node: // rdi=源元素类型节点(原地修改), rsi=目标元素类型 -> eax=1/0
+{
+    alias SDE_SRC = rsp
+    alias SDE_TGT = rsp + 0x8
+    alias SDE_NT = rsp + 0x10
+    alias SDE_MT = rsp + 0x18
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x20
+    mov [SDE_SRC], rdi
+    mov [SDE_TGT], rsi
+    mov rdi, rsi
+    call sem_type_resolve_info
+    test rax, rax
+    je sde_fail
+    mov [SDE_NT], rax
+    mov [SDE_MT], rdx
+    mov r12, [SDE_SRC]
+    shl r12, 6
+    add r12, [AST_BUF + RB_PTR]
+    cmp qword [r12 + AN_KIND], AN_TYPE_ALIAS
+    je sde_ok
+    mov rcx, [r12 + AN_OP_ID]
+    shr rcx, 63
+    mov rdx, [SDE_MT]
+    cmp rcx, rdx
+    je sde_mut_ok
+    test rcx, rcx
+    je sde_fail
+    test rdx, rdx
+    jne sde_fail
+    mov rcx, [r12 + AN_OP_ID]
+    mov rdx, 1
+    shl rdx, 63
+    not rdx
+    and rcx, rdx
+    mov [r12 + AN_OP_ID], rcx
+sde_mut_ok:
+    cmp qword [r12 + AN_KIND], AN_TYPE_ARRAY
+    jne sde_ok
+    mov r13, [SDE_NT]
+    shl r13, 6
+    add r13, [AST_BUF + RB_PTR]
+    cmp qword [r13 + AN_KIND], AN_TYPE_ARRAY
+    jne sde_fail
+    mov rax, [r12 + AN_OP_ID]
+    shl rax, 2
+    shr rax, 2
+    mov rcx, [r13 + AN_OP_ID]
+    shl rcx, 2
+    shr rcx, 2
+    cmp rax, rcx
+    jne sde_fail
+    mov rdi, [r12 + AN_FIRST]
+    mov rsi, [r13 + AN_FIRST]
+    call sem_type_degrade_elem_node
+    jmp sde_done
+sde_ok:
+    mov eax, 1
+    jmp sde_done
+sde_fail:
+    xor eax, eax
+sde_done:
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_degrade_find_arrays: // rdi=待修改类型节点, rsi=期望求值数组类型 -> eax=1/0
+{
+    alias SDF_SRC = rsp
+    alias SDF_TGT = rsp + 0x8
+    alias SDF_NT = rsp + 0x10
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x18
+    mov [SDF_SRC], rdi
+    mov [SDF_TGT], rsi
+    mov r12, rdi
+    shl r12, 6
+    add r12, [AST_BUF + RB_PTR]
+    mov rax, [r12 + AN_KIND]
+    cmp rax, AN_TYPE_REF
+    je sdf_ref
+    cmp rax, AN_TYPE_ARRAY
+    je sdf_array
+    jmp sdf_ok
+sdf_ref:
+    mov rdi, [r12 + AN_FIRST]
+    mov rsi, [SDF_TGT]
+    call sem_type_degrade_find_arrays
+    jmp sdf_done
+sdf_array:
+    mov rdi, [SDF_TGT]
+    call sem_type_resolve_info
+    test rax, rax
+    je sdf_fail
+    mov [SDF_NT], rax
+    mov r13, rax
+    shl r13, 6
+    add r13, [AST_BUF + RB_PTR]
+    cmp qword [r13 + AN_KIND], AN_TYPE_ARRAY
+    jne sdf_fail
+    mov rax, [r12 + AN_OP_ID]
+    shl rax, 2
+    shr rax, 2
+    mov rcx, [r13 + AN_OP_ID]
+    shl rcx, 2
+    shr rcx, 2
+    cmp rax, rcx
+    jne sdf_fail
+    mov rdi, [r12 + AN_FIRST]
+    mov rsi, [r13 + AN_FIRST]
+    call sem_type_degrade_elem_node
+    jmp sdf_done
+sdf_ok:
+    mov eax, 1
+    jmp sdf_done
+sdf_fail:
+    xor eax, eax
+sdf_done:
+    add rsp, 0x18
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_degrade_root: // rdi=待修改类型节点, rsi=期望求值数组类型 -> eax=1/0
+{
+    alias SDR_NODE = rsp
+    alias SDR_TGT = rsp + 0x8
+    alias SDR_MT = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x10
+    mov [SDR_NODE], rdi
+    mov [SDR_TGT], rsi
+    mov qword [SDR_MT], 0
+    mov rdi, rsi
+    call sem_type_resolve_info
+    test rax, rax
+    je sdr_find
+    mov [SDR_MT], rdx
+    mov r12, [SDR_NODE]
+    shl r12, 6
+    add r12, [AST_BUF + RB_PTR]
+    cmp qword [r12 + AN_KIND], AN_TYPE_ARRAY
+    jne sdr_find
+    cmp qword [SDR_MT], 0
+    jne sdr_find
+    mov rcx, [r12 + AN_OP_ID]
+    mov rdx, rcx
+    shr rdx, 63
+    test edx, edx
+    je sdr_find
+    mov rdx, 1
+    shl rdx, 63
+    not rdx
+    and rcx, rdx
+    mov [r12 + AN_OP_ID], rcx
+sdr_find:
+    mov rdi, [SDR_NODE]
+    mov rsi, [SDR_TGT]
+    call sem_type_degrade_find_arrays
+    jmp sdr_done
+sdr_done:
+    add rsp, 0x10
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_degrade_for_expected: // rdi=源类型, rsi=期望求值数组类型 -> rax=降级后的源类型克隆或 0
+{
+    alias SDX_SRC = rsp
+    alias SDX_TGT = rsp + 0x8
+    push rbx
+    push r12
+    sub rsp, 0x10
+    mov [SDX_SRC], rdi
+    mov [SDX_TGT], rsi
+    call sem_type_clone
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, [SDX_TGT]
+    call sem_type_degrade_root
+    test eax, eax
+    je sdx_fail
+    mov rax, rbx
+    jmp sdx_done
+sdx_fail:
+    xor eax, eax
+sdx_done:
+    add rsp, 0x10
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_make_ref: // rdi=类型描述节点 -> rax=引用建议类型（已是引用则原样克隆，否则加一层引用）
+{
+    alias SMR_SRC = rsp
+    alias SMR_NODE = rsp + 0x8
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov [SMR_SRC], rdi
+    test rdi, rdi
+    je smr_null
+    call sem_type_resolve_info
+    test rax, rax
+    je smr_null
+    mov [SMR_NODE], rax
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_REF
+    jne smr_wrap
+    mov rdi, [SMR_SRC]
+    call sem_type_clone
+    jmp smr_done
+smr_wrap:
+    mov rdi, AN_TYPE_REF
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [SMR_SRC]
+    call sem_type_clone
+    mov rdi, r12
+    mov rsi, rax
+    call ast_append_child
+    mov rax, r12
+    jmp smr_done
+smr_null:
+    xor eax, eax
+smr_done:
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_make_mut: // rdi=类型描述节点 -> rax=带外层 mut 的克隆节点或 0
+{
+    test rdi, rdi
+    je stmm_null
+    push rbx
+    call sem_type_clone
+    mov rbx, rax
+    mov rdi, rbx
+    call ast_ptr
+    mov rcx, [rax + AN_OP_ID]
+    mov rdx, 1
+    shl rdx, 63
+    or rcx, rdx
+    mov [rax + AN_OP_ID], rcx
+    mov rax, rbx
+    pop rbx
+    ret
+stmm_null:
+    xor eax, eax
+    ret
+}
+
+sem_type_list_equal: // rdi=listA 节点索引, rsi=listB 节点索引 -> eax=1/0
+{
+    alias TLE_A = rsp
+    alias TLE_B = rsp + 0x8
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 0x10
+    mov [TLE_A], rdi
+    mov [TLE_B], rsi
+    test rdi, rdi
+    je tle_a_null
+    test rsi, rsi
+    je tle_no
+    call ast_ptr
+    mov r12, [rax + AN_FIRST]
+    mov rdi, [TLE_B]
+    call ast_ptr
+    mov r13, [rax + AN_FIRST]
+tle_loop:
+    test r12, r12
+    je tle_end_a
+    test r13, r13
+    je tle_no
+    mov rdi, r12
+    mov rsi, r13
+    call sem_type_equal
+    test eax, eax
+    je tle_no
+    mov rdi, r12
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    mov rdi, r13
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    jmp tle_loop
+tle_a_null:
+    test rsi, rsi
+    je tle_yes
+    mov rdi, [TLE_B]
+    call ast_ptr
+    cmp qword [rax + AN_FIRST], 0
+    je tle_yes
+    jmp tle_no
+tle_end_a:
+    test r13, r13
+    je tle_yes
+    jmp tle_no
+tle_yes:
+    mov eax, 0x1
+    jmp tle_done
+tle_no:
+    xor eax, eax
+tle_done:
+    add rsp, 0x10
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_type_equal: // rdi=A 类型描述, rsi=B 类型描述 -> eax=1/0
+{
+    alias TEQ_A = rsp
+    alias TEQ_B = rsp + 0x8
+    alias TEQ_NA = rsp + 0x10
+    alias TEQ_NB = rsp + 0x18
+    alias TEQ_MA = rsp + 0x20
+    alias TEQ_MB = rsp + 0x28
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x30
+    mov [TEQ_A], rdi
+    mov [TEQ_B], rsi
+    call sem_type_resolve_info
+    mov [TEQ_NA], rax
+    mov [TEQ_MA], rdx
+    mov rdi, [TEQ_B]
+    call sem_type_resolve_info
+    mov [TEQ_NB], rax
+    mov [TEQ_MB], rdx
+    mov rcx, [TEQ_NA]
+    cmp rcx, [TEQ_NB]
+    jne teq_diff
+    mov rcx, [TEQ_MA]
+    cmp rcx, [TEQ_MB]
+    je teq_yes
+    jmp teq_no
+teq_diff:
+    test rcx, rcx
+    je teq_no
+    cmp qword [TEQ_NB], 0
+    je teq_no
+    mov rcx, [TEQ_MA]
+    cmp rcx, [TEQ_MB]
+    jne teq_no
+    mov rdi, [TEQ_NA]
+    call ast_ptr
+    mov r14, rax
+    mov rdi, [TEQ_NB]
+    call ast_ptr
+    mov r15, rax
+    mov rax, [r14 + AN_KIND]
+    cmp rax, [r15 + AN_KIND]
+    jne teq_no
+    cmp rax, AN_TYPE_BUILTIN
+    je teq_scalar
+    cmp rax, AN_TYPE_INT_LIT
+    je teq_scalar
+    cmp rax, AN_TYPE
+    je teq_tuple
+    cmp rax, AN_TYPE_FUNC
+    je teq_func
+    cmp rax, AN_TYPE_PTR
+    je teq_wrap
+    cmp rax, AN_TYPE_REF
+    je teq_wrap
+    cmp rax, AN_TYPE_ARRAY
+    je teq_array
+    jmp teq_no
+teq_scalar:
+    mov rax, [r14 + AN_OP_ID]
+    shl rax, 1
+    shr rax, 1
+    mov rcx, [r15 + AN_OP_ID]
+    shl rcx, 1
+    shr rcx, 1
+    cmp rax, rcx
+    je teq_yes
+    jmp teq_no
+teq_tuple:
+    mov rdi, [r14 + AN_FIRST]
+    mov rsi, [r15 + AN_FIRST]
+    call sem_type_list_equal
+    jmp teq_done
+teq_func:
+    mov rdi, [r14 + AN_FIRST]
+    mov rsi, [r15 + AN_FIRST]
+    call sem_type_list_equal
+    test eax, eax
+    je teq_no
+    mov rdi, [TEQ_NA]
+    call ast_ptr
+    mov r14, rax
+    mov rdi, [TEQ_NB]
+    call ast_ptr
+    mov r15, rax
+    mov rdi, [r14 + AN_FIRST]
+    call ast_ptr
+    mov r12, [rax + AN_NEXT]
+    mov rdi, [r15 + AN_FIRST]
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    mov rdi, r12
+    mov rsi, r13
+    call sem_type_equal
+    test eax, eax
+    je teq_no
+    mov rax, [r14 + AN_OP_ID]
+    shl rax, 62
+    shr rax, 62
+    mov rcx, [r15 + AN_OP_ID]
+    shl rcx, 62
+    shr rcx, 62
+    cmp rax, rcx
+    je teq_yes
+    jmp teq_no
+teq_wrap:
+    mov rdi, [r14 + AN_FIRST]
+    mov rsi, [r15 + AN_FIRST]
+    call sem_type_equal
+    jmp teq_done
+teq_array:
+    mov rdi, [r14 + AN_FIRST]
+    mov rsi, [r15 + AN_FIRST]
+    call sem_type_equal
+    test eax, eax
+    je teq_no
+    mov rax, [r14 + AN_OP_ID]
+    shl rax, 2
+    shr rax, 2
+    mov rcx, [r15 + AN_OP_ID]
+    shl rcx, 2
+    shr rcx, 2
+    cmp rax, rcx
+    je teq_yes
+    jmp teq_no
+teq_yes:
+    mov eax, 0x1
+    jmp teq_done
+teq_no:
+    xor eax, eax
+teq_done:
+    add rsp, 0x30
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}

@@ -1,0 +1,1193 @@
+// ranc 后端：AST -> rasm 汇编代码生成入口
+
+    .include "../../libran/src/defs.rasmh"
+    .include "std/buf.rasmh"
+    .include "std/core/parse.rasmh"
+    .include "cg_defs.rasmh"
+    .include "cg_out.rasmh"
+    .include "cg_types.rasmh"
+    .include "cg_vars.rasmh"
+    .include "cg_util.rasmh"
+    .include "cg_typeops.rasmh"
+    .include "cg_expr.rasmh"
+    .include "cg_ops.rasmh"
+    .include "cg_stmt.rasmh"
+    .include "cg_func.rasmh"
+
+    .extern ast_ptr, tok1_ptr
+    .extern out_init, out_append, out_static, out_byte, out_dec, die_simple
+    .extern std.io.write_stdout
+
+    .export generate_program
+generate_program: // rdi=AST 根节点 -> 生成完整汇编文本到 OUT_BUF
+{
+    alias GP_ROOT = rsp
+    alias GP_CUR = rsp + 0x8
+    alias GP_NODE = rsp + 0x10
+    alias GP_NAME = rsp + 0x18
+    alias GP_LEN = rsp + 0x20
+    alias GP_FLAGS = rsp + 0x28
+    alias GP_TYPE = rsp + 0x30
+    alias GP_SIZE = rsp + 0x38
+    alias GP_ALIGN = rsp + 0x40
+    alias GP_INIT = rsp + 0x48
+    push rbx
+    push r12
+    sub rsp, 0x50
+    mov [GP_ROOT], rdi
+    call out_init
+    lea rdi, [rel cg_panic_extern]
+    lea rsi, [rel cg_panic_extern_end]
+    call out_static
+    mov rdi, CG_VAR_BUF
+    call std.buf.init
+    mov rdi, CG_GLOB_BUF
+    call std.buf.init
+    mov rdi, CG_DATA_BUF
+    call std.buf.init
+    mov qword [CG_SLOT_TOP], 0
+    mov qword [CG_LABEL_SEQ], 0
+    mov qword [CG_STR_SEQ], 1
+    mov qword [CG_FUNC_SEQ], 0
+    mov qword [CG_LOOP_DEPTH], 0
+    mov rax, CG_ARGS_BASE
+    mov [CG_ARGS_TOP], rax
+    // 第一遍：建立全局符号表、收集 extern/export
+    mov rdi, [GP_ROOT]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [GP_CUR], rcx
+cg_gp_scan_loop:
+    mov rcx, [GP_CUR]
+    test rcx, rcx
+    je cg_gp_scan_done
+    mov rdi, rcx
+    mov [GP_NODE], rcx
+    call ast_ptr
+    mov rbx, rax
+    mov rax, [rbx + AN_KIND]
+    cmp rax, AN_FUNC
+    je cg_gp_scan_func
+    cmp rax, AN_LET
+    je cg_gp_scan_let
+    jmp cg_gp_scan_next
+cg_gp_scan_func:
+    mov rdi, [GP_NODE]
+    call cg_node_name
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, CGF_FUNC
+    call cg_glob_add
+    jmp cg_gp_scan_next
+cg_gp_scan_let:
+    mov rdi, [GP_NODE]
+    call cg_node_name
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, CGF_VAR
+    call cg_glob_add
+cg_gp_scan_next:
+    mov rdi, [GP_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [GP_CUR], rcx
+    jmp cg_gp_scan_loop
+cg_gp_scan_done:
+    // 第二遍：输出 extern、export 与全局数据
+    mov rdi, [GP_ROOT]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [GP_CUR], rcx
+cg_gp_decl_loop:
+    mov rcx, [GP_CUR]
+    test rcx, rcx
+    je cg_gp_decl_done
+    mov rdi, rcx
+    mov [GP_NODE], rcx
+    call ast_ptr
+    mov rbx, rax
+    mov rax, [rbx + AN_KIND]
+    cmp rax, AN_FUNC
+    je cg_gp_decl_func
+    cmp rax, AN_LET
+    je cg_gp_decl_let
+    jmp cg_gp_decl_next
+cg_gp_decl_func:
+    mov rdi, [GP_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_DECL_FLAGS]
+    mov [GP_FLAGS], rcx
+    test rcx, AN_FLAG_EXTERN
+    jne cg_gp_decl_func_extern
+    test rcx, AN_FLAG_EXPORT
+    je cg_gp_decl_next
+    lea rdi, [rel cg_export_prefix]
+    lea rsi, [rel cg_export_prefix_end]
+    call out_static
+    mov rdi, [GP_NODE]
+    call cg_node_name
+    mov rdi, rax
+    mov rsi, rdx
+    call cg_emit_sym
+    call cg_emit_nl
+    jmp cg_gp_decl_next
+cg_gp_decl_func_extern:
+    lea rdi, [rel cg_extern_prefix]
+    lea rsi, [rel cg_extern_prefix_end]
+    call out_static
+    mov rdi, [GP_NODE]
+    call cg_node_name
+    mov rdi, rax
+    mov rsi, rdx
+    call cg_emit_sym
+    call cg_emit_nl
+    jmp cg_gp_decl_next
+cg_gp_decl_let:
+    mov rdi, [GP_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_DECL_FLAGS]
+    test rcx, AN_FLAG_EXTERN
+    jne cg_gp_decl_let_extern
+    mov rdi, [GP_NODE]
+    call cg_emit_global_let
+    jmp cg_gp_decl_next
+cg_gp_decl_let_extern:
+    lea rdi, [rel cg_extern_prefix]
+    lea rsi, [rel cg_extern_prefix_end]
+    call out_static
+    mov rdi, [GP_NODE]
+    call cg_node_name
+    mov rdi, rax
+    mov rsi, rdx
+    call cg_emit_sym
+    call cg_emit_nl
+cg_gp_decl_next:
+    mov rdi, [GP_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [GP_CUR], rcx
+    jmp cg_gp_decl_loop
+cg_gp_decl_done:
+    // 第三遍：输出函数
+    mov rdi, [GP_ROOT]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [GP_CUR], rcx
+cg_gp_func_loop:
+    mov rcx, [GP_CUR]
+    test rcx, rcx
+    je cg_gp_func_done
+    mov rdi, rcx
+    mov [GP_NODE], rcx
+    call ast_ptr
+    mov rbx, rax
+    cmp qword [rbx + AN_KIND], AN_FUNC
+    jne cg_gp_func_next
+    mov rcx, [rbx + AN_DECL_FLAGS]
+    test rcx, AN_FLAG_EXTERN
+    jne cg_gp_func_next
+    mov rdi, [GP_NODE]
+    call cg_emit_function
+cg_gp_func_next:
+    mov rdi, [GP_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [GP_CUR], rcx
+    jmp cg_gp_func_loop
+cg_gp_func_done:
+    call cg_emit_panic_data
+    // 追加字符串数据区
+    mov rdi, CG_DATA_BUF
+    mov rsi, [CG_DATA_BUF + RB_PTR]
+    mov rdx, [CG_DATA_BUF + RB_LEN]
+    // 转成 out_append(ptr,len)
+    mov rcx, rdx
+    mov rdi, rsi
+    mov rsi, rcx
+    call out_append
+    xor eax, eax
+    add rsp, 0x50
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_emit_global_let: // rdi=AN_LET 节点
+{
+    alias GL_NODE = rsp
+    alias GL_TYPE = rsp + 0x8
+    alias GL_SIZE = rsp + 0x10
+    alias GL_ALIGN = rsp + 0x18
+    alias GL_INIT = rsp + 0x20
+    alias GL_VAL = rsp + 0x28
+    alias GL_OK = rsp + 0x30
+    sub rsp, 0x38
+    mov [GL_NODE], rdi
+    call cg_find_type_child
+    mov [GL_TYPE], rax
+    mov rdi, rax
+    call cg_type_size
+    mov [GL_SIZE], rax
+    mov [GL_ALIGN], rdx
+    cmp qword [GL_ALIGN], 0
+    jne cg_gl_align_ok
+    mov qword [GL_ALIGN], 1
+cg_gl_align_ok:
+    lea rdi, [rel cg_align_dot]
+    lea rsi, [rel cg_align_dot_end]
+    call out_static
+    mov rdi, [GL_ALIGN]
+    call out_dec
+    call cg_emit_nl
+    mov rdi, [GL_NODE]
+    call cg_node_name
+    mov rdi, rax
+    mov rsi, rdx
+    call cg_emit_sym
+    lea rdi, [rel cg_colon_nl]
+    lea rsi, [rel cg_colon_nl_end]
+    call out_static
+    cmp qword [GL_SIZE], 0
+    je cg_gl_done
+    mov rdi, [GL_NODE]
+    call cg_find_init_expr
+    mov [GL_INIT], rax
+    test rax, rax
+    je cg_gl_res
+    mov rdi, rax
+    call cg_const_eval
+    mov [GL_VAL], rax
+    mov [GL_OK], rdx
+    cmp qword [GL_OK], 0
+    je cg_gl_res
+    cmp qword [GL_SIZE], 16
+    ja cg_gl_res
+    mov rdi, [GL_VAL]
+    mov rsi, [GL_SIZE]
+    call cg_emit_global_value
+    jmp cg_gl_done
+cg_gl_res:
+    lea rdi, [rel cg_u8_res]
+    lea rsi, [rel cg_u8_res_end]
+    call out_static
+    mov rdi, [GL_SIZE]
+    call out_dec
+    lea rdi, [rel cg_res_close]
+    lea rsi, [rel cg_res_close_end]
+    call out_static
+cg_gl_done:
+    add rsp, 0x38
+    ret
+}
+
+cg_emit_global_value: // rdi=值, rsi=字节数
+{
+    alias GV_VAL = rsp
+    alias GV_SIZE = rsp + 0x8
+    alias GV_I = rsp + 0x10
+    alias GV_BYTE = rsp + 0x18
+    push rbx
+    sub rsp, 0x20
+    mov [GV_VAL], rdi
+    mov [GV_SIZE], rsi
+    lea rdi, [rel cg_u8_prefix]
+    lea rsi, [rel cg_u8_prefix_end]
+    call out_static
+    mov qword [GV_I], 0
+cg_gv_loop:
+    mov rax, [GV_I]
+    cmp rax, [GV_SIZE]
+    jae cg_gv_done
+    test rax, rax
+    je cg_gv_byte
+    lea rdi, [rel cg_data_comma]
+    lea rsi, [rel cg_data_comma_end]
+    call out_static
+cg_gv_byte:
+    mov rax, [GV_I]
+    cmp rax, 8
+    jae cg_gv_zero
+    shl rax, 3
+    mov rcx, rax
+    mov rax, [GV_VAL]
+    shr rax, cl
+    and eax, 0xff
+    jmp cg_gv_emit
+cg_gv_zero:
+    xor eax, eax
+cg_gv_emit:
+    mov rdi, rax
+    call out_dec
+    inc qword [GV_I]
+    jmp cg_gv_loop
+cg_gv_done:
+    call cg_emit_nl
+    add rsp, 0x20
+    pop rbx
+    ret
+}
+
+cg_const_eval: // rdi=表达式节点 -> rax=值, rdx=ok(1/0)
+{
+    alias CE_NODE = rsp
+    alias CE_PTR = rsp + 0x8
+    alias CE_LEN = rsp + 0x10
+    alias CE_TOK = rsp + 0x18
+    alias CE_A = rsp + 0x20
+    alias CE_B = rsp + 0x28
+    alias CE_OP = rsp + 0x30
+    alias CE_CUR = rsp + 0x38
+    push rbx
+    sub rsp, 0x40
+    mov [CE_NODE], rdi
+    call ast_ptr
+    mov rcx, [rax + AN_KIND]
+    cmp rcx, AN_EXPR_LITERAL
+    je cg_ce_lit
+    cmp rcx, AN_EXPR_PAREN
+    je cg_ce_paren
+    cmp rcx, AN_EXPR_OP
+    je cg_ce_op
+    jmp cg_ce_fail
+cg_ce_lit:
+    mov rdi, [CE_NODE]
+    call cg_node_name
+    mov [CE_PTR], rax
+    mov [CE_LEN], rdx
+    mov [CE_TOK], rcx
+    mov rdi, rcx
+    call tok1_ptr
+    mov rbx, rax
+    cmp qword [rbx + TK_KIND], TK_IDENT
+    je cg_ce_ident_lit
+    mov rax, [rbx + TK_SUB]
+    cmp rax, SU_LIT_CHAR
+    je cg_ce_char
+    cmp rax, SU_LIT_STRING
+    je cg_ce_fail
+    cmp rax, SU_LIT_RAWSTRING
+    je cg_ce_fail
+    mov rdi, [CE_PTR]
+    mov rsi, [CE_LEN]
+    call cg_parse_int
+    mov rdx, 1
+    jmp cg_ce_ret
+cg_ce_ident_lit:
+    mov rax, [CE_LEN]
+    cmp rax, 4
+    je cg_ce_true
+    cmp rax, 5
+    je cg_ce_false
+    cmp rax, 7
+    je cg_ce_nullptr
+    cmp rax, 8
+    je cg_ce_nullchar
+    jmp cg_ce_fail
+cg_ce_true:
+    mov rax, [CE_PTR]
+    cmp byte [rax], 0x74
+    jne cg_ce_fail
+    mov eax, 1
+    mov rdx, 1
+    jmp cg_ce_ret
+cg_ce_false:
+    xor eax, eax
+    mov rdx, 1
+    jmp cg_ce_ret
+cg_ce_nullptr:
+    xor eax, eax
+    mov rdx, 1
+    jmp cg_ce_ret
+cg_ce_nullchar:
+    mov rax, 0xffffffff
+    mov rdx, 1
+    jmp cg_ce_ret
+cg_ce_char:
+    mov rdi, [CE_PTR]
+    mov rsi, [CE_LEN]
+    call cg_decode_char
+    mov rdx, 1
+    jmp cg_ce_ret
+cg_ce_paren:
+    mov rdi, [CE_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [CE_CUR], rcx
+cg_ce_paren_loop:
+    mov rcx, [CE_CUR]
+    test rcx, rcx
+    je cg_ce_fail
+    mov rdi, rcx
+    call ast_ptr
+    mov rbx, rax
+    mov rdi, [rbx + AN_KIND]
+    call cg_is_type_kind
+    test eax, eax
+    je cg_ce_paren_go
+    mov rcx, [rbx + AN_NEXT]
+    mov [CE_CUR], rcx
+    jmp cg_ce_paren_loop
+cg_ce_paren_go:
+    mov rdi, [CE_CUR]
+    call cg_const_eval
+    jmp cg_ce_ret
+cg_ce_op:
+    mov rdi, [CE_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_OP_ID]
+    mov [CE_OP], rcx
+    cmp rcx, OP_CAST
+    je cg_ce_cast
+    cmp rcx, OP_SIZEOF
+    je cg_ce_sizeof
+    mov rdi, [CE_NODE]
+    xor esi, esi
+    call cg_expr_operand
+    test rax, rax
+    je cg_ce_fail
+    mov rdi, rax
+    call cg_const_eval
+    test rdx, rdx
+    je cg_ce_fail
+    mov [CE_A], rax
+    mov rcx, [CE_OP]
+    cmp rcx, OP_NEG
+    je cg_ce_neg
+    cmp rcx, OP_POS
+    je cg_ce_pos
+    cmp rcx, OP_BNOT
+    je cg_ce_bnot
+    cmp rcx, OP_LNOT
+    je cg_ce_lnot
+    mov rdi, [CE_NODE]
+    mov esi, 1
+    call cg_expr_operand
+    test rax, rax
+    je cg_ce_fail
+    mov rdi, rax
+    call cg_const_eval
+    test rdx, rdx
+    je cg_ce_fail
+    mov [CE_B], rax
+    mov rcx, [CE_OP]
+    cmp rcx, OP_ADD
+    je cg_ce_add
+    cmp rcx, OP_SUB
+    je cg_ce_sub
+    cmp rcx, OP_MUL
+    je cg_ce_mul
+    cmp rcx, OP_DIV
+    je cg_ce_div
+    cmp rcx, OP_MOD
+    je cg_ce_mod
+    cmp rcx, OP_BAND
+    je cg_ce_band
+    cmp rcx, OP_BOR
+    je cg_ce_bor
+    cmp rcx, OP_BXOR
+    je cg_ce_bxor
+    cmp rcx, OP_SHL
+    je cg_ce_shl
+    cmp rcx, OP_SHR
+    je cg_ce_shr
+    cmp rcx, OP_EQ
+    je cg_ce_eq
+    cmp rcx, OP_NE
+    je cg_ce_ne
+    cmp rcx, OP_LT
+    je cg_ce_lt
+    cmp rcx, OP_GT
+    je cg_ce_gt
+    cmp rcx, OP_LE
+    je cg_ce_le
+    cmp rcx, OP_GE
+    je cg_ce_ge
+    cmp rcx, OP_LAND
+    je cg_ce_land
+    cmp rcx, OP_LOR
+    je cg_ce_lor
+    jmp cg_ce_fail
+cg_ce_neg:
+    mov rax, [CE_A]
+    neg rax
+    jmp cg_ce_ok
+cg_ce_pos:
+    mov rax, [CE_A]
+    jmp cg_ce_ok
+cg_ce_bnot:
+    mov rax, [CE_A]
+    not rax
+    jmp cg_ce_ok
+cg_ce_lnot:
+    cmp qword [CE_A], 0
+    jne cg_ce_lnot_zero
+    mov eax, 1
+    jmp cg_ce_ok
+cg_ce_lnot_zero:
+    xor eax, eax
+    jmp cg_ce_ok
+cg_ce_add:
+    mov rax, [CE_A]
+    add rax, [CE_B]
+    jmp cg_ce_ok
+cg_ce_sub:
+    mov rax, [CE_A]
+    sub rax, [CE_B]
+    jmp cg_ce_ok
+cg_ce_mul:
+    mov rax, [CE_A]
+    imul rax, [CE_B]
+    jmp cg_ce_ok
+cg_ce_div:
+    mov rax, [CE_A]
+    mov rcx, [CE_B]
+    test rcx, rcx
+    je cg_ce_fail
+    mov rdx, rax
+    sar rdx, 63
+    idiv rcx
+    jmp cg_ce_ok
+cg_ce_mod:
+    mov rax, [CE_A]
+    mov rcx, [CE_B]
+    test rcx, rcx
+    je cg_ce_fail
+    mov rdx, rax
+    sar rdx, 63
+    idiv rcx
+    mov rax, rdx
+    jmp cg_ce_ok
+cg_ce_band:
+    mov rax, [CE_A]
+    and rax, [CE_B]
+    jmp cg_ce_ok
+cg_ce_bor:
+    mov rax, [CE_A]
+    or rax, [CE_B]
+    jmp cg_ce_ok
+cg_ce_bxor:
+    mov rax, [CE_A]
+    xor rax, [CE_B]
+    jmp cg_ce_ok
+cg_ce_shl:
+    mov rax, [CE_A]
+    mov rcx, [CE_B]
+    shl rax, cl
+    jmp cg_ce_ok
+cg_ce_shr:
+    mov rax, [CE_A]
+    mov rcx, [CE_B]
+    sar rax, cl
+    jmp cg_ce_ok
+cg_ce_eq:
+    mov rax, [CE_A]
+    cmp rax, [CE_B]
+    jne cg_ce_eq_zero
+    mov eax, 1
+    jmp cg_ce_ok
+cg_ce_eq_zero:
+    xor eax, eax
+    jmp cg_ce_ok
+cg_ce_ne:
+    mov rax, [CE_A]
+    cmp rax, [CE_B]
+    je cg_ce_ne_zero
+    mov eax, 1
+    jmp cg_ce_ok
+cg_ce_ne_zero:
+    xor eax, eax
+    jmp cg_ce_ok
+cg_ce_lt:
+    mov rax, [CE_A]
+    cmp rax, [CE_B]
+    jge cg_ce_lt_zero
+    mov eax, 1
+    jmp cg_ce_ok
+cg_ce_lt_zero:
+    xor eax, eax
+    jmp cg_ce_ok
+cg_ce_gt:
+    mov rax, [CE_A]
+    cmp rax, [CE_B]
+    jle cg_ce_gt_zero
+    mov eax, 1
+    jmp cg_ce_ok
+cg_ce_gt_zero:
+    xor eax, eax
+    jmp cg_ce_ok
+cg_ce_le:
+    mov rax, [CE_A]
+    cmp rax, [CE_B]
+    jg cg_ce_le_zero
+    mov eax, 1
+    jmp cg_ce_ok
+cg_ce_le_zero:
+    xor eax, eax
+    jmp cg_ce_ok
+cg_ce_ge:
+    mov rax, [CE_A]
+    cmp rax, [CE_B]
+    jl cg_ce_ge_zero
+    mov eax, 1
+    jmp cg_ce_ok
+cg_ce_ge_zero:
+    xor eax, eax
+    jmp cg_ce_ok
+cg_ce_land:
+    mov rax, [CE_A]
+    mov rcx, [CE_B]
+    cmp rax, 0
+    je cg_ce_land_zero
+    cmp rcx, 0
+    je cg_ce_land_zero
+    mov eax, 1
+    jmp cg_ce_ok
+cg_ce_land_zero:
+    xor eax, eax
+    jmp cg_ce_ok
+cg_ce_lor:
+    mov rax, [CE_A]
+    mov rcx, [CE_B]
+    or rax, rcx
+    jne cg_ce_lor_one
+    xor eax, eax
+    jmp cg_ce_ok
+cg_ce_lor_one:
+    mov eax, 1
+    jmp cg_ce_ok
+cg_ce_cast:
+    mov rdi, [CE_NODE]
+    xor esi, esi
+    call cg_expr_operand
+    test rax, rax
+    je cg_ce_fail
+    mov rdi, rax
+    call cg_const_eval
+    jmp cg_ce_ret
+cg_ce_sizeof:
+    jmp cg_ce_fail
+cg_ce_ok:
+    mov rdx, 1
+    jmp cg_ce_ret
+cg_ce_fail:
+    xor eax, eax
+    xor edx, edx
+cg_ce_ret:
+    add rsp, 0x40
+    pop rbx
+    ret
+}
+
+cg_data_append: // rdi=ptr, rsi=len
+    mov rdx, rsi
+    mov rsi, rdi
+    mov rdi, CG_DATA_BUF
+    jmp std.buf.append
+
+cg_data_static: // rdi=start label, rsi=end label
+    sub rsi, rdi
+    jmp cg_data_append
+
+cg_data_dec: // rdi=无符号值
+{
+    alias DD_VAL = rsp + 0x20
+    sub rsp, 0x28
+    mov [DD_VAL], rdi
+    mov rdi, [DD_VAL]
+    mov rsi, rsp
+    mov edx, 0x20
+    call std.core.parse.u64_to_dec
+    test rax, rax
+    js cg_dd_done
+    mov rdi, rsp
+    mov rsi, rax
+    call cg_data_append
+cg_dd_done:
+    add rsp, 0x28
+    ret
+}
+
+cg_parse_int: // rdi=ptr, rsi=len -> rax=值
+{
+    alias PI_PTR = rsp
+    alias PI_LEN = rsp + 0x8
+    alias PI_BASE = rsp + 0x10
+    alias PI_VAL = rsp + 0x18
+    alias PI_CH = rsp + 0x20
+    sub rsp, 0x28
+    mov [PI_PTR], rdi
+    mov [PI_LEN], rsi
+    mov qword [PI_BASE], 10
+    cmp rsi, 2
+    jb cg_pi_loop
+    cmp byte [rdi], 0x30
+    jne cg_pi_loop
+    movzx eax, byte [rdi + 1]
+    or eax, 0x20
+    cmp eax, 0x78
+    je cg_pi_hex
+    cmp eax, 0x62
+    je cg_pi_bin
+    cmp eax, 0x6f
+    je cg_pi_oct
+    jmp cg_pi_loop
+cg_pi_hex:
+    mov qword [PI_BASE], 16
+    jmp cg_pi_prefix
+cg_pi_bin:
+    mov qword [PI_BASE], 2
+    jmp cg_pi_prefix
+cg_pi_oct:
+    mov qword [PI_BASE], 8
+cg_pi_prefix:
+    add qword [PI_PTR], 2
+    sub qword [PI_LEN], 2
+cg_pi_loop:
+    mov qword [PI_VAL], 0
+cg_pi_digit_loop:
+    cmp qword [PI_LEN], 0
+    je cg_pi_done
+    mov rax, [PI_PTR]
+    movzx eax, byte [rax]
+    mov [PI_CH], rax
+    mov ecx, eax
+    sub ecx, 0x30
+    cmp ecx, 9
+    jbe cg_pi_got_digit
+    or eax, 0x20
+    sub eax, 0x61
+    cmp eax, 5
+    ja cg_pi_done
+    lea ecx, [rax + 10]
+cg_pi_got_digit:
+    cmp rcx, [PI_BASE]
+    jae cg_pi_done
+    mov rax, [PI_VAL]
+    imul rax, [PI_BASE]
+    add rax, rcx
+    mov [PI_VAL], rax
+    inc qword [PI_PTR]
+    dec qword [PI_LEN]
+    jmp cg_pi_digit_loop
+cg_pi_done:
+    mov rax, [PI_VAL]
+    add rsp, 0x28
+    ret
+}
+
+cg_decode_char: // rdi=token ptr, rsi=token len -> rax=码点值
+{
+    alias DC_PTR = rsp
+    alias DC_END = rsp + 0x8
+    alias DC_CH = rsp + 0x10
+    sub rsp, 0x18
+    add rdi, 1
+    lea rax, [rdi + rsi]
+    sub rax, 2
+    mov [DC_PTR], rdi
+    mov [DC_END], rax
+    movzx eax, byte [rdi]
+    cmp eax, 0x5c
+    jne cg_dc_plain
+    inc qword [DC_PTR]
+    mov rax, [DC_PTR]
+    cmp rax, [DC_END]
+    jae cg_dc_zero
+    movzx eax, byte [rax]
+    cmp eax, 0x6e
+    je cg_dc_nl
+    cmp eax, 0x72
+    je cg_dc_cr
+    cmp eax, 0x74
+    je cg_dc_tab
+    cmp eax, 0x30
+    je cg_dc_zero
+    cmp eax, 0x78
+    je cg_dc_hex
+    jmp cg_dc_done
+cg_dc_nl:
+    mov eax, 10
+    jmp cg_dc_done
+cg_dc_cr:
+    mov eax, 13
+    jmp cg_dc_done
+cg_dc_tab:
+    mov eax, 9
+    jmp cg_dc_done
+cg_dc_zero:
+    xor eax, eax
+    jmp cg_dc_done
+cg_dc_hex:
+    inc qword [DC_PTR]
+    mov qword [DC_CH], 0
+    mov rax, [DC_PTR]
+    movzx eax, byte [rax]
+    call cg_hex_digit
+    shl rax, 4
+    mov [DC_CH], rax
+    inc qword [DC_PTR]
+    mov rax, [DC_PTR]
+    movzx eax, byte [rax]
+    call cg_hex_digit
+    or rax, [DC_CH]
+    jmp cg_dc_done
+cg_dc_plain:
+    movzx eax, byte [rdi]
+cg_dc_done:
+    add rsp, 0x18
+    ret
+}
+
+cg_hex_digit: // rdi=字符 ASCII -> rax=值
+    mov eax, edi
+    sub eax, 0x30
+    cmp eax, 9
+    jbe cg_hd_done
+    mov eax, edi
+    or eax, 0x20
+    sub eax, 0x61
+    add eax, 10
+cg_hd_done:
+    ret
+
+cg_emit_literal: // rdi=字面量表达式节点 -> rax=槽偏移
+{
+    alias EL_NODE = rsp
+    alias EL_PTR = rsp + 0x8
+    alias EL_LEN = rsp + 0x10
+    alias EL_TOK = rsp + 0x18
+    alias EL_SLOT = rsp + 0x20
+    alias EL_VAL = rsp + 0x28
+    alias EL_SUB = rsp + 0x30
+    alias EL_SEQ = rsp + 0x38
+    push rbx
+    sub rsp, 0x40
+    mov [EL_NODE], rdi
+    call cg_node_name
+    mov [EL_PTR], rax
+    mov [EL_LEN], rdx
+    mov [EL_TOK], rcx
+    mov rdi, rcx
+    call tok1_ptr
+    mov rbx, rax
+    mov rax, [rbx + TK_KIND]
+    cmp rax, TK_IDENT
+    je cg_el_ident_lit
+    mov rax, [rbx + TK_SUB]
+    mov [EL_SUB], rax
+    cmp rax, SU_LIT_STRING
+    je cg_el_string
+    cmp rax, SU_LIT_RAWSTRING
+    je cg_el_string
+    cmp rax, SU_LIT_CHAR
+    je cg_el_char
+    // 整数
+    mov rdi, [EL_PTR]
+    mov rsi, [EL_LEN]
+    call cg_parse_int
+    mov [EL_VAL], rax
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [EL_SLOT], rax
+    mov rdi, 0
+    mov rsi, [EL_VAL]
+    call cg_emit_mov_reg_imm
+    mov rdi, 0
+    mov rsi, [EL_SLOT]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [EL_SLOT]
+    jmp cg_lit_done
+cg_el_ident_lit:
+    // true/false/nullptr/nullchar
+    mov rax, [EL_LEN]
+    cmp rax, 4
+    je cg_el_true_false
+    cmp rax, 5
+    je cg_el_true_false
+    cmp rax, 7
+    je cg_el_nullptr
+    cmp rax, 8
+    je cg_el_nullchar
+    jmp cg_el_bool_zero
+cg_el_true_false:
+    mov rax, [EL_PTR]
+    movzx eax, byte [rax]
+    cmp eax, 0x74
+    je cg_el_bool_one
+cg_el_bool_zero:
+    xor eax, eax
+    mov [EL_VAL], rax
+    mov rdi, 1
+    call cg_slot_alloc
+    mov [EL_SLOT], rax
+    xor edi, edi
+    xor esi, esi
+    call cg_emit_mov_reg_imm
+    mov rdi, 0
+    mov rsi, [EL_SLOT]
+    mov rdx, 1
+    call cg_emit_store_reg_off
+    mov rax, [EL_SLOT]
+    jmp cg_lit_done
+cg_el_bool_one:
+    mov qword [EL_VAL], 1
+    mov rdi, 1
+    call cg_slot_alloc
+    mov [EL_SLOT], rax
+    mov rdi, 0
+    mov rsi, 1
+    call cg_emit_mov_reg_imm
+    mov rdi, 0
+    mov rsi, [EL_SLOT]
+    mov rdx, 1
+    call cg_emit_store_reg_off
+    mov rax, [EL_SLOT]
+    jmp cg_lit_done
+cg_el_nullptr:
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [EL_SLOT], rax
+    xor edi, edi
+    xor esi, esi
+    call cg_emit_mov_reg_imm
+    mov rdi, 0
+    mov rsi, [EL_SLOT]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [EL_SLOT]
+    jmp cg_lit_done
+cg_el_nullchar:
+    mov rdi, 4
+    call cg_slot_alloc
+    mov [EL_SLOT], rax
+    mov rdi, 0
+    mov rsi, 0xffffffff
+    call cg_emit_mov_reg_imm
+    mov rdi, 0
+    mov rsi, [EL_SLOT]
+    mov rdx, 4
+    call cg_emit_store_reg_off
+    mov rax, [EL_SLOT]
+    jmp cg_lit_done
+cg_el_char:
+    mov rdi, [EL_PTR]
+    mov rsi, [EL_LEN]
+    call cg_decode_char
+    mov [EL_VAL], rax
+    mov rdi, 4
+    call cg_slot_alloc
+    mov [EL_SLOT], rax
+    mov rdi, 0
+    mov rsi, [EL_VAL]
+    call cg_emit_mov_reg_imm
+    mov rdi, 0
+    mov rsi, [EL_SLOT]
+    mov rdx, 4
+    call cg_emit_store_reg_off
+    mov rax, [EL_SLOT]
+    jmp cg_lit_done
+cg_el_string:
+    mov rdi, [EL_PTR]
+    mov rsi, [EL_LEN]
+    mov rdx, [EL_SUB]
+    call cg_emit_string_lit
+    mov [EL_VAL], rax
+    mov [EL_SEQ], rdx
+    mov rdi, 16
+    call cg_slot_alloc
+    mov [EL_SLOT], rax
+    mov rdi, 0
+    mov rsi, [EL_VAL]
+    call cg_emit_mov_reg_imm
+    mov rdi, 0
+    mov rsi, [EL_SLOT]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rdi, 0
+    mov rsi, [EL_SEQ]
+    call cg_emit_lea_reg_strlabel
+    mov rdi, 0
+    mov rsi, [EL_SLOT]
+    sub rsi, 8
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rax, [EL_SLOT]
+cg_lit_done:
+    add rsp, 0x40
+    pop rbx
+    ret
+}
+
+cg_emit_string_lit: // rdi=token ptr, rsi=len, rdx=sub -> rax=字节数, rdx=字符串编号
+{
+    alias SL_PTR = rsp
+    alias SL_END = rsp + 0x8
+    alias SL_SUB = rsp + 0x10
+    alias SL_SEQ = rsp + 0x18
+    alias SL_COUNT = rsp + 0x20
+    alias SL_FIRST = rsp + 0x28
+    alias SL_CUR = rsp + 0x30
+    alias SL_BYTE = rsp + 0x38
+    push rbx
+    push r12
+    sub rsp, 0x40
+    mov [SL_PTR], rdi
+    add rdi, rsi
+    mov [SL_END], rdi
+    mov [SL_SUB], rdx
+    mov rax, [CG_STR_SEQ]
+    mov [SL_SEQ], rax
+    inc qword [CG_STR_SEQ]
+    cmp rdx, SU_LIT_RAWSTRING
+    je cg_sl_raw_setup
+    // 普通字符串：去掉首尾引号
+    mov rax, [SL_PTR]
+    inc rax
+    mov [SL_CUR], rax
+    mov rax, [SL_END]
+    dec rax
+    mov [SL_END], rax
+    jmp cg_sl_data_head
+cg_sl_raw_setup:
+    mov rax, [SL_PTR]
+    xor ecx, ecx
+cg_sl_raw_hash:
+    cmp byte [rax], 0x23
+    jne cg_sl_raw_hash_done
+    inc rax
+    inc rcx
+    jmp cg_sl_raw_hash
+cg_sl_raw_hash_done:
+    inc rax
+    mov [SL_CUR], rax
+    mov rax, [SL_END]
+    sub rax, rcx
+    dec rax
+    mov [SL_END], rax
+cg_sl_data_head:
+    lea rdi, [rel cg_data_Lstr]
+    lea rsi, [rel cg_data_Lstr_end]
+    call cg_data_static
+    mov rdi, [SL_SEQ]
+    call cg_data_dec
+    lea rdi, [rel cg_data_colon_u8]
+    lea rsi, [rel cg_data_colon_u8_end]
+    call cg_data_static
+    mov qword [SL_COUNT], 0
+    mov qword [SL_FIRST], 1
+cg_sl_loop:
+    mov rax, [SL_CUR]
+    cmp rax, [SL_END]
+    jae cg_sl_finish
+    movzx eax, byte [rax]
+    cmp eax, 0x5c
+    jne cg_sl_plain_byte
+    cmp qword [SL_SUB], SU_LIT_RAWSTRING
+    je cg_sl_plain_byte
+    // 处理转义（普通字符串）
+    inc qword [SL_CUR]
+    mov rax, [SL_CUR]
+    cmp rax, [SL_END]
+    jae cg_sl_finish
+    movzx eax, byte [rax]
+    cmp eax, 0x6e
+    je cg_sl_esc_nl
+    cmp eax, 0x72
+    je cg_sl_esc_cr
+    cmp eax, 0x74
+    je cg_sl_esc_tab
+    cmp eax, 0x30
+    je cg_sl_esc_zero
+    cmp eax, 0x78
+    je cg_sl_esc_hex
+    jmp cg_sl_have_byte
+cg_sl_esc_nl:
+    mov eax, 10
+    jmp cg_sl_have_byte
+cg_sl_esc_cr:
+    mov eax, 13
+    jmp cg_sl_have_byte
+cg_sl_esc_tab:
+    mov eax, 9
+    jmp cg_sl_have_byte
+cg_sl_esc_zero:
+    xor eax, eax
+    jmp cg_sl_have_byte
+cg_sl_esc_hex:
+    inc qword [SL_CUR]
+    mov rax, [SL_CUR]
+    movzx eax, byte [rax]
+    call cg_hex_digit
+    shl rax, 4
+    mov r12, rax
+    inc qword [SL_CUR]
+    mov rax, [SL_CUR]
+    movzx eax, byte [rax]
+    call cg_hex_digit
+    or rax, r12
+    jmp cg_sl_have_byte
+cg_sl_plain_byte:
+cg_sl_have_byte:
+    mov [SL_BYTE], rax
+    cmp qword [SL_FIRST], 0
+    je cg_sl_sep
+    mov qword [SL_FIRST], 0
+    jmp cg_sl_emit_byte
+cg_sl_sep:
+    lea rdi, [rel cg_data_comma]
+    lea rsi, [rel cg_data_comma_end]
+    call cg_data_static
+cg_sl_emit_byte:
+    mov rdi, [SL_BYTE]
+    call cg_data_dec
+    inc qword [SL_COUNT]
+    inc qword [SL_CUR]
+    jmp cg_sl_loop
+cg_sl_finish:
+    cmp qword [SL_COUNT], 0
+    jne cg_sl_nonempty
+    lea rdi, [rel cg_data_res0]
+    lea rsi, [rel cg_data_res0_end]
+    call cg_data_static
+    jmp cg_sl_nl
+cg_sl_nonempty:
+    lea rdi, [rel cg_data_nl]
+    lea rsi, [rel cg_data_nl_end]
+    call cg_data_static
+cg_sl_nl:
+    mov rax, [SL_COUNT]
+    mov rdx, [SL_SEQ]
+    add rsp, 0x40
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_data_Lstr:
+    .str "Lstr"
+cg_data_Lstr_end:
+cg_data_colon_u8:
+    .str ":\n    .u8 "
+cg_data_colon_u8_end:
+cg_data_comma:
+    .str ", "
+cg_data_comma_end:
+cg_data_res0:
+    .str "    .u8 res(0)\n"
+cg_data_res0_end:
+cg_data_nl:
+    .str "\n"
+cg_data_nl_end:
+
+cg_emit_panic_data:
+    lea rdi, [rel cg_panic_data]
+    lea rsi, [rel cg_panic_data_end]
+    jmp cg_data_static
+
+cg_panic_extern:
+    .str "    .extern ranlang.panic\n"
+cg_panic_extern_end:
+cg_panic_data:
+    .str "Lstr0:\n    .u8 97, 114, 114, 97, 121, 32, 105, 110, 100, 101, 120, 32, 111, 117, 116, 32, 111, 102, 32, 114, 97, 110, 103, 101, 10\n"
+cg_panic_data_end:

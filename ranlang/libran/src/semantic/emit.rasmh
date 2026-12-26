@@ -1,0 +1,958 @@
+sem_copy_decl_attrs: // rdi=rst 节点索引, rsi=ast 节点索引
+{
+    alias SCD_RST = rsp
+    alias SCD_AST = rsp + 0x8
+    alias SCD_TEXT_PTR = rsp + 0x10
+    alias SCD_TEXT_LEN = rsp + 0x18
+    push rbx
+    push r12
+    sub rsp, 0x20
+    mov [SCD_RST], rdi
+    mov [SCD_AST], rsi
+    call ast_ptr
+    mov rbx, [rax + AN_TOKIDX]
+    mov r12, [rax + AN_DECL_FLAGS]
+    mov rcx, [rax + AN_TEXT_PTR]
+    mov [SCD_TEXT_PTR], rcx
+    mov rcx, [rax + AN_TEXT_LEN]
+    mov [SCD_TEXT_LEN], rcx
+    mov rdi, [SCD_AST]
+    call ast_ptr
+    mov [rax + AN_TOKIDX], rbx
+    mov [rax + AN_DECL_FLAGS], r12
+    mov rcx, [SCD_TEXT_PTR]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [SCD_TEXT_LEN]
+    mov [rax + AN_TEXT_LEN], rcx
+    add rsp, 0x20
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_process_block_contents: // rdi=RST 块节点, rsi=AST 父节点, rdx=模式, rcx=期望类型 -> rax=块类型, rdx=末尾表达式 AST 节点或 0
+{
+    alias SBC_RST = rsp
+    alias SBC_PARENT = rsp + 0x8
+    alias SBC_MODE = rsp + 0x10
+    alias SBC_EXPECT = rsp + 0x18
+    alias SBC_TRAILING = rsp + 0x20
+    alias SBC_TYPE = rsp + 0x28
+    alias SBC_TMP = rsp + 0x30
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x38
+    mov [SBC_RST], rdi
+    mov [SBC_PARENT], rsi
+    mov [SBC_MODE], rdx
+    mov [SBC_EXPECT], rcx
+    mov qword [SBC_TRAILING], 0
+    mov qword [SBC_TYPE], 0
+    call ast_ptr
+    mov r13, [rax + AN_FIRST]
+sbc_loop:
+    test r13, r13
+    je sbc_done
+    mov rdi, r13
+    call ast_ptr
+    mov r14, rax
+    mov rax, [r14 + AN_KIND]
+    cmp rax, AN_FUNC
+    je sbc_func
+    cmp rax, AN_TYPEALIAS
+    je sbc_typealias
+    cmp rax, AN_LET
+    je sbc_let
+    cmp rax, AN_STATEMENT
+    je sbc_statement
+    cmp rax, AN_FOR
+    je sbc_for
+    cmp rax, AN_WHILE
+    je sbc_while
+    cmp rax, AN_BREAK
+    je sbc_break
+    cmp rax, AN_CONTINUE
+    je sbc_continue
+    cmp rax, AN_RETURN
+    je sbc_return_stmt
+    // 直接子表达式作为块末尾表达式
+    mov rdi, r13
+    mov rsi, [SBC_EXPECT]
+    call sem_emit_expr
+    mov r12, rax
+    mov r15, rdx
+    mov rdi, [SBC_PARENT]
+    mov rsi, r12
+    call ast_append_child
+    mov [SBC_TRAILING], r12
+    mov [SBC_TYPE], r15
+    jmp sbc_next
+sbc_func:
+    mov rdi, r13
+    mov rsi, [SBC_PARENT]
+    mov rdx, [SBC_MODE]
+    call sem_emit_func
+    jmp sbc_next
+sbc_typealias:
+    mov rdi, r13
+    mov rsi, [SBC_PARENT]
+    mov rdx, [SBC_MODE]
+    call sem_emit_typealias
+    jmp sbc_next
+sbc_let:
+    mov rdi, r13
+    mov rsi, [SBC_PARENT]
+    mov rdx, [SBC_MODE]
+    call sem_emit_let
+    jmp sbc_next
+sbc_statement:
+    mov rdi, AN_STATEMENT
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [SBC_PARENT]
+    mov rsi, r12
+    call ast_append_child
+    mov rbx, [r14 + AN_FIRST]
+    test rbx, rbx
+    je sbc_next
+    mov rdi, rbx
+    xor esi, esi
+    call sem_emit_expr
+    mov r15, rax
+    mov [SBC_TMP], rdx
+    mov rdi, r12
+    mov rsi, r15
+    call ast_append_child
+    mov rdi, r15
+    mov rsi, [SBC_TMP]
+    call sem_expr_finalize_if_flex
+    jmp sbc_next
+sbc_for:
+    mov rdi, r13
+    mov rsi, [SBC_PARENT]
+    call sem_emit_for_stmt
+    jmp sbc_next
+sbc_while:
+    mov rdi, r13
+    mov rsi, [SBC_PARENT]
+    call sem_emit_while_stmt
+    jmp sbc_next
+sbc_break:
+    mov rdi, r13
+    mov rsi, [SBC_PARENT]
+    mov edx, AN_BREAK
+    call sem_emit_loop_ctl_stmt
+    jmp sbc_next
+sbc_continue:
+    mov rdi, r13
+    mov rsi, [SBC_PARENT]
+    mov edx, AN_CONTINUE
+    call sem_emit_loop_ctl_stmt
+    jmp sbc_next
+sbc_return_stmt:
+    mov rdi, r13
+    mov rsi, [SBC_PARENT]
+    call sem_emit_return_stmt
+    jmp sbc_next
+sbc_next:
+    mov rdi, r13
+    call ast_ptr
+    mov r13, [rax + AN_NEXT]
+    jmp sbc_loop
+sbc_done:
+    cmp qword [SBC_TRAILING], 0
+    jne sbc_return
+    call sem_type_unit_new
+    mov [SBC_TYPE], rax
+sbc_return:
+    mov rax, [SBC_TYPE]
+    mov rdx, [SBC_TRAILING]
+    add rsp, 0x38
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_return_stmt: // rdi=RST return 节点, rsi=AST 父节点
+{
+    alias SRT_RST = rsp
+    alias SRT_PARENT = rsp + 0x8
+    alias SRT_AST = rsp + 0x10
+    alias SRT_EXPR_AST = rsp + 0x18
+    alias SRT_TYPE = rsp + 0x20
+    alias SRT_RET = rsp + 0x28
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x30
+    mov [SRT_RST], rdi
+    mov [SRT_PARENT], rsi
+    mov rax, [SEM_RETURN_TYPE]
+    test rax, rax
+    je srt_err_outside
+    mov [SRT_RET], rax
+    mov rdi, AN_RETURN
+    call ast_new_node
+    mov r12, rax
+    mov [SRT_AST], r12
+    mov rdi, [SRT_RST]
+    mov rsi, r12
+    call sem_copy_decl_attrs
+    mov rdi, [SRT_PARENT]
+    mov rsi, r12
+    call ast_append_child
+    mov rdi, [SRT_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    test rcx, rcx
+    je srt_no_expr
+    mov rdi, rcx
+    mov rsi, [SRT_RET]
+    call sem_emit_expr
+    mov [SRT_EXPR_AST], rax
+    mov [SRT_TYPE], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    mov [SRT_TYPE], rax
+    mov rdi, [SRT_AST]
+    mov rsi, [SRT_EXPR_AST]
+    call ast_append_child
+    mov rdi, [SRT_TYPE]
+    test rdi, rdi
+    je srt_done
+    mov rsi, [SRT_RET]
+    call sem_type_chain_match
+    test eax, eax
+    jne srt_done
+    jmp srt_err_mismatch
+srt_no_expr:
+    call sem_type_unit_new
+    mov [SRT_TYPE], rax
+    mov rdi, rax
+    mov rsi, [SRT_RET]
+    call sem_type_chain_match
+    test eax, eax
+    jne srt_done
+srt_err_mismatch:
+    mov rdi, [SRT_RST]
+    lea rsi, [rel sem_msg_type_mismatch]
+    lea rdx, [rel sem_msg_type_mismatch_end]
+    call sem_error_expr
+srt_err_outside:
+    mov rdi, [SRT_RST]
+    lea rsi, [rel sem_msg_return_outside_fn]
+    lea rdx, [rel sem_msg_return_outside_fn_end]
+    call sem_error_expr
+srt_done:
+    add rsp, 0x30
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_loop_ctl_stmt: // rdi=RST, rsi=AST 父节点, rdx=节点种类
+{
+    alias SLC_RST = rsp
+    alias SLC_PARENT = rsp + 0x8
+    alias SLC_KIND = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov [SLC_RST], rdi
+    mov [SLC_PARENT], rsi
+    mov [SLC_KIND], rdx
+    cmp qword [SEM_LOOP_DEPTH], 0
+    jne slc_ok
+    mov rdi, [SLC_RST]
+    cmp qword [SLC_KIND], AN_BREAK
+    je slc_err_break
+    lea rsi, [rel sem_msg_continue_outside_loop]
+    lea rdx, [rel sem_msg_continue_outside_loop_end]
+    jmp slc_err_die
+slc_err_break:
+    lea rsi, [rel sem_msg_break_outside_loop]
+    lea rdx, [rel sem_msg_break_outside_loop_end]
+slc_err_die:
+    call sem_error_expr
+slc_ok:
+    mov rdi, [SLC_KIND]
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [SLC_RST]
+    mov rsi, r12
+    call sem_copy_decl_attrs
+    mov rdi, [SLC_PARENT]
+    mov rsi, r12
+    call ast_append_child
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_for_stmt: // rdi=RST for 节点, rsi=AST 父节点
+{
+    alias EF_RST = rsp
+    alias EF_PARENT = rsp + 0x8
+    alias EF_AST = rsp + 0x10
+    alias EF_CHILD = rsp + 0x18
+    alias EF_SAVE_TYPE = rsp + 0x20
+    alias EF_SAVE_VAR = rsp + 0x28
+    alias EF_BODY_TYPE = rsp + 0x30
+    alias EF_BODY_VAR = rsp + 0x38
+    alias EF_HAS_COND = rsp + 0x40
+    alias EF_EXPR_T = rsp + 0x48
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x50
+    mov [EF_RST], rdi
+    mov [EF_PARENT], rsi
+    mov rax, [SEM_TYPE_BUF + RB_LEN]
+    mov [EF_SAVE_TYPE], rax
+    mov rax, [SEM_VAR_BUF + RB_LEN]
+    mov [EF_SAVE_VAR], rax
+    mov qword [EF_HAS_COND], 0
+    mov rdi, AN_FOR
+    call ast_new_node
+    mov [EF_AST], rax
+    mov rdi, [EF_RST]
+    mov rsi, rax
+    call sem_copy_decl_attrs
+    mov rdi, [EF_PARENT]
+    mov rsi, [EF_AST]
+    call ast_append_child
+    mov rdi, [EF_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [EF_CHILD], rcx
+ef_loop:
+    mov rcx, [EF_CHILD]
+    test rcx, rcx
+    je ef_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rax, [rax + AN_KIND]
+    cmp rax, AN_LET
+    je ef_let
+    cmp rax, AN_BODY
+    je ef_body
+    cmp qword [EF_HAS_COND], 0
+    jne ef_step
+    mov qword [EF_HAS_COND], 1
+    mov rdi, [EF_CHILD]
+    xor esi, esi
+    call sem_emit_expr
+    mov r12, rax
+    mov [EF_EXPR_T], rdx
+    mov rdi, [EF_AST]
+    mov rsi, r12
+    call ast_append_child
+    mov r13, [EF_EXPR_T]
+    test r13, r13
+    je ef_next
+    mov rdi, r13
+    call sem_type_is_bool
+    test eax, eax
+    jne ef_next
+    mov rdi, [EF_RST]
+    lea rsi, [rel sem_msg_for_cond_bool]
+    lea rdx, [rel sem_msg_for_cond_bool_end]
+    call sem_error_expr
+ef_step:
+    mov rdi, [EF_CHILD]
+    xor esi, esi
+    call sem_emit_expr
+    mov r12, rax
+    mov [EF_EXPR_T], rdx
+    mov rdi, [EF_AST]
+    mov rsi, r12
+    call ast_append_child
+    mov rdi, r12
+    mov rsi, [EF_EXPR_T]
+    call sem_expr_finalize_if_flex
+    jmp ef_next
+ef_let:
+    mov rdi, [EF_CHILD]
+    mov rsi, [EF_AST]
+    mov edx, 0x1
+    call sem_emit_let
+    jmp ef_next
+ef_body:
+    mov rdi, AN_BODY
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [EF_AST]
+    mov rsi, r12
+    call ast_append_child
+    mov rax, [SEM_TYPE_BUF + RB_LEN]
+    mov [EF_BODY_TYPE], rax
+    mov rax, [SEM_VAR_BUF + RB_LEN]
+    mov [EF_BODY_VAR], rax
+    inc qword [SEM_LOOP_DEPTH]
+    mov rdi, [EF_CHILD]
+    mov rsi, r12
+    mov edx, 0x1
+    xor ecx, ecx
+    call sem_process_block_contents
+    dec qword [SEM_LOOP_DEPTH]
+    mov rax, [EF_BODY_TYPE]
+    mov [SEM_TYPE_BUF + RB_LEN], rax
+    mov rax, [EF_BODY_VAR]
+    mov [SEM_VAR_BUF + RB_LEN], rax
+ef_next:
+    mov rdi, [EF_CHILD]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EF_CHILD], rcx
+    jmp ef_loop
+ef_done:
+    mov rax, [EF_SAVE_TYPE]
+    mov [SEM_TYPE_BUF + RB_LEN], rax
+    mov rax, [EF_SAVE_VAR]
+    mov [SEM_VAR_BUF + RB_LEN], rax
+    add rsp, 0x50
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_while_stmt: // rdi=RST while 节点, rsi=AST 父节点
+{
+    alias EW_RST = rsp
+    alias EW_PARENT = rsp + 0x8
+    alias EW_AST = rsp + 0x10
+    alias EW_COND_RST = rsp + 0x18
+    alias EW_BODY_RST = rsp + 0x20
+    alias EW_EXPR_T = rsp + 0x28
+    alias EW_BODY_AST = rsp + 0x30
+    alias EW_BODY_TYPE = rsp + 0x38
+    alias EW_BODY_VAR = rsp + 0x40
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x48
+    mov [EW_RST], rdi
+    mov [EW_PARENT], rsi
+    mov rdi, AN_WHILE
+    call ast_new_node
+    mov [EW_AST], rax
+    mov rdi, [EW_RST]
+    mov rsi, rax
+    call sem_copy_decl_attrs
+    mov rdi, [EW_PARENT]
+    mov rsi, [EW_AST]
+    call ast_append_child
+    mov rdi, [EW_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [EW_COND_RST], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EW_BODY_RST], rcx
+    mov rdi, [EW_COND_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov r12, rax
+    mov [EW_EXPR_T], rdx
+    mov rdi, [EW_AST]
+    mov rsi, r12
+    call ast_append_child
+    mov r13, [EW_EXPR_T]
+    test r13, r13
+    je ew_cond_ok
+    mov rdi, r13
+    call sem_type_is_bool
+    test eax, eax
+    jne ew_cond_ok
+    mov rdi, [EW_RST]
+    lea rsi, [rel sem_msg_while_cond_bool]
+    lea rdx, [rel sem_msg_while_cond_bool_end]
+    call sem_error_expr
+ew_cond_ok:
+    mov rdi, AN_BODY
+    call ast_new_node
+    mov [EW_BODY_AST], rax
+    mov rdi, [EW_AST]
+    mov rsi, rax
+    call ast_append_child
+    mov rax, [SEM_TYPE_BUF + RB_LEN]
+    mov [EW_BODY_TYPE], rax
+    mov rax, [SEM_VAR_BUF + RB_LEN]
+    mov [EW_BODY_VAR], rax
+    inc qword [SEM_LOOP_DEPTH]
+    mov rdi, [EW_BODY_RST]
+    mov rsi, [EW_BODY_AST]
+    mov edx, 0x1
+    xor ecx, ecx
+    call sem_process_block_contents
+    dec qword [SEM_LOOP_DEPTH]
+    mov rax, [EW_BODY_TYPE]
+    mov [SEM_TYPE_BUF + RB_LEN], rax
+    mov rax, [EW_BODY_VAR]
+    mov [SEM_VAR_BUF + RB_LEN], rax
+    add rsp, 0x48
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_func: // rdi=RST 函数节点, rsi=AST 父节点, rdx=模式
+{
+    alias SF_RST = rsp
+    alias SF_PARENT = rsp + 0x8
+    alias SF_MODE = rsp + 0x10
+    alias SF_SAVE_TYPE = rsp + 0x18
+    alias SF_SAVE_VAR = rsp + 0x20
+    alias SF_FUNC_AST = rsp + 0x28
+    alias SF_CHILD = rsp + 0x30
+    alias SF_RET_TYPE = rsp + 0x38
+    alias SF_FUNC_TYPE = rsp + 0x40
+    alias SF_PARAM_TYPE = rsp + 0x48
+    alias SF_SAVE_LOOP = rsp + 0x50
+    alias SF_SAVE_RET = rsp + 0x58
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x60
+    mov [SF_RST], rdi
+    mov [SF_PARENT], rsi
+    mov [SF_MODE], rdx
+    mov rax, [SEM_LOOP_DEPTH]
+    mov [SF_SAVE_LOOP], rax
+    mov rax, [SEM_RETURN_TYPE]
+    mov [SF_SAVE_RET], rax
+    mov qword [SEM_LOOP_DEPTH], 0
+    mov rdi, AN_FUNC
+    call ast_new_node
+    mov r12, rax
+    mov [SF_FUNC_AST], r12
+    mov rdi, [SF_RST]
+    mov rsi, r12
+    call sem_copy_decl_attrs
+    mov rdi, [SF_PARENT]
+    mov rsi, r12
+    call ast_append_child
+    mov rdi, [SF_RST]
+    call sem_build_func_type
+    mov [SF_FUNC_TYPE], rax
+    mov rdi, [SF_RST]
+    mov rsi, rax
+    mov rdx, [SF_MODE]
+    call sem_var_register_node
+    mov rax, [SEM_TYPE_BUF + RB_LEN]
+    mov [SF_SAVE_TYPE], rax
+    mov rax, [SEM_VAR_BUF + RB_LEN]
+    mov [SF_SAVE_VAR], rax
+    mov qword [SF_RET_TYPE], 0
+    mov rdi, [SF_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [SF_CHILD], rcx
+sf_loop:
+    mov rcx, [SF_CHILD]
+    test rcx, rcx
+    je sf_done
+    mov rdi, rcx
+    call ast_ptr
+    mov r14, rax
+    mov rax, [r14 + AN_KIND]
+    cmp rax, AN_PARAMS
+    je sf_params
+    cmp rax, AN_RETURNTYPE
+    je sf_ret
+    cmp rax, AN_BODY
+    je sf_body
+    jmp sf_next
+sf_params:
+    mov rdi, AN_PARAMS
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, [SF_FUNC_AST]
+    mov rsi, rbx
+    call ast_append_child
+    mov r15, [r14 + AN_FIRST]
+sf_param_loop:
+    test r15, r15
+    je sf_next
+    mov rdi, AN_PARAM
+    call ast_new_node
+    mov r13, rax
+    mov rdi, r15
+    mov rsi, r13
+    call sem_copy_decl_attrs
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_append_child
+    mov rdi, r15
+    call ast_ptr
+    mov rdi, [rax + AN_FIRST]
+    call sem_resolve_type
+    mov [SF_PARAM_TYPE], rax
+    mov rdi, rax
+    call sem_type_clone
+    mov rdi, r13
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, r15
+    mov rsi, [SF_PARAM_TYPE]
+    mov edx, 0x1
+    call sem_var_register_node
+    mov rdi, r15
+    call ast_ptr
+    mov r15, [rax + AN_NEXT]
+    jmp sf_param_loop
+sf_ret:
+    mov rdi, AN_RETURNTYPE
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, [SF_FUNC_AST]
+    mov rsi, rbx
+    call ast_append_child
+    mov rdi, [SF_CHILD]
+    call ast_ptr
+    mov rdi, [rax + AN_FIRST]
+    call sem_resolve_type
+    mov [SF_RET_TYPE], rax
+    mov rdi, rax
+    call sem_type_clone
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_append_child
+    jmp sf_next
+sf_body:
+    mov rdi, AN_BODY
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, [SF_FUNC_AST]
+    mov rsi, rbx
+    call ast_append_child
+    mov rax, [SF_RET_TYPE]
+    mov [SEM_RETURN_TYPE], rax
+    mov rdi, [SF_CHILD]
+    mov rsi, rbx
+    mov edx, 0x1
+    mov rcx, [SF_RET_TYPE]
+    call sem_process_block_contents
+    mov r13, rax
+    mov r15, rdx
+    test r15, r15
+    je sf_next
+    mov rdi, r15
+    mov rsi, r13
+    call sem_expr_finalize_if_flex
+    test r13, r13
+    je sf_next
+    mov rdi, r13
+    mov rsi, [SF_RET_TYPE]
+    call sem_type_chain_match
+    test eax, eax
+    jne sf_next
+    mov rdi, [SF_RST]
+    lea rsi, [rel sem_msg_type_mismatch]
+    lea rdx, [rel sem_msg_type_mismatch_end]
+    call sem_error_expr
+sf_next:
+    mov rdi, [SF_CHILD]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [SF_CHILD], rcx
+    jmp sf_loop
+sf_done:
+    mov rax, [SF_SAVE_VAR]
+    mov [SEM_VAR_BUF + RB_LEN], rax
+    mov rax, [SF_SAVE_TYPE]
+    mov [SEM_TYPE_BUF + RB_LEN], rax
+    mov rax, [SF_SAVE_LOOP]
+    mov [SEM_LOOP_DEPTH], rax
+    mov rax, [SF_SAVE_RET]
+    mov [SEM_RETURN_TYPE], rax
+    add rsp, 0x60
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_let: // rdi=RST let 节点, rsi=AST 父节点, rdx=模式
+{
+    alias SL_RST = rsp
+    alias SL_PARENT = rsp + 0x8
+    alias SL_MODE = rsp + 0x10
+    alias SL_TYPE_ANN = rsp + 0x18
+    alias SL_TYPE_FINAL = rsp + 0x20
+    alias SL_CHILD = rsp + 0x28
+    alias SL_MUT_HINT = rsp + 0x30
+    alias SL_REF_HINT = rsp + 0x38
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x40
+    mov [SL_RST], rdi
+    mov [SL_PARENT], rsi
+    mov [SL_MODE], rdx
+    mov qword [SL_TYPE_ANN], 0
+    mov qword [SL_TYPE_FINAL], 0
+    mov qword [SL_MUT_HINT], 0
+    mov qword [SL_REF_HINT], 0
+    mov rdi, AN_LET
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [SL_RST]
+    mov rsi, r12
+    call sem_copy_decl_attrs
+    mov rdi, [SL_PARENT]
+    mov rsi, r12
+    call ast_append_child
+    mov rdi, [SL_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [SL_CHILD], rcx
+sl_loop:
+    mov rcx, [SL_CHILD]
+    test rcx, rcx
+    je sl_done
+    mov rdi, rcx
+    call ast_ptr
+    mov r14, rax
+    mov rax, [r14 + AN_KIND]
+    cmp rax, AN_TYPE
+    je sl_annotation
+    cmp rax, AN_TYPE_PTR
+    je sl_annotation
+    cmp rax, AN_TYPE_REF
+    je sl_annotation
+    cmp rax, AN_TYPE_FUNC
+    je sl_annotation
+    cmp rax, AN_TYPE_ARRAY
+    je sl_annotation
+    je sl_annotation
+    cmp rax, AN_TYPE_MUT
+    je sl_mut_hint
+    cmp rax, AN_TYPE_REF_HINT
+    je sl_ref_hint
+    mov rdi, [SL_CHILD]
+    mov rsi, [SL_TYPE_ANN]
+    call sem_emit_expr
+    mov r13, rax
+    mov r15, rdx
+    cmp qword [SL_REF_HINT], 0
+    jne sl_expr_ref_hint
+    cmp qword [SL_MUT_HINT], 0
+    jne sl_expr_mut_hint
+    mov rdi, r12
+    mov rsi, r13
+    call ast_append_child
+    cmp qword [SL_TYPE_ANN], 0
+    jne sl_expr_typed
+    mov rdi, r13
+    mov rsi, r15
+    call sem_expr_finalize_if_flex
+    mov [SL_TYPE_FINAL], rax
+    jmp sl_next
+sl_expr_mut_hint:
+    mov rdi, r13
+    mov rsi, r15
+    call sem_expr_finalize_if_flex
+    mov rdi, rax
+    call sem_type_eval
+    mov rdi, rax
+    call sem_type_make_mut
+    mov [SL_TYPE_FINAL], rax
+    test rax, rax
+    je sl_mut_hint_expr
+    mov rdi, rax
+    call sem_type_clone
+    mov rdi, r12
+    mov rsi, rax
+    call ast_append_child
+sl_mut_hint_expr:
+    mov rdi, r12
+    mov rsi, r13
+    call ast_append_child
+    jmp sl_next
+sl_expr_ref_hint:
+    mov rdi, r13
+    mov rsi, r15
+    call sem_expr_finalize_if_flex
+    mov rdi, rax
+    call sem_type_make_ref
+    mov [SL_TYPE_FINAL], rax
+    test rax, rax
+    je sl_ref_hint_expr
+    mov rdi, rax
+    call sem_type_clone
+    mov rdi, r12
+    mov rsi, rax
+    call ast_append_child
+sl_ref_hint_expr:
+    mov rdi, r12
+    mov rsi, r13
+    call ast_append_child
+    jmp sl_next
+sl_expr_typed:
+    mov rdi, r13
+    mov rsi, r15
+    call sem_expr_finalize_if_flex
+    test r15, r15
+    je sl_next
+    mov rdi, r15
+    mov rsi, [SL_TYPE_ANN]
+    call sem_type_chain_match
+    test eax, eax
+    jne sl_next
+    mov rdi, [SL_RST]
+    lea rsi, [rel sem_msg_type_mismatch]
+    lea rdx, [rel sem_msg_type_mismatch_end]
+    call sem_error_expr
+sl_ref_hint:
+    mov qword [SL_REF_HINT], 1
+    jmp sl_next
+sl_mut_hint:
+    mov qword [SL_MUT_HINT], 1
+    jmp sl_next
+sl_annotation:
+    mov rdi, [SL_CHILD]
+    call sem_resolve_type
+    mov [SL_TYPE_ANN], rax
+    mov [SL_TYPE_FINAL], rax
+    mov rdi, rax
+    call sem_type_clone
+    mov rdi, r12
+    mov rsi, rax
+    call ast_append_child
+sl_next:
+    mov rdi, [SL_CHILD]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [SL_CHILD], rcx
+    jmp sl_loop
+sl_done:
+    mov rdi, [SL_RST]
+    mov rsi, [SL_TYPE_FINAL]
+    mov rdx, [SL_MODE]
+    call sem_var_register_node
+    add rsp, 0x40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_emit_typealias: // rdi=RST 类型别名节点, rsi=AST 父节点, rdx=模式（0=全局，1=局部）
+{
+    alias ST_RST = rsp
+    alias ST_AST = rsp + 0x8
+    alias ST_MODE = rsp + 0x10
+    alias ST_TOK = rsp + 0x18
+    alias ST_SEM = rsp + 0x20
+    alias ST_NAME_PTR = rsp + 0x28
+    alias ST_NAME_LEN = rsp + 0x30
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x38
+    mov [ST_RST], rdi
+    mov [ST_AST], rsi
+    mov [ST_MODE], rdx
+    call ast_ptr
+    mov r13, rax
+    mov r14, [r13 + AN_TOKIDX]
+    mov [ST_TOK], r14
+    cmp qword [ST_MODE], 0
+    je st_resolve_rhs
+    mov rdi, r14
+    call tok1_ptr
+    mov rbx, [rax + TK_PTR]
+    mov r12, [rax + TK_LEN]
+    mov [ST_NAME_PTR], rbx
+    mov [ST_NAME_LEN], r12
+    mov rdi, rbx
+    mov rsi, r12
+    call sem_find_type
+    cmp rax, -1
+    jne st_dup
+st_resolve_rhs:
+    mov rdi, [ST_RST]
+    call ast_ptr
+    mov rdi, [rax + AN_FIRST]
+    call sem_resolve_type
+    mov [ST_SEM], rax
+    mov rdi, AN_TYPEALIAS
+    call ast_new_node
+    mov r15, rax
+    mov rdi, [ST_RST]
+    mov rsi, r15
+    call sem_copy_decl_attrs
+    mov rdi, [ST_SEM]
+    call sem_type_clone
+    mov rdi, r15
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [ST_AST]
+    mov rsi, r15
+    call ast_append_child
+    cmp qword [ST_MODE], 0
+    je st_done
+    mov rdi, [ST_NAME_PTR]
+    mov rsi, [ST_NAME_LEN]
+    call sem_type_entry_new
+    mov rcx, [ST_NAME_PTR]
+    mov [rax + TE_NAME_PTR], rcx
+    mov rcx, [ST_NAME_LEN]
+    mov [rax + TE_NAME_LEN], rcx
+    mov qword [rax + TE_KIND], TE_KIND_ALIAS
+    mov qword [rax + TE_STATE], TE_STATE_RESOLVED
+    mov rcx, [ST_SEM]
+    mov [rax + TE_SEM], rcx
+    mov rcx, [ST_RST]
+    mov [rax + TE_RST], rcx
+    mov rcx, [ST_TOK]
+    mov [rax + TE_TOK], rcx
+st_done:
+    add rsp, 0x38
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+st_dup:
+    mov rdi, [ST_TOK]
+    lea rsi, [rel sem_msg_dup_type]
+    lea rdx, [rel sem_msg_dup_type_end]
+    call die_tok
+}

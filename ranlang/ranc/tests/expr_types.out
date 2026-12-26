@@ -1,0 +1,198 @@
+AST
+AstRoot
+  TypeAlias name=I
+    Type builtin=i64
+  FunctionDecl name=add
+    Params
+      Param name=a
+        Type builtin=i32
+      Param name=b
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression +
+        Type builtin=i32
+        Expression identifier name=a
+          Type builtin=i32
+        Expression identifier name=b
+          Type builtin=i32
+  FunctionDecl name=f
+    Params
+    ReturnType
+      Type builtin=i32
+    Body
+      Let name=a
+        Type builtin=i64
+        Expression +
+          Type builtin=i64
+          Expression literal text="1"
+            Type builtin=i64
+          Expression literal text="2"
+            Type builtin=i64
+      Let name=b
+        Expression -
+          Type builtin=isize
+          Expression literal text="1"
+            Type builtin=isize
+      Let name=c
+        Expression +
+          Type builtin=isize
+          Expression literal text="2"
+            Type builtin=isize
+      Let name=d
+        Expression <<
+          Type builtin=usize
+          Expression literal text="1"
+            Type builtin=usize
+          Expression literal text="3"
+            Type builtin=usize
+      Let name=e
+        Type builtin=u32
+        Expression literal text="0x1Fu32"
+          Type builtin=u32
+      Let name=q
+        Expression <
+          Type builtin=bool
+          Expression literal text="1"
+            Type builtin=usize
+          Expression literal text="2"
+            Type builtin=usize
+      Let name=l
+        Expression &&
+          Type builtin=bool
+          Expression literal text="true"
+            Type builtin=bool
+          Expression literal text="false"
+            Type builtin=bool
+      Let name=n
+        Expression !
+          Type builtin=bool
+          Expression literal text="true"
+            Type builtin=bool
+      Let name=s
+        Expression +
+          Type builtin=i64
+          Expression literal text="1i64"
+            Type builtin=i64
+          Expression literal text="2"
+            Type builtin=i64
+      Let name=ch
+        Expression literal text="'x'"
+          Type builtin=char
+      Let name=st
+        Expression literal text="\"hi\""
+          Type builtin=str
+      Let name=t
+        Type tuple
+          Types
+            Type builtin=i32
+            Type builtin=i64
+        Expression paren
+          Type tuple
+            Types
+              Type builtin=i32
+              Type builtin=i64
+          Args
+            Expression literal text="1"
+              Type builtin=i32
+            Expression literal text="2"
+              Type builtin=i64
+      Let name=u
+        Expression if
+          Type builtin=usize
+          Expression identifier name=q
+            Type builtin=bool
+          Expression scope
+            Type builtin=usize
+            Scope
+              Expression literal text="1"
+                Type builtin=usize
+          Expression scope
+            Type builtin=usize
+            Scope
+              Expression literal text="2"
+                Type builtin=usize
+      Let name=v
+        Expression if
+          Type function
+            Types
+              Type builtin=i32
+              Type builtin=i32
+            Type builtin=i32
+          Expression identifier name=q
+            Type builtin=bool
+          Expression scope
+            Type function
+              Types
+                Type builtin=i32
+                Type builtin=i32
+              Type builtin=i32
+            Scope
+              Expression identifier name=add
+                Type function
+                  Types
+                    Type builtin=i32
+                    Type builtin=i32
+                  Type builtin=i32
+          Expression scope
+            Type function
+              Types
+                Type builtin=i32
+                Type builtin=i32
+              Type builtin=i32
+            Scope
+              Expression identifier name=add
+                Type function
+                  Types
+                    Type builtin=i32
+                    Type builtin=i32
+                  Type builtin=i32
+      Let name=r
+        Expression call
+          Type builtin=i32
+          Callee
+            Expression identifier name=v
+              Type function
+                Types
+                  Type builtin=i32
+                  Type builtin=i32
+                Type builtin=i32
+          Args
+            Expression literal text="1"
+              Type builtin=i32
+            Expression literal text="2"
+              Type builtin=i32
+      Expression if
+        Type builtin=i32
+        Expression identifier name=q
+          Type builtin=bool
+        Expression scope
+          Type builtin=i32
+          Scope
+            Expression literal text="1"
+              Type builtin=i32
+        Expression scope
+          Type builtin=i32
+          Scope
+            Expression literal text="2"
+              Type builtin=i32
+  FunctionDecl name=g
+    Params
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Expression if
+        Type tuple
+          Types
+        Expression literal text="true"
+          Type builtin=bool
+        Expression scope
+          Type tuple
+            Types
+          Scope
+        Expression scope
+          Type tuple
+            Types
+          Scope

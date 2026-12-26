@@ -2,10 +2,11 @@
 
 include ../../Makefile.common
 
-LIBRAN_OBJS = $(BUILD_DIR)/ranlang/libran/src/error.obj $(BUILD_DIR)/ranlang/libran/src/ast/nodes.obj $(BUILD_DIR)/ranlang/libran/src/lexer/lexer.obj $(BUILD_DIR)/ranlang/libran/src/tree/tree.obj $(BUILD_DIR)/ranlang/libran/src/parser/parser.obj
+LIBRAN_OBJS = $(BUILD_DIR)/ranlang/libran/src/error.obj $(BUILD_DIR)/ranlang/libran/src/ast/nodes.obj $(BUILD_DIR)/ranlang/libran/src/lexer/lexer.obj $(BUILD_DIR)/ranlang/libran/src/tree/tree.obj $(BUILD_DIR)/ranlang/libran/src/parser/parser.obj $(BUILD_DIR)/ranlang/libran/src/semantic/semantic.obj
 
 LEXER_HDRS = src/lexer/comments.rasmh src/lexer/strings.rasmh src/lexer/numbers.rasmh
-PARSER_HDRS = src/parser/function.rasmh src/parser/alias.rasmh src/parser/let.rasmh src/parser/type.rasmh src/parser/params.rasmh src/parser/body.rasmh src/parser/expr_ops.rasmh src/parser/expr.rasmh src/parser/messages.rasmh
+PARSER_HDRS = src/parser/path.rasmh src/parser/function.rasmh src/parser/alias.rasmh src/parser/let.rasmh src/parser/extern.rasmh src/parser/type.rasmh src/parser/params.rasmh src/parser/body.rasmh src/parser/expr_ops.rasmh src/parser/expr.rasmh src/parser/messages.rasmh
+SEM_HDRS = src/semantic/typeops.rasmh src/semantic/paths.rasmh src/semantic/types.rasmh src/semantic/expr.rasmh src/semantic/emit.rasmh
 
 .PHONY: libran libran-install libran-clean
 
@@ -29,6 +30,10 @@ $(BUILD_DIR)/ranlang/libran/src/parser/parser.obj: src/parser/parser.rasm src/de
     @mkdir -p $(BUILD_DIR)/ranlang/libran/src/parser
     $(RASM) --include-dir $(STD_INCLUDE_DIR) $< $@
 
+$(BUILD_DIR)/ranlang/libran/src/semantic/semantic.obj: src/semantic/semantic.rasm src/defs.rasmh $(SEM_HDRS)
+    @mkdir -p $(BUILD_DIR)/ranlang/libran/src/semantic
+    $(RASM) --include-dir $(STD_INCLUDE_DIR) $< $@
+
 $(BUILD_DIR)/ranlang/libran/src/%.obj: src/%.rasm src/defs.rasmh
-    @mkdir -p $(BUILD_DIR)/ranlang/libran/src/ast $(BUILD_DIR)/ranlang/libran/src/lexer $(BUILD_DIR)/ranlang/libran/src/parser $(BUILD_DIR)/ranlang/libran/src/tree
+    @mkdir -p $(BUILD_DIR)/ranlang/libran/src/ast $(BUILD_DIR)/ranlang/libran/src/lexer $(BUILD_DIR)/ranlang/libran/src/parser $(BUILD_DIR)/ranlang/libran/src/semantic $(BUILD_DIR)/ranlang/libran/src/tree
     $(RASM) --include-dir $(STD_INCLUDE_DIR) $< $@

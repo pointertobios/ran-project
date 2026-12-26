@@ -1,0 +1,11 @@
+fn ptr_ops(x: mut i32, y: i32, p: *i32, q: *i32, mp: *mut i32) {
+    let a: *mut i32 = &x;
+    let b: *i32 = &y;
+    let c: *i32 = p + 1;
+    let d: *i32 = 2 + p;
+    let e: *i32 = p - 3;
+    let diff: isize = p - q;
+    let deref: *i32 = &*p;
+    let pp: **i32 = &p;
+    let mp2: *mut i32 = mp + 1;
+}

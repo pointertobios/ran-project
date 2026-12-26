@@ -1,0 +1,70 @@
+AST
+AstRoot
+  TypeAlias name=M
+    Type builtin=i32 mut
+  TypeAlias name=RM
+    Type ref
+      Type builtin=i32 mut
+  FunctionDecl name=f
+    Params
+      Param name=r
+        Type alias=RM
+      Param name=d
+        Type ref
+          Type ref
+            Type builtin=i32 mut
+      Param name=p
+        Type ptr
+          Type builtin=i32 mut
+      Param name=mp
+        Type ptr mut
+          Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Let name=a
+        Type builtin=i32
+        Expression +
+          Type builtin=i32
+          Expression identifier name=r
+            Type alias=RM
+          Expression literal text="1"
+            Type builtin=i32
+      Let name=b
+        Type builtin=i32
+        Expression identifier name=r
+          Type alias=RM
+      Let name=c
+        Type alias=M
+        Expression identifier name=r
+          Type alias=RM
+      Let name=e
+        Type builtin=i32
+        Expression +
+          Type builtin=i32
+          Expression identifier name=d
+            Type ref
+              Type ref
+                Type builtin=i32 mut
+          Expression literal text="1"
+            Type builtin=i32
+      Let name=h
+        Type builtin=i32 mut
+        Expression *
+          Type builtin=i32 mut
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32 mut
+      Let name=i
+        Type builtin=i32
+        Expression +
+          Type builtin=i32
+          Expression *
+            Type builtin=i32
+            Expression identifier name=mp
+              Type ptr mut
+                Type builtin=i32
+          Expression literal text="1"
+            Type builtin=i32
+      Expression identifier name=r
+        Type alias=RM

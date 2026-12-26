@@ -1,0 +1,1 @@
+fn f(p: *i32, q: *i32) { let x = p + q; }

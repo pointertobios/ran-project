@@ -1,0 +1,154 @@
+sem_node_name: // rdi=节点索引 -> rax=名称指针, rdx=名称长度, rcx=首个 token 索引
+{
+    push rbx
+    push r12
+    mov rbx, rdi
+    call ast_ptr
+    mov r12, [rax + AN_TOKIDX]
+    mov rdx, [rax + AN_TEXT_PTR]
+    test rdx, rdx
+    je sem_nn_token
+    mov rcx, [rax + AN_TEXT_LEN]
+    mov rax, rdx
+    mov rdx, rcx
+    mov rcx, r12
+    pop r12
+    pop rbx
+    ret
+sem_nn_token:
+    mov rdi, r12
+    call tok1_ptr
+    mov rcx, r12
+    mov rdx, [rax + TK_LEN]
+    mov rax, [rax + TK_PTR]
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_path_canonical: // rdi=路径文本, rsi=长度, rdx=错误 token -> rax=规范路径指针, rdx=规范路径长度
+{
+    alias SPC_PTR = rsp
+    alias SPC_LEN = rsp + 0x8
+    alias SPC_TOK = rsp + 0x10
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x18
+    mov [SPC_PTR], rdi
+    mov [SPC_LEN], rsi
+    mov [SPC_TOK], rdx
+    xor r13d, r13d
+    xor r12d, r12d
+    cmp rsi, 2
+    jb spc_loop_check
+    cmp byte [rdi], 0x3a
+    jne spc_loop_check
+    cmp byte [rdi + 0x1], 0x3a
+    jne spc_loop_check
+    mov r13, 2
+spc_loop_check:
+    cmp r13, [SPC_LEN]
+    jae spc_build
+    mov r14, r13
+spc_seg_scan:
+    cmp r13, [SPC_LEN]
+    jae spc_seg_end
+    mov rax, [SPC_PTR]
+    cmp byte [rax + r13], 0x3a
+    je spc_seg_end
+    inc r13
+    jmp spc_seg_scan
+spc_seg_end:
+    mov r15, r13
+    sub r15, r14
+    cmp r15, 5
+    jne spc_seg_push
+    mov rax, [SPC_PTR]
+    add rax, r14
+    cmp byte [rax], 0x73
+    jne spc_seg_push
+    cmp byte [rax + 0x1], 0x75
+    jne spc_seg_push
+    cmp byte [rax + 0x2], 0x70
+    jne spc_seg_push
+    cmp byte [rax + 0x3], 0x65
+    jne spc_seg_push
+    cmp byte [rax + 0x4], 0x72
+    jne spc_seg_push
+    test r12, r12
+    je spc_super_error
+    dec r12
+    jmp spc_sep_skip
+spc_seg_push:
+    cmp r12, PATH_SEG_MAX
+    jae spc_super_error
+    mov rax, [SPC_PTR]
+    add rax, r14
+    mov rcx, r12
+    shl rcx, 3
+    mov rdx, PATH_SEG_PTRS
+    mov [rdx + rcx], rax
+    mov rdx, PATH_SEG_LENS
+    mov [rdx + rcx], r15
+    inc r12
+spc_sep_skip:
+    cmp r13, [SPC_LEN]
+    jae spc_build
+    add r13, 2
+    jmp spc_loop_check
+spc_build:
+    mov rbx, [PATH_ARENA_NEXT]
+    xor r14d, r14d
+spc_build_loop:
+    cmp r14, r12
+    jae spc_build_done
+    test r14, r14
+    je spc_build_seg
+    mov rdx, [PATH_ARENA_NEXT]
+    mov byte [rdx], 0x3a
+    mov byte [rdx + 0x1], 0x3a
+    add rdx, 2
+    mov [PATH_ARENA_NEXT], rdx
+spc_build_seg:
+    mov rcx, r14
+    shl rcx, 3
+    mov rdi, PATH_SEG_PTRS
+    mov rdi, [rdi + rcx]
+    mov rsi, PATH_SEG_LENS
+    mov r15, [rsi + rcx]
+    mov rdx, [PATH_ARENA_NEXT]
+    xor r9d, r9d
+spc_build_copy:
+    cmp r9, r15
+    jae spc_build_copied
+    mov al, [rdi + r9]
+    mov [rdx + r9], al
+    inc r9
+    jmp spc_build_copy
+spc_build_copied:
+    add rdx, r15
+    mov [PATH_ARENA_NEXT], rdx
+    inc r14
+    jmp spc_build_loop
+spc_build_done:
+    mov rax, rbx
+    mov rdx, [PATH_ARENA_NEXT]
+    sub rdx, rbx
+    jmp spc_exit
+spc_super_error:
+    mov rdi, [SPC_TOK]
+    lea rsi, [rel sem_msg_super_root]
+    lea rdx, [rel sem_msg_super_root_end]
+    call die_tok
+spc_exit:
+    add rsp, 0x18
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}

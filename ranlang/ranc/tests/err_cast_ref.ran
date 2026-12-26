@@ -1,0 +1,1 @@
+fn f(u: usize) { let r = u as &i32; }

@@ -1,0 +1,5 @@
+fn f() {
+    type C = i32;
+    let a: C = 1;
+    let b: ::C = 2;
+}

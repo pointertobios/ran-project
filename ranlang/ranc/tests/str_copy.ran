@@ -1,0 +1,36 @@
+fn param_ptr(s: str) -> usize {
+    let parts = s as (usize, *u8);
+    parts.1 as usize
+}
+
+fn ref_ptr(r: &str) -> usize {
+    let parts = r as (usize, *u8);
+    parts.1 as usize
+}
+
+fn mutate(s: str) {
+    let parts = s as (usize, *u8);
+    let p = parts.1 as usize as *mut u8;
+    *p = 0x58;
+}
+
+fn main(args: (usize, *str)) -> i32 {
+    let s: str = "abc";
+    let t: str = s;
+    let r: & = s;
+    let s_parts = s as (usize, *u8);
+    let t_parts = t as (usize, *u8);
+    let ps = s_parts.1 as usize;
+    let pt = t_parts.1 as usize;
+    let pp = param_ptr(s);
+    let pr = ref_ptr(r);
+    mutate(t);
+    let t_after = t as (usize, *u8);
+    let p2 = t_after.1;
+    let b: u8 = *p2;
+    if ps == pt || ps == pp || ps != pr || b != 0x61 {
+        1
+    } else {
+        42
+    }
+}

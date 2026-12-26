@@ -1,0 +1,220 @@
+AST
+AstRoot
+  FunctionDecl name=f
+    Params
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl conv=ranlang name=f_ran
+    Params
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl conv=C name=f_c
+    Params
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl conv=stdcall name=f_std
+    Params
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl extern conv=ranlang abi=C name=::ext
+    Params
+    ReturnType
+      Type tuple
+        Types
+  FunctionDecl extern conv=C name=::ext_c
+    Params
+    ReturnType
+      Type tuple
+        Types
+  FunctionDecl extern conv=stdcall name=::ext_std
+    Params
+    ReturnType
+      Type tuple
+        Types
+  FunctionDecl extern conv=ranlang abi=C name=::ext_ran
+    Params
+    ReturnType
+      Type tuple
+        Types
+  FunctionDecl export conv=ranlang abi=C name=exp
+    Params
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl export conv=stdcall name=exp_std
+    Params
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl export conv=C name=exp_c
+    Params
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl export conv=ranlang abi=C name=exp_ran
+    Params
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl name=nested
+    Params
+    ReturnType
+      Type tuple
+        Types
+    Body
+      FunctionDecl conv=C name=inner
+        Params
+        ReturnType
+          Type tuple
+            Types
+        Body
+      FunctionDecl export conv=ranlang abi=C name=nested_exp
+        Params
+        ReturnType
+          Type tuple
+            Types
+        Body
+  TypeAlias name=FnC
+    Type function conv=C
+      Types
+        Type builtin=i32
+      Type builtin=i32
+  TypeAlias name=FnStd
+    Type function conv=stdcall
+      Types
+        Type builtin=i32
+      Type builtin=i32
+  TypeAlias name=FnRan
+    Type function conv=ranlang
+      Types
+        Type builtin=i32
+      Type builtin=i32
+  TypeAlias name=FnDef
+    Type function
+      Types
+        Type builtin=i32
+      Type builtin=i32
+  FunctionDecl name=inc
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression identifier name=x
+        Type builtin=i32
+  FunctionDecl conv=C name=inc_c
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression identifier name=x
+        Type builtin=i32
+  FunctionDecl name=use_c
+    Params
+      Param name=g
+        Type function conv=C
+          Types
+            Type builtin=i32
+          Type builtin=i32
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression call
+        Type builtin=i32
+        Callee
+          Expression identifier name=g
+            Type function conv=C
+              Types
+                Type builtin=i32
+              Type builtin=i32
+        Args
+          Expression identifier name=x
+            Type builtin=i32
+  FunctionDecl export conv=ranlang abi=C name=main
+    Params
+      Param name=args
+        Type tuple
+          Types
+            Type builtin=usize
+            Type ptr
+              Type builtin=str
+    ReturnType
+      Type builtin=i32
+    Body
+      Let name=a
+        Type function conv=C
+          Types
+            Type builtin=i32
+          Type builtin=i32
+        Expression identifier name=inc_c
+          Type function conv=C
+            Types
+              Type builtin=i32
+            Type builtin=i32
+      Let name=b
+        Type alias=FnC
+        Expression identifier name=inc_c
+          Type function conv=C
+            Types
+              Type builtin=i32
+            Type builtin=i32
+      Expression +
+        Type builtin=i32
+        Expression +
+          Type builtin=i32
+          Expression call
+            Type builtin=i32
+            Callee
+              Expression identifier name=use_c
+                Type function
+                  Types
+                    Type function conv=C
+                      Types
+                        Type builtin=i32
+                      Type builtin=i32
+                    Type builtin=i32
+                  Type builtin=i32
+            Args
+              Expression identifier name=inc_c
+                Type function conv=C
+                  Types
+                    Type builtin=i32
+                  Type builtin=i32
+              Expression literal text="1"
+                Type builtin=i32
+          Expression call
+            Type builtin=i32
+            Callee
+              Expression identifier name=a
+                Type function conv=C
+                  Types
+                    Type builtin=i32
+                  Type builtin=i32
+            Args
+              Expression literal text="2"
+                Type builtin=i32
+        Expression call
+          Type builtin=i32
+          Callee
+            Expression identifier name=b
+              Type alias=FnC
+          Args
+            Expression literal text="3"
+              Type builtin=i32

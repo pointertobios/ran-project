@@ -1,0 +1,94 @@
+AST
+AstRoot
+  TypeAlias name=RM
+    Type ref
+      Type builtin=i32 mut
+  FunctionDecl name=f
+    Params
+      Param name=x
+        Type builtin=i32 mut
+      Param name=y
+        Type builtin=i32
+      Param name=r
+        Type ref
+          Type builtin=i32 mut
+      Param name=ri
+        Type ref
+          Type builtin=i32
+      Param name=ar
+        Type alias=RM
+    ReturnType
+      Type builtin=i32
+    Body
+      Let name=a
+        Type ref
+          Type builtin=i32
+        Expression identifier name=y
+          Type builtin=i32
+      Let name=b
+        Type ref
+          Type builtin=i32 mut
+        Expression identifier name=x
+          Type builtin=i32 mut
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression identifier name=b
+            Type ref
+              Type builtin=i32 mut
+          Expression literal text="4"
+            Type builtin=i32
+      Let name=c
+        Type ref
+          Type builtin=i32 mut
+        Expression identifier name=r
+          Type ref
+            Type builtin=i32 mut
+      Statement
+        Expression =
+          Type ref
+            Type builtin=i32 mut
+          Expression identifier name=c
+            Type ref
+              Type builtin=i32 mut
+          Expression literal text="5"
+            Type builtin=i32
+      Let name=d
+        Type ref
+          Type builtin=i32
+        Expression identifier name=ri
+          Type ref
+            Type builtin=i32
+      Let name=e
+        Type ref
+          Type builtin=usize
+        Expression literal text="1"
+          Type builtin=usize
+      Let name=g
+        Type alias=RM
+        Expression identifier name=ar
+          Type alias=RM
+      Statement
+        Expression =
+          Type alias=RM
+          Expression identifier name=g
+            Type alias=RM
+          Expression literal text="6"
+            Type builtin=i32
+      Let name=h
+        Type builtin=i32
+        Expression identifier name=a
+          Type ref
+            Type builtin=i32
+      Let name=k
+        Type builtin=i32
+        Expression identifier name=c
+          Type ref
+            Type builtin=i32 mut
+      Expression +
+        Type builtin=i32
+        Expression identifier name=h
+          Type builtin=i32
+        Expression identifier name=k
+          Type builtin=i32

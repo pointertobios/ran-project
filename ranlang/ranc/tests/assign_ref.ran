@@ -1,0 +1,11 @@
+type RM = &mut i32;
+
+fn f(x: mut i32, r: RM, m: mut *i32, p: *i32, ap: *mut i32, ri: &i32, y: mut i32) {
+    x = 1;
+    x = r;
+    x = ri;
+    x = y;
+    r = 2;
+    m = p;
+    *ap = 3;
+}

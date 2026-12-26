@@ -1,0 +1,15 @@
+fn take(a: [i32; 2]) -> [i32; 2] {
+    a
+}
+
+fn f(ma: [mut i32; 2], mm: mut [mut i32; 2], nested: [[mut i32; 2]; 2], flag: bool) -> i32 {
+    let a: [i32; 2] = ma;
+    let b = take(ma);
+    let c: [i32; 2] = mm;
+    let d: [i32; 2] = if flag { ma } else { mm };
+    let n: [[i32; 2]; 2] = nested;
+    let keep = ma;
+    let rk: &mut i32 = keep[0];
+    let r: &i32 = a[0];
+    b[0]
+}

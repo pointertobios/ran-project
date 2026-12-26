@@ -1,0 +1,102 @@
+AST
+AstRoot
+  FunctionDecl name=f
+    Params
+      Param name=p
+        Type ptr
+          Type builtin=i32
+      Param name=q
+        Type ptr
+          Type builtin=i32
+      Param name=mp
+        Type ptr
+          Type builtin=i32 mut
+      Param name=mq
+        Type ptr
+          Type builtin=i32 mut
+      Param name=z
+        Type ptr mut
+          Type builtin=i32
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Let name=a
+        Expression ==
+          Type builtin=bool
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+          Expression identifier name=q
+            Type ptr
+              Type builtin=i32
+      Let name=b
+        Expression !=
+          Type builtin=bool
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+          Expression identifier name=q
+            Type ptr
+              Type builtin=i32
+      Let name=c
+        Expression ==
+          Type builtin=bool
+          Expression identifier name=mp
+            Type ptr
+              Type builtin=i32 mut
+          Expression identifier name=mq
+            Type ptr
+              Type builtin=i32 mut
+      Let name=d
+        Expression ==
+          Type builtin=bool
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+          Expression literal text="nullptr"
+            Type ptr
+              Type builtin=i32
+      Let name=e
+        Expression ==
+          Type builtin=bool
+          Expression literal text="nullptr"
+            Type builtin=nullptr
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+      Let name=g
+        Expression !=
+          Type builtin=bool
+          Expression literal text="nullptr"
+            Type builtin=nullptr
+          Expression literal text="nullptr"
+            Type builtin=nullptr
+      Let name=h
+        Expression ==
+          Type builtin=bool
+          Expression identifier name=mp
+            Type ptr
+              Type builtin=i32 mut
+          Expression literal text="nullptr"
+            Type ptr
+              Type builtin=i32 mut
+      Let name=j
+        Expression ==
+          Type builtin=bool
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+          Expression identifier name=z
+            Type ptr mut
+              Type builtin=i32
+      Let name=k
+        Expression ==
+          Type builtin=bool
+          Expression as
+            Type builtin=usize
+            Expression identifier name=p
+              Type ptr
+                Type builtin=i32
+          Expression literal text="0"
+            Type builtin=usize

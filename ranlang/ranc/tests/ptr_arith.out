@@ -1,0 +1,113 @@
+AST
+AstRoot
+  FunctionDecl name=ptr_ops
+    Params
+      Param name=x
+        Type builtin=i32 mut
+      Param name=y
+        Type builtin=i32
+      Param name=p
+        Type ptr
+          Type builtin=i32
+      Param name=q
+        Type ptr
+          Type builtin=i32
+      Param name=mp
+        Type ptr
+          Type builtin=i32 mut
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Let name=a
+        Type ptr
+          Type builtin=i32 mut
+        Expression &
+          Type ptr
+            Type builtin=i32 mut
+          Expression identifier name=x
+            Type builtin=i32 mut
+      Let name=b
+        Type ptr
+          Type builtin=i32
+        Expression &
+          Type ptr
+            Type builtin=i32
+          Expression identifier name=y
+            Type builtin=i32
+      Let name=c
+        Type ptr
+          Type builtin=i32
+        Expression +
+          Type ptr
+            Type builtin=i32
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+          Expression literal text="1"
+            Type builtin=usize
+      Let name=d
+        Type ptr
+          Type builtin=i32
+        Expression +
+          Type ptr
+            Type builtin=i32
+          Expression literal text="2"
+            Type builtin=usize
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+      Let name=e
+        Type ptr
+          Type builtin=i32
+        Expression -
+          Type ptr
+            Type builtin=i32
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+          Expression literal text="3"
+            Type builtin=usize
+      Let name=diff
+        Type builtin=isize
+        Expression -
+          Type builtin=isize
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+          Expression identifier name=q
+            Type ptr
+              Type builtin=i32
+      Let name=deref
+        Type ptr
+          Type builtin=i32
+        Expression &
+          Type ptr
+            Type builtin=i32
+          Expression *
+            Type builtin=i32
+            Expression identifier name=p
+              Type ptr
+                Type builtin=i32
+      Let name=pp
+        Type ptr
+          Type ptr
+            Type builtin=i32
+        Expression &
+          Type ptr
+            Type ptr
+              Type builtin=i32
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+      Let name=mp2
+        Type ptr
+          Type builtin=i32 mut
+        Expression +
+          Type ptr
+            Type builtin=i32 mut
+          Expression identifier name=mp
+            Type ptr
+              Type builtin=i32 mut
+          Expression literal text="1"
+            Type builtin=usize

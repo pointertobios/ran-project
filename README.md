@@ -11,7 +11,7 @@ ran-project 是一个从零开始的自举式 x86-64 工具链项目。它不依
 - [`rasm/`](rasm/README.md)：两趟式 x86-64 汇编器，输出 `ROBJ` 目标文件。
 - [`rld/`](rld/README.md)：链接器，生成 ELF64、原始镜像或合并 `ROBJ` 库；格式见
   [`rld/OBJECT_FORMAT.md`](rld/OBJECT_FORMAT.md)。
-- [`texted/`](texted/README.md)：行列号文本编辑器，用于通过自身工具链维护源码。
+- [`texted/`](texted/README.md)：使用 ranlang 编写的行列号文本编辑器，用于通过自身工具链维护源码。
 - [`rmake/`](rmake/README.md)：轻量 Makefile 构建工具。
 - [`ranlang/`](ranlang/libran/README.md)：ranlang 语言项目。
   - [`ranlang/libran/`](ranlang/libran/README.md)：编译器前端库。
@@ -48,8 +48,7 @@ ran-project 是一个从零开始的自举式 x86-64 工具链项目。它不依
 - 只使用仓库自身工具链与产物，不使用外部汇编器、链接器、反汇编器、编译器、`objcopy`/`objdump` 或脚本
   工具生成、修改源码。
 - 文本源码修改通过 `.install/texted` 手工完成；`rasm` 只负责汇编，不改写源文件。
-- 为 `rasm` 增加指令/语法支持并汇编出新版后，立即用新支持替换 `rasm/src/` 各模块与
-  `texted/texted.rasm` 中对应的原始字节/旧写法，再重新汇编并验证逐字节一致与自举保持。
+- 为 `rasm` 增加指令/语法支持并汇编出新版后，立即用新支持替换 `rasm/src/` 各模块中对应的原始字节/旧写法，再重新汇编并验证逐字节一致与自举保持。
 
 ### 源码与模块
 
@@ -59,12 +58,13 @@ ran-project 是一个从零开始的自举式 x86-64 工具链项目。它不依
 - 标准库分为平台无关的 `std.core` 与可依赖操作系统的其余命名空间；平台实现文件使用
   `.linux.rasm` / `.linux.rasmh` 后缀，且只能被跨平台实现文件间接 include 和调用。
 - 头文件搜索可通过 `--include-dir <dir>` 多次指定；`.include` 相对路径找不到时按指定顺序搜索。
+- 编译器不能因类型大小不确定或类型过大而生成隐式内存分配：生成代码只能使用寄存器或栈空间完成按值传递与复制，堆内存分配必须是程序的显式行为。
 
 ### 构建与安装
 
 - `build/` 按原程序目录结构保存全部中间产物与目标产物；构建目标不得写入 `.install/`。
 - `install` 目标把 `rasm`、`rld`、`texted`、`rmake`、`ranc`、`libran.ranlib`、`std.ranlib` 与
-  `std.core.ranlib` 安装到 `.install/`。
+  `std.core.ranlib`、`linux_startup.obj` 安装到 `.install/`。
 - `.install/rasm`、`.install/rld` 与 `.install/rmake` 纳入 git；其它安装产物由 `install` 生成。
 - rmake 的 Makefile 子集见 [`rmake/README.md`](rmake/README.md)。
 

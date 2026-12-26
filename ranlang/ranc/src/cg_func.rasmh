@@ -1,0 +1,838 @@
+// ranc 后端函数与调用代码生成
+
+cg_arg_reg_id: // rdi=序号 0..5 -> rax=寄存器编号
+    cmp rdi, 0
+    je cg_ari_rdi
+    cmp rdi, 1
+    je cg_ari_rsi
+    cmp rdi, 2
+    je cg_ari_rdx
+    cmp rdi, 3
+    je cg_ari_rcx
+    cmp rdi, 4
+    je cg_ari_r8
+    mov eax, 6
+    ret
+cg_ari_rdi:
+    mov eax, 4
+    ret
+cg_ari_rsi:
+    mov eax, 3
+    ret
+cg_ari_rdx:
+    mov eax, 2
+    ret
+cg_ari_rcx:
+    mov eax, 1
+    ret
+cg_ari_r8:
+    mov eax, 5
+    ret
+
+cg_plan_call_stack: // rdi=AN_TYPES 参数类型列表节点, rsi=返回大小, rdx=约定 -> rax=对齐后的栈参数字节数
+{
+    alias PCS_LIST = rsp
+    alias PCS_RETSIZE = rsp + 0x8
+    alias PCS_CONV = rsp + 0x10
+    alias PCS_CUR = rsp + 0x18
+    alias PCS_REGL = rsp + 0x20
+    alias PCS_STACK = rsp + 0x28
+    alias PCS_WORDS = rsp + 0x30
+    push rbx
+    sub rsp, 0x38
+    mov [PCS_LIST], rdi
+    mov [PCS_RETSIZE], rsi
+    mov [PCS_CONV], rdx
+    mov qword [PCS_REGL], 6
+    mov qword [PCS_STACK], 0
+    cmp qword [PCS_RETSIZE], 16
+    jbe cg_pcs_params
+    cmp qword [PCS_CONV], AN_CONV_STDCALL
+    je cg_pcs_hidden_stack
+    cmp qword [PCS_REGL], 1
+    jb cg_pcs_hidden_stack
+    dec qword [PCS_REGL]
+    jmp cg_pcs_params
+cg_pcs_hidden_stack:
+    inc qword [PCS_STACK]
+cg_pcs_params:
+    test rdi, rdi
+    je cg_pcs_finish
+    mov rdi, [PCS_LIST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [PCS_CUR], rcx
+cg_pcs_loop:
+    mov rcx, [PCS_CUR]
+    test rcx, rcx
+    je cg_pcs_finish
+    mov rdi, rcx
+    call cg_type_size
+    add rax, 7
+    shr rax, 3
+    mov [PCS_WORDS], rax
+    cmp qword [PCS_CONV], AN_CONV_STDCALL
+    je cg_pcs_stack
+    cmp rax, [PCS_REGL]
+    ja cg_pcs_stack
+    sub [PCS_REGL], rax
+    jmp cg_pcs_next
+cg_pcs_stack:
+    add [PCS_STACK], rax
+cg_pcs_next:
+    mov rdi, [PCS_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [PCS_CUR], rcx
+    jmp cg_pcs_loop
+cg_pcs_finish:
+    mov rdi, [PCS_STACK]
+    shl rdi, 3
+    mov rsi, 16
+    call cg_align_up
+    add rsp, 0x38
+    pop rbx
+    ret
+}
+
+cg_plan_params_stack: // rdi=AN_PARAMS 节点, rsi=返回大小, rdx=约定 -> rax=对齐后的栈参数字节数
+{
+    alias PPS_LIST = rsp
+    alias PPS_RETSIZE = rsp + 0x8
+    alias PPS_CONV = rsp + 0x10
+    alias PPS_CUR = rsp + 0x18
+    alias PPS_REGL = rsp + 0x20
+    alias PPS_STACK = rsp + 0x28
+    alias PPS_WORDS = rsp + 0x30
+    alias PPS_TYPE = rsp + 0x38
+    push rbx
+    sub rsp, 0x40
+    mov [PPS_LIST], rdi
+    mov [PPS_RETSIZE], rsi
+    mov [PPS_CONV], rdx
+    mov qword [PPS_REGL], 6
+    mov qword [PPS_STACK], 0
+    cmp qword [PPS_RETSIZE], 16
+    jbe cg_pps_params
+    cmp qword [PPS_CONV], AN_CONV_STDCALL
+    je cg_pps_hidden_stack
+    cmp qword [PPS_REGL], 1
+    jb cg_pps_hidden_stack
+    dec qword [PPS_REGL]
+    jmp cg_pps_params
+cg_pps_hidden_stack:
+    inc qword [PPS_STACK]
+cg_pps_params:
+    mov rdi, [PPS_LIST]
+    test rdi, rdi
+    je cg_pps_finish
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [PPS_CUR], rcx
+cg_pps_loop:
+    mov rcx, [PPS_CUR]
+    test rcx, rcx
+    je cg_pps_finish
+    mov rdi, rcx
+    call cg_find_type_child
+    mov [PPS_TYPE], rax
+    mov rdi, rax
+    call cg_type_size
+    add rax, 7
+    shr rax, 3
+    mov [PPS_WORDS], rax
+    cmp qword [PPS_CONV], AN_CONV_STDCALL
+    je cg_pps_stack
+    cmp rax, [PPS_REGL]
+    ja cg_pps_stack
+    sub [PPS_REGL], rax
+    jmp cg_pps_next
+cg_pps_stack:
+    add [PPS_STACK], rax
+cg_pps_next:
+    mov rdi, [PPS_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [PPS_CUR], rcx
+    jmp cg_pps_loop
+cg_pps_finish:
+    mov rdi, [PPS_STACK]
+    shl rdi, 3
+    mov rsi, 16
+    call cg_align_up
+    add rsp, 0x40
+    pop rbx
+    ret
+}
+
+cg_emit_call: // rdi=调用表达式节点 -> rax=返回值槽偏移
+{
+    alias EC_NODE = rsp
+    alias EC_CALLEE_W = rsp + 0x8
+    alias EC_CALLEE = rsp + 0x10
+    alias EC_ARGS = rsp + 0x18
+    alias EC_FUNCT = rsp + 0x20
+    alias EC_PARAMS = rsp + 0x28
+    alias EC_RETT = rsp + 0x30
+    alias EC_CONV = rsp + 0x38
+    alias EC_RETSIZE = rsp + 0x40
+    alias EC_RETSLOT = rsp + 0x48
+    alias EC_CALLEESLOT = rsp + 0x50
+    alias EC_COUNT = rsp + 0x58
+    alias EC_OLDTOP = rsp + 0x60
+    alias EC_WRITE = rsp + 0x68
+    alias EC_P = rsp + 0x70
+    alias EC_RETLABEL = rsp + 0x78
+    alias EC_CURP = rsp + 0x80
+    alias EC_CURA = rsp + 0x88
+    alias EC_ICUR = rsp + 0x90
+    alias EC_ARGP = rsp + 0x98
+    alias EC_REGIDX = rsp + 0xa0
+    alias EC_STKIDX = rsp + 0xa8
+    alias EC_PTYPE = rsp + 0xb0
+    alias EC_WORDS = rsp + 0xb8
+    alias EC_SLOT = rsp + 0xc0
+    alias EC_K = rsp + 0xc8
+    alias EC_TMPX = rsp + 0xd0
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0xd8
+    mov [EC_NODE], rdi
+    mov rdi, [EC_NODE]
+    mov rsi, AN_CALLEE
+    call cg_find_child_kind
+    mov [EC_CALLEE_W], rax
+    mov rdi, [EC_NODE]
+    mov rsi, AN_ARGS
+    call cg_find_child_kind
+    mov [EC_ARGS], rax
+    mov rdi, [EC_CALLEE_W]
+    xor esi, esi
+    call cg_nth_child
+    mov [EC_CALLEE], rax
+    mov rdi, rax
+    call cg_expr_type
+    mov rdi, rax
+    call cg_type_eval_node
+    mov rbx, rax
+    shl rbx, 6
+    add rbx, [AST_BUF + RB_PTR]
+    mov rax, [rbx + AN_KIND]
+    cmp rax, AN_TYPE_FUNC
+    je cg_ec_have_func
+    cmp rax, AN_TYPE_PTR
+    jne cg_ec_fail
+    mov rdi, [rbx + AN_FIRST]
+    call cg_type_unwrap
+    mov rbx, rax
+    shl rbx, 6
+    add rbx, [AST_BUF + RB_PTR]
+    cmp qword [rbx + AN_KIND], AN_TYPE_FUNC
+    jne cg_ec_fail
+cg_ec_have_func:
+    mov rax, rbx
+    // rbx 是函数类型节点指针，保存其索引
+    mov rcx, rax
+    sub rcx, [AST_BUF + RB_PTR]
+    shr rcx, 6
+    mov [EC_FUNCT], rcx
+    mov rcx, [rbx + AN_OP_ID]
+    and ecx, 3
+    mov [EC_CONV], rcx
+    mov rcx, [rbx + AN_FIRST]
+    mov [EC_PARAMS], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EC_RETT], rcx
+    mov rdi, rcx
+    call cg_type_size
+    mov [EC_RETSIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [EC_RETSLOT], rax
+    mov rdi, [EC_CALLEE]
+    call cg_eval_slot
+    mov [EC_CALLEESLOT], rax
+    mov rdi, [EC_ARGS]
+    call cg_count_children
+    mov [EC_COUNT], rax
+    mov rcx, [CG_ARGS_TOP]
+    mov [EC_OLDTOP], rcx
+    mov [EC_WRITE], rcx
+    shl rax, 3
+    add rcx, rax
+    mov [CG_ARGS_TOP], rcx
+    mov rdi, [EC_PARAMS]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [EC_CURP], rcx
+    mov rdi, [EC_ARGS]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [EC_CURA], rcx
+    mov qword [EC_ICUR], 0
+cg_ec_arg_loop:
+    mov rax, [EC_ICUR]
+    cmp rax, [EC_COUNT]
+    jae cg_ec_args_done
+    mov rdi, [EC_CURA]
+    call cg_expr_raw
+    mov rbx, rax
+    mov rdi, [EC_CURA]
+    call cg_expr_type
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [EC_CURP]
+    call cg_convert_slot
+    mov [EC_TMPX], rax
+    mov rdi, [EC_CURP]
+    call cg_type_needs_resource_copy
+    test eax, eax
+    je cg_ec_arg_store
+    mov rdi, [EC_CURP]
+    call cg_type_size
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [EC_SLOT], rax
+    mov rdi, [EC_TMPX]
+    mov rsi, rax
+    mov rdx, [EC_CURP]
+    call cg_emit_value_copy
+    mov rax, [EC_SLOT]
+    mov [EC_TMPX], rax
+cg_ec_arg_store:
+    mov rax, [EC_TMPX]
+    mov rcx, [EC_WRITE]
+    mov [rcx], rax
+    add qword [EC_WRITE], 8
+    mov rdi, [EC_CURP]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EC_CURP], rcx
+    mov rdi, [EC_CURA]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EC_CURA], rcx
+    inc qword [EC_ICUR]
+    jmp cg_ec_arg_loop
+cg_ec_args_done:
+    mov rdi, [EC_PARAMS]
+    mov rsi, [EC_RETSIZE]
+    mov rdx, [EC_CONV]
+    call cg_plan_call_stack
+    mov [EC_P], rax
+    cmp rax, 0
+    je cg_ec_no_sub
+    mov rdi, rax
+    call cg_emit_sub_rsp_imm
+cg_ec_no_sub:
+    mov qword [EC_REGIDX], 0
+    mov qword [EC_STKIDX], 0
+    cmp qword [EC_RETSIZE], 16
+    jbe cg_ec_args_emit
+    // 隐藏返回指针参数
+    cmp qword [EC_CONV], AN_CONV_STDCALL
+    je cg_ec_hidden_stack
+    mov rax, [EC_REGIDX]
+    cmp rax, 6
+    jae cg_ec_hidden_stack
+    mov rdi, rax
+    call cg_arg_reg_id
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, [EC_RETSLOT]
+    call cg_emit_lea_reg_off
+    inc qword [EC_REGIDX]
+    jmp cg_ec_args_emit
+cg_ec_hidden_stack:
+    mov rdi, 0
+    mov rsi, [EC_RETSLOT]
+    call cg_emit_lea_reg_off
+    mov rdi, [EC_STKIDX]
+    shl rdi, 3
+    mov rsi, 0
+    call cg_emit_mov_qword_rsp
+    inc qword [EC_STKIDX]
+cg_ec_args_emit:
+    mov rdi, [EC_PARAMS]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [EC_CURP], rcx
+    mov rax, [EC_OLDTOP]
+    mov [EC_ARGP], rax
+    mov qword [EC_ICUR], 0
+cg_ec_emit_loop:
+    mov rax, [EC_ICUR]
+    cmp rax, [EC_COUNT]
+    jae cg_ec_emit_done
+    mov rdi, [EC_CURP]
+    mov [EC_PTYPE], rdi
+    call cg_type_size
+    add rax, 7
+    shr rax, 3
+    mov [EC_WORDS], rax
+    // 判断是否整体放入栈
+    cmp qword [EC_CONV], AN_CONV_STDCALL
+    je cg_ec_to_stack
+    mov rcx, 6
+    sub rcx, [EC_REGIDX]
+    cmp rax, rcx
+    ja cg_ec_to_stack
+    // 寄存器传递
+    mov qword [EC_K], 0
+cg_ec_reg_loop:
+    mov rax, [EC_K]
+    cmp rax, [EC_WORDS]
+    jae cg_ec_emit_next
+    mov rdi, [EC_REGIDX]
+    call cg_arg_reg_id
+    mov rbx, rax
+    mov rdi, [EC_ARGP]
+    mov rax, [rdi]
+    mov [EC_SLOT], rax
+    mov rdx, rax
+    mov rax, [EC_K]
+    shl rax, 3
+    sub rdx, rax
+    mov rdi, rbx
+    mov rsi, rdx
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    inc qword [EC_REGIDX]
+    inc qword [EC_K]
+    jmp cg_ec_reg_loop
+cg_ec_to_stack:
+    mov qword [EC_K], 0
+cg_ec_stack_loop:
+    mov rax, [EC_K]
+    cmp rax, [EC_WORDS]
+    jae cg_ec_emit_next
+    mov rdi, [EC_ARGP]
+    mov rax, [rdi]
+    mov rdx, rax
+    mov rax, [EC_K]
+    shl rax, 3
+    sub rdx, rax
+    mov rdi, 0
+    mov rsi, rdx
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, [EC_STKIDX]
+    shl rdi, 3
+    mov rsi, 0
+    call cg_emit_mov_qword_rsp
+    inc qword [EC_STKIDX]
+    inc qword [EC_K]
+    jmp cg_ec_stack_loop
+cg_ec_emit_next:
+    add qword [EC_ARGP], 8
+    mov rdi, [EC_CURP]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EC_CURP], rcx
+    inc qword [EC_ICUR]
+    jmp cg_ec_emit_loop
+cg_ec_emit_done:
+    call cg_new_label
+    mov [EC_RETLABEL], rax
+    mov rdi, 0
+    mov rsi, rax
+    call cg_emit_lea_reg_label
+    call cg_emit_push_rax
+    mov rdi, 0
+    mov rsi, [EC_CALLEESLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+lea rdi, [rel cg_call_jmp_rax]
+lea rsi, [rel cg_call_jmp_rax_end]
+    call out_static
+    mov rdi, [EC_RETLABEL]
+    call cg_emit_label
+    cmp qword [EC_P], 0
+    je cg_ec_no_add
+    cmp qword [EC_CONV], AN_CONV_STDCALL
+    je cg_ec_no_add
+    mov rdi, [EC_P]
+    call cg_emit_add_rsp_imm
+cg_ec_no_add:
+    mov rax, [EC_RETSIZE]
+    cmp rax, 0
+    je cg_ec_ret_done
+    cmp rax, 8
+    jbe cg_ec_ret_small
+    cmp rax, 16
+    ja cg_ec_ret_done
+    mov rdi, 0
+    mov rsi, [EC_RETSLOT]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rdi, 2
+    mov rsi, [EC_RETSLOT]
+    sub rsi, 8
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    jmp cg_ec_ret_done
+cg_ec_ret_small:
+    mov rdi, 0
+    mov rsi, [EC_RETSLOT]
+    mov rdx, [EC_RETSIZE]
+    call cg_emit_store_reg_off
+cg_ec_ret_done:
+    mov rax, [EC_OLDTOP]
+    mov [CG_ARGS_TOP], rax
+    mov rax, [EC_RETSLOT]
+    add rsp, 0xd8
+    pop r13
+    pop r12
+    pop rbx
+    ret
+cg_ec_fail:
+    mov rdi, [EC_NODE]
+    jmp cg_unknown_name
+}
+
+cg_call_jmp_rax:
+    .str "    jmp rax\n"
+cg_call_jmp_rax_end:
+
+cg_emit_function: // rdi=AN_FUNC 节点 -> 生成函数汇编
+{
+    alias FN_NODE = rsp
+    alias FN_PTR = rsp + 0x8
+    alias FN_LEN = rsp + 0x10
+    alias FN_PARAMS = rsp + 0x18
+    alias FN_BODY = rsp + 0x20
+    alias FN_RTNODE = rsp + 0x28
+    alias FN_RETT = rsp + 0x30
+    alias FN_CONV = rsp + 0x38
+    alias FN_RETSIZE = rsp + 0x40
+    alias FN_RETSLOT = rsp + 0x48
+    alias FN_HIDDEN = rsp + 0x50
+    alias FN_CUR = rsp + 0x58
+    alias FN_REGIDX = rsp + 0x60
+    alias FN_STKIDX = rsp + 0x68
+    alias FN_ENTRY = rsp + 0x70
+    alias FN_OFF = rsp + 0x78
+    alias FN_PTYPE = rsp + 0x80
+    alias FN_SIZE = rsp + 0x88
+    alias FN_WORDS = rsp + 0x90
+    alias FN_K = rsp + 0x98
+    alias FN_B = rsp + 0xa0
+    alias FN_FRAME = rsp + 0xa8
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0xb0
+    mov [FN_NODE], rdi
+    mov qword [CG_SLOT_TOP], 0
+    mov qword [CG_VAR_BUF + RB_LEN], 0
+    mov qword [CG_LOOP_DEPTH], 0
+    call cg_node_name
+    mov [FN_PTR], rax
+    mov [FN_LEN], rdx
+    mov rdi, [FN_NODE]
+    mov rsi, AN_PARAMS
+    call cg_find_child_kind
+    mov [FN_PARAMS], rax
+    mov rdi, [FN_NODE]
+    mov rsi, AN_BODY
+    call cg_find_child_kind
+    mov [FN_BODY], rax
+    mov rdi, [FN_NODE]
+    mov rsi, AN_RETURNTYPE
+    call cg_find_child_kind
+    mov [FN_RTNODE], rax
+    mov rdi, rax
+    call cg_find_type_child
+    mov [FN_RETT], rax
+    mov rdi, [FN_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_DECL_FLAGS]
+    mov rdx, rcx
+    shr rdx, 3
+    and edx, 3
+    mov r8d, AN_CONV_RANLANG
+    cmp edx, r8d
+    jne cg_fn_conv_ready
+    mov r9, AN_FLAG_EXTERN
+    or r9, AN_FLAG_EXPORT
+    test rcx, r9
+    je cg_fn_conv_ready
+    mov edx, AN_CONV_C
+cg_fn_conv_ready:
+    mov [FN_CONV], rdx
+    mov [CG_CUR_CONV], rdx
+    mov rdi, [FN_RETT]
+    call cg_type_size
+    mov [FN_RETSIZE], rax
+    mov [CG_RET_SIZE], rax
+    mov rcx, [FN_RETT]
+    mov [CG_RET_TYPE], rcx
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [FN_RETSLOT], rax
+    mov [CG_RET_SLOT], rax
+    mov qword [FN_HIDDEN], 0
+    cmp qword [FN_RETSIZE], 16
+    jbe cg_fn_no_hidden
+    mov rdi, 8
+    call cg_slot_alloc
+    mov [FN_HIDDEN], rax
+cg_fn_no_hidden:
+    mov rax, [FN_HIDDEN]
+    mov [CG_HIDDEN_SLOT], rax
+    // 注册参数局部槽
+    mov rdi, [FN_PARAMS]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [FN_CUR], rcx
+cg_fn_param_reg_loop:
+    mov rcx, [FN_CUR]
+    test rcx, rcx
+    je cg_fn_param_reg_done
+    mov rdi, rcx
+    call cg_node_name
+    mov r12, rax
+    mov r13, rdx
+    mov rdi, [FN_CUR]
+    call cg_find_type_child
+    mov r14, rax
+    mov rdi, rax
+    call cg_type_size
+    mov rdi, rax
+    call cg_slot_alloc
+    mov r15, rax
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, CVK_LOCAL
+    mov rcx, r15
+    mov r8, r14
+    call cg_var_add
+    mov rdi, [FN_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [FN_CUR], rcx
+    jmp cg_fn_param_reg_loop
+cg_fn_param_reg_done:
+    // 函数标签
+    mov rdi, [FN_PTR]
+    mov rsi, [FN_LEN]
+    call cg_emit_sym
+    lea rdi, [rel cg_colon_nl]
+    lea rsi, [rel cg_colon_nl_end]
+    call out_static
+    // 序言
+    lea rdi, [rel cg_push_rbp]
+    lea rsi, [rel cg_push_rbp_end]
+    call out_static
+    lea rdi, [rel cg_mov_rbp_rsp]
+    lea rsi, [rel cg_mov_rbp_rsp_end]
+    call out_static
+    lea rdi, [rel cg_fn_sub_rsp]
+    lea rsi, [rel cg_fn_sub_rsp_end]
+    call out_static
+    mov rax, [OUT_BUF + RB_LEN]
+    add rax, 2
+    mov [CG_PATCH_POS], rax
+    mov rdi, 0
+    call cg_out_hex64
+    call cg_emit_nl
+    // 装入传入参数
+    mov qword [FN_REGIDX], 0
+    mov qword [FN_STKIDX], 0
+    cmp qword [FN_HIDDEN], 0
+    je cg_fn_load_params
+    cmp qword [FN_CONV], AN_CONV_STDCALL
+    je cg_fn_hidden_stack
+    cmp qword [FN_REGIDX], 6
+    jae cg_fn_hidden_stack
+    mov rdi, [FN_REGIDX]
+    call cg_arg_reg_id
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, [FN_HIDDEN]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    inc qword [FN_REGIDX]
+    jmp cg_fn_load_params
+cg_fn_hidden_stack:
+    mov rdi, 0
+    mov rsi, [FN_STKIDX]
+    shl rsi, 3
+    add rsi, 16
+    call cg_emit_load_qword_rbp_pos
+    mov rdi, 0
+    mov rsi, [FN_HIDDEN]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    inc qword [FN_STKIDX]
+cg_fn_load_params:
+    mov rdi, [FN_PARAMS]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [FN_CUR], rcx
+cg_fn_load_loop:
+    mov rcx, [FN_CUR]
+    test rcx, rcx
+    je cg_fn_load_done
+    mov rdi, rcx
+    call cg_node_name
+    mov rdi, rax
+    mov rsi, rdx
+    call cg_var_find
+    mov [FN_ENTRY], rax
+    mov rbx, [rax + CV_OFFSET]
+    mov [FN_OFF], rbx
+    mov rax, [rax + CV_TYPE]
+    mov [FN_PTYPE], rax
+    mov rdi, rax
+    call cg_type_size
+    add rax, 7
+    shr rax, 3
+    mov [FN_WORDS], rax
+    cmp qword [FN_CONV], AN_CONV_STDCALL
+    je cg_fn_param_stack
+    mov rcx, 6
+    sub rcx, [FN_REGIDX]
+    cmp rax, rcx
+    ja cg_fn_param_stack
+    mov qword [FN_K], 0
+cg_fn_param_reg_word:
+    mov rax, [FN_K]
+    cmp rax, [FN_WORDS]
+    jae cg_fn_param_next
+    mov rdi, [FN_REGIDX]
+    call cg_arg_reg_id
+    mov rbx, rax
+    mov rsi, [FN_OFF]
+    mov rax, [FN_K]
+    shl rax, 3
+    sub rsi, rax
+    mov rdi, rbx
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    inc qword [FN_REGIDX]
+    inc qword [FN_K]
+    jmp cg_fn_param_reg_word
+cg_fn_param_stack:
+    mov qword [FN_K], 0
+cg_fn_param_stack_word:
+    mov rax, [FN_K]
+    cmp rax, [FN_WORDS]
+    jae cg_fn_param_next
+    mov rdi, 0
+    mov rsi, [FN_STKIDX]
+    shl rsi, 3
+    add rsi, 16
+    call cg_emit_load_qword_rbp_pos
+    mov rdi, 0
+    mov rsi, [FN_OFF]
+    mov rax, [FN_K]
+    shl rax, 3
+    sub rsi, rax
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    inc qword [FN_STKIDX]
+    inc qword [FN_K]
+    jmp cg_fn_param_stack_word
+cg_fn_param_next:
+    mov rdi, [FN_CUR]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [FN_CUR], rcx
+    jmp cg_fn_load_loop
+cg_fn_load_done:
+    call cg_new_label
+    mov [CG_RET_LABEL], rax
+    mov rdi, [FN_BODY]
+    mov rsi, [FN_RETT]
+    mov rdx, [CG_RET_SLOT]
+    call cg_emit_block_items
+    mov rdi, [CG_RET_LABEL]
+    call cg_emit_label
+    // 装入返回值
+    mov rax, [FN_RETSIZE]
+    cmp rax, 0
+    je cg_fn_ret_done
+    cmp rax, 8
+    jbe cg_fn_ret_small
+    cmp rax, 16
+    ja cg_fn_ret_large
+    mov rdi, 0
+    mov rsi, [FN_RETSLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 2
+    mov rsi, [FN_RETSLOT]
+    sub rsi, 8
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    jmp cg_fn_ret_done
+cg_fn_ret_small:
+    mov rdi, 0
+    mov rsi, [FN_RETSLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    jmp cg_fn_ret_done
+cg_fn_ret_large:
+    mov rdi, 7
+    mov rsi, [FN_HIDDEN]
+    call cg_emit_load_ptr_reg_off
+    mov rdi, [FN_RETSLOT]
+    call cg_emit_lea_r11_off
+    mov rdi, [FN_RETSIZE]
+    call cg_emit_copy_r11_r10
+cg_fn_ret_done:
+    lea rdi, [rel cg_mov_rsp_rbp]
+    lea rsi, [rel cg_mov_rsp_rbp_end]
+    call out_static
+    lea rdi, [rel cg_pop_rbp]
+    lea rsi, [rel cg_pop_rbp_end]
+    call out_static
+    mov rdi, [FN_PARAMS]
+    mov rsi, [FN_RETSIZE]
+    mov rdx, [FN_CONV]
+    call cg_plan_params_stack
+    cmp qword [FN_CONV], AN_CONV_STDCALL
+    jne cg_fn_plain_ret
+    mov [FN_B], rax
+    mov rdi, rax
+    call cg_emit_ret_imm
+    jmp cg_fn_patch
+cg_fn_plain_ret:
+    lea rdi, [rel cg_ret]
+    lea rsi, [rel cg_ret_end]
+    call out_static
+cg_fn_patch:
+    mov rdi, [CG_SLOT_TOP]
+    mov rsi, 16
+    call cg_align_up
+    mov [FN_FRAME], rax
+    mov rdi, [CG_PATCH_POS]
+    mov rsi, [FN_FRAME]
+    call cg_patch_hex64
+    add rsp, 0xb0
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_emit_nested_function: // rdi=嵌套函数节点（占位：暂不生成代码）
+    ret
+
+cg_fn_sub_rsp:
+    .str "    sub rsp, "
+cg_fn_sub_rsp_end:

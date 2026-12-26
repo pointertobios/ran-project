@@ -5,12 +5,14 @@ parse_unary: // -> rax=表达式节点索引
     alias PU_LEN = rsp + 0x10
     alias PU_NEXT = rsp + 0x18
     alias PU_CHILD = rsp + 0x20
+    alias PU_TOK = rsp + 0x28
+    alias PU_SAVE_CTX = rsp + 0x30
     push rbx
     push r12
     push r13
     push r14
     push r15
-    sub rsp, 0x28
+    sub rsp, 0x38
     call expr_skip_trivia
     mov rax, [EXPR_CHILD]
     test rax, rax
@@ -23,10 +25,13 @@ parse_unary: // -> rax=表达式节点索引
     mov rcx, [rax + TT_NEXT]
     mov [PU_NEXT], rcx
     mov r14, [rax + TT_TOKIDX]
+    mov [PU_TOK], r14
     mov rdi, r14
     call tok1_ptr
     mov rbx, rax
     mov rcx, [rbx + TK_KIND]
+    cmp rcx, TK_IDENT
+    je pu_maybe_sizeof
     cmp rcx, TK_PUNCT
     jne pu_primary
     mov rcx, [rbx + TK_SUB]
@@ -42,9 +47,36 @@ parse_unary: // -> rax=表达式节点索引
     je pu_bnot
     cmp edx, 0x2a
     je pu_deref
+    cmp edx, 0x2b
+    je pu_pos
+    cmp edx, 0x26
+    je pu_addr
     jmp pu_primary
+pu_maybe_sizeof:
+    cmp qword [rbx + TK_SUB], 0
+    jne pu_primary
+    cmp qword [rbx + TK_LEN], 6
+    jne pu_primary
+    mov rdx, [rbx + TK_PTR]
+    cmp byte [rdx], 0x73
+    jne pu_primary
+    cmp byte [rdx + 0x1], 0x69
+    jne pu_primary
+    cmp byte [rdx + 0x2], 0x7a
+    jne pu_primary
+    cmp byte [rdx + 0x3], 0x65
+    jne pu_primary
+    cmp byte [rdx + 0x4], 0x6f
+    jne pu_primary
+    cmp byte [rdx + 0x5], 0x66
+    jne pu_primary
+    mov qword [PU_OPID], OP_SIZEOF
+    jmp pu_common
 pu_neg:
     mov qword [PU_OPID], OP_NEG
+    jmp pu_common
+pu_pos:
+    mov qword [PU_OPID], OP_POS
     jmp pu_common
 pu_lnot:
     mov qword [PU_OPID], OP_LNOT
@@ -54,15 +86,26 @@ pu_bnot:
     jmp pu_common
 pu_deref:
     mov qword [PU_OPID], OP_DEREF
+    jmp pu_common
+pu_addr:
+    mov qword [PU_OPID], OP_ADDR
 pu_common:
     mov rcx, [rbx + TK_PTR]
     mov [PU_PTR], rcx
     mov rcx, [rbx + TK_LEN]
     mov [PU_LEN], rcx
+    mov rax, [PARSE_TYPE_OPERAND]
+    mov [PU_SAVE_CTX], rax
+    cmp qword [PU_OPID], OP_SIZEOF
+    jne pu_common_parse
+    mov qword [PARSE_TYPE_OPERAND], 1
+pu_common_parse:
     mov rax, [PU_NEXT]
     mov [EXPR_CHILD], rax
     call parse_unary
     mov [PU_CHILD], rax
+    mov rax, [PU_SAVE_CTX]
+    mov [PARSE_TYPE_OPERAND], rax
     mov rdi, AN_EXPR_OP
     call ast_new_node
     mov r15, rax
@@ -74,11 +117,13 @@ pu_common:
     mov [rax + AN_TEXT_LEN], rcx
     mov rcx, [PU_OPID]
     mov [rax + AN_OP_ID], rcx
+    mov rcx, [PU_TOK]
+    mov [rax + AN_TOKIDX], rcx
     mov rdi, r15
     mov rsi, [PU_CHILD]
     call ast_append_child
     mov rax, r15
-    add rsp, 0x28
+    add rsp, 0x38
     pop r15
     pop r14
     pop r13
@@ -87,7 +132,7 @@ pu_common:
     ret
 pu_primary:
     call parse_postfix
-    add rsp, 0x28
+    add rsp, 0x38
     pop r15
     pop r14
     pop r13
@@ -99,12 +144,13 @@ pu_primary:
 parse_postfix: // -> rax=表达式节点索引
 {
     alias PS_NODE = rsp
+    alias PS_TOK = rsp + 0x8
     push rbx
     push r12
     push r13
     push r14
     push r15
-    sub rsp, 0x8
+    sub rsp, 0x10
     call parse_primary
     mov [PS_NODE], rax
 ps_loop:
@@ -116,13 +162,62 @@ ps_loop:
     call tt_ptr
     mov rcx, [rax + TT_KIND]
     cmp rcx, TTG_PAREN
+    je ps_call
+    cmp rcx, TTG_BRACKET
+    je ps_index
+    cmp rcx, TTG_TOKEN
     jne ps_done
+    mov rbx, [rax + TT_NEXT]
+    mov r15, [rax + TT_TOKIDX]
+    mov [PS_TOK], r15
+    mov rdi, r15
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne ps_done
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne ps_done
+    mov rcx, [rax + TK_PTR]
+    movzx edx, byte [rcx]
+    cmp edx, 0x2e
+    jne ps_done
+    mov r13, rcx
+    mov [EXPR_CHILD], rbx
+    call expr_skip_trivia
+    call parse_primary
+    mov r14, rax
+    mov rdi, AN_EXPR_OP
+    call ast_new_node
+    mov r15, rax
+    mov rdi, r15
+    call ast_ptr
+    mov [rax + AN_TEXT_PTR], r13
+    mov qword [rax + AN_TEXT_LEN], 0x1
+    mov qword [rax + AN_OP_ID], OP_DOT
+    mov rcx, [PS_TOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rdi, r15
+    mov rsi, [PS_NODE]
+    call ast_append_child
+    mov rdi, r15
+    mov rsi, r14
+    call ast_append_child
+    mov [PS_NODE], r15
+    jmp ps_loop
+ps_call:
     mov r14, r12
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PS_TOK], rcx
     mov rcx, [rax + TT_NEXT]
     mov [EXPR_CHILD], rcx
     mov rdi, AN_EXPR_CALL
     call ast_new_node
     mov r15, rax
+    mov rdi, r15
+    call ast_ptr
+    mov rcx, [PS_TOK]
+    mov [rax + AN_TOKIDX], rcx
     mov rdi, AN_CALLEE
     call ast_new_node
     mov r13, rax
@@ -143,9 +238,117 @@ ps_loop:
     call parse_args_list
     mov [PS_NODE], r15
     jmp ps_loop
+ps_index:
+    mov rdi, r12
+    call tt_ptr
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PS_TOK], rcx
+    mov r13, [rax + TT_NEXT]
+    mov r14, [EXPR_END_TOK]
+    mov rcx, [rax + TT_CLOSEIDX]
+    mov [EXPR_END_TOK], rcx
+    mov rcx, [rax + TT_FIRST]
+    mov [EXPR_CHILD], rcx
+    mov edi, 0x1
+    call parse_expr
+    mov r15, rax
+    call expr_skip_trivia
+    cmp qword [EXPR_CHILD], 0
+    jne ps_index_bad_end
+    mov [EXPR_END_TOK], r14
+    mov [EXPR_CHILD], r13
+    mov rdi, AN_EXPR_OP
+    call ast_new_node
+    mov r12, rax
+    mov rdi, r12
+    call ast_ptr
+    lea rcx, [rel pexpr_index_op]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov qword [rax + AN_TEXT_LEN], 0x2
+    mov qword [rax + AN_OP_ID], OP_INDEX
+    mov rcx, [PS_TOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rdi, r12
+    mov rsi, [PS_NODE]
+    call ast_append_child
+    mov rdi, r12
+    mov rsi, r15
+    call ast_append_child
+    mov [PS_NODE], r12
+    jmp ps_loop
+ps_index_bad_end:
+    mov rdi, [EXPR_CHILD]
+    lea rsi, [rel pmsg_expected_index_end]
+    lea rdx, [rel pmsg_expected_index_end_end]
+    call die_tt
 ps_done:
     mov rax, [PS_NODE]
-    add rsp, 0x8
+    add rsp, 0x10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+parse_cast_tail: // rdi=左表达式节点，EXPR_CHILD 指向 as token tt -> rax=转换表达式节点
+{
+    alias PCT_LEFT = rsp
+    alias PCT_OPTT = rsp + 0x8
+    alias PCT_TOK = rsp + 0x10
+    alias PCT_PTR = rsp + 0x18
+    alias PCT_LEN = rsp + 0x20
+    alias PCT_TYPE = rsp + 0x28
+    alias PCT_NEXT = rsp + 0x30
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x38
+    mov [PCT_LEFT], rdi
+    mov rdi, [EXPR_CHILD]
+    call tt_ptr
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PCT_TOK], rcx
+    mov rcx, [rax + TT_NEXT]
+    mov [PCT_OPTT], rcx
+    mov rdi, [PCT_TOK]
+    call tok1_ptr
+    mov rcx, [rax + TK_PTR]
+    mov [PCT_PTR], rcx
+    mov rcx, [rax + TK_LEN]
+    mov [PCT_LEN], rcx
+    mov rdi, [PCT_OPTT]
+    call parse_skip_trivia
+    mov rdi, rax
+    mov rsi, [PCT_TOK]
+    call parse_type_node
+    mov [PCT_TYPE], rax
+    mov [PCT_NEXT], rdx
+    mov rax, [PCT_NEXT]
+    mov [EXPR_CHILD], rax
+    mov rdi, AN_EXPR_OP
+    call ast_new_node
+    mov r15, rax
+    mov rdi, r15
+    call ast_ptr
+    mov rcx, [PCT_PTR]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [PCT_LEN]
+    mov [rax + AN_TEXT_LEN], rcx
+    mov qword [rax + AN_OP_ID], OP_CAST
+    mov rcx, [PCT_TOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rdi, r15
+    mov rsi, [PCT_LEFT]
+    call ast_append_child
+    mov rdi, r15
+    mov rsi, [PCT_TYPE]
+    call ast_append_child
+    mov rax, r15
+    add rsp, 0x38
     pop r15
     pop r14
     pop r13
@@ -234,6 +437,86 @@ pa_done:
     ret
 }
 
+parse_array_elements: // rdi=数组表达式 AST, rsi=方括号组 tt 节点
+{
+    alias PAE_ARRAY = rsp
+    alias PAE_GROUP = rsp + 0x8
+    alias PAE_SAVE_CHILD = rsp + 0x10
+    alias PAE_SAVE_END = rsp + 0x18
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x20
+    mov [PAE_ARRAY], rdi
+    mov [PAE_GROUP], rsi
+    mov rax, [EXPR_CHILD]
+    mov [PAE_SAVE_CHILD], rax
+    mov rax, [EXPR_END_TOK]
+    mov [PAE_SAVE_END], rax
+    mov rdi, [PAE_GROUP]
+    call tt_ptr
+    mov rcx, [rax + TT_CLOSEIDX]
+    mov [EXPR_END_TOK], rcx
+    mov rcx, [rax + TT_FIRST]
+    mov [EXPR_CHILD], rcx
+pae_loop:
+    call expr_skip_trivia
+    mov rax, [EXPR_CHILD]
+    test rax, rax
+    je pae_done
+    mov rdi, 0x1
+    call parse_expr
+    mov rdi, [PAE_ARRAY]
+    mov rsi, rax
+    call ast_append_child
+    call expr_skip_trivia
+    mov r12, [EXPR_CHILD]
+    test r12, r12
+    je pae_done
+    mov rdi, r12
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne pae_bad_sep
+    mov r13, [rax + TT_TOKIDX]
+    mov rdi, r13
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne pae_bad_sep
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne pae_bad_sep
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2c
+    jne pae_bad_sep
+    mov rdi, r12
+    call tt_ptr
+    mov rcx, [rax + TT_NEXT]
+    mov [EXPR_CHILD], rcx
+    jmp pae_loop
+pae_bad_sep:
+    mov rdi, r12
+    lea rsi, [rel pmsg_expected_comma_or_rbracket]
+    lea rdx, [rel pmsg_expected_comma_or_rbracket_end]
+    call die_tt
+pae_done:
+    mov rax, [PAE_SAVE_CHILD]
+    mov [EXPR_CHILD], rax
+    mov rax, [PAE_SAVE_END]
+    mov [EXPR_END_TOK], rax
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
 parse_expr: // rdi=最低优先级 -> rax=表达式节点索引
 {
     alias PE_MIN = rsp
@@ -259,6 +542,36 @@ parse_expr: // rdi=最低优先级 -> rax=表达式节点索引
     mov [PE_LEFT], rax
 pe_loop:
     call expr_skip_trivia
+    cmp qword [PE_MIN], 0xb
+    ja pe_try_binary
+    mov rax, [EXPR_CHILD]
+    test rax, rax
+    je pe_try_binary
+    mov rdi, rax
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne pe_try_binary
+    mov r12, [rax + TT_TOKIDX]
+    mov rdi, r12
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_IDENT
+    jne pe_try_binary
+    cmp qword [rax + TK_SUB], 0
+    jne pe_try_binary
+    cmp qword [rax + TK_LEN], 2
+    jne pe_try_binary
+    mov rdx, [rax + TK_PTR]
+    cmp byte [rdx], 0x61
+    jne pe_try_binary
+    cmp byte [rdx + 0x1], 0x73
+    jne pe_try_binary
+    mov rdi, [PE_LEFT]
+    call parse_cast_tail
+    mov [PE_LEFT], rax
+    jmp pe_loop
+pe_try_binary:
     mov rdi, [PE_MIN]
     lea rsi, [PE_OPID]
     call expr_match_binary
@@ -302,6 +615,8 @@ pe_rhs_min_ok:
     mov [rax + AN_TEXT_LEN], rcx
     mov rcx, [PE_OPID]
     mov [rax + AN_OP_ID], rcx
+    mov rcx, [PE_OPTOK]
+    mov [rax + AN_TOKIDX], rcx
     mov rdi, r15
     mov rsi, [PE_LEFT]
     call ast_append_child
@@ -326,12 +641,13 @@ parse_primary: // -> rax=表达式节点索引
 {
     alias PP_OUTER = rsp
     alias PP_SAVE_END = rsp + 0x8
+    alias PP_TOK = rsp + 0x10
     push rbx
     push r12
     push r13
     push r14
     push r15
-    sub rsp, 0x10
+    sub rsp, 0x18
     call expr_skip_trivia
     mov r12, [EXPR_CHILD]
     test r12, r12
@@ -343,6 +659,8 @@ parse_primary: // -> rax=表达式节点索引
     je pp_token
     cmp rcx, TTG_PAREN
     je pp_paren
+    cmp rcx, TTG_BRACKET
+    je pp_array
     cmp rcx, TTG_BRACE
     je pp_scope
     jmp pp_bad_group
@@ -364,7 +682,90 @@ pp_ident:
     mov rcx, [r15 + TK_SUB]
     test rcx, rcx
     jne pp_bad_token
-    mov rdi, AN_EXPR_IDENT
+    cmp qword [r15 + TK_LEN], 2
+    jne pp_ident_bool
+    mov rdx, [r15 + TK_PTR]
+    cmp byte [rdx], 0x69
+    jne pp_ident_bool
+    cmp byte [rdx + 0x1], 0x66
+    jne pp_ident_bool
+    mov rdi, r12
+    mov rsi, r14
+    call parse_if_expression
+    jmp pp_done
+pp_ident_bool:
+    mov rcx, [r15 + TK_LEN]
+    cmp rcx, 4
+    je pp_try_true
+    cmp rcx, 5
+    je pp_try_false
+    cmp rcx, 7
+    je pp_try_nullptr
+    cmp rcx, 8
+    je pp_try_nullchar
+    jmp pp_ident_path
+pp_try_true:
+    mov rdx, [r15 + TK_PTR]
+    cmp byte [rdx], 0x74
+    jne pp_ident_path
+    cmp byte [rdx + 0x1], 0x72
+    jne pp_ident_path
+    cmp byte [rdx + 0x2], 0x75
+    jne pp_ident_path
+    cmp byte [rdx + 0x3], 0x65
+    jne pp_ident_path
+    jmp pp_bool_literal
+pp_try_false:
+    mov rdx, [r15 + TK_PTR]
+    cmp byte [rdx], 0x66
+    jne pp_ident_path
+    cmp byte [rdx + 0x1], 0x61
+    jne pp_ident_path
+    cmp byte [rdx + 0x2], 0x6c
+    jne pp_ident_path
+    cmp byte [rdx + 0x3], 0x73
+    jne pp_ident_path
+    cmp byte [rdx + 0x4], 0x65
+    jne pp_ident_path
+    jmp pp_bool_literal
+pp_try_nullptr:
+    mov rdx, [r15 + TK_PTR]
+    cmp byte [rdx], 0x6e
+    jne pp_ident_path
+    cmp byte [rdx + 0x1], 0x75
+    jne pp_ident_path
+    cmp byte [rdx + 0x2], 0x6c
+    jne pp_ident_path
+    cmp byte [rdx + 0x3], 0x6c
+    jne pp_ident_path
+    cmp byte [rdx + 0x4], 0x70
+    jne pp_ident_path
+    cmp byte [rdx + 0x5], 0x74
+    jne pp_ident_path
+    cmp byte [rdx + 0x6], 0x72
+    jne pp_ident_path
+    jmp pp_bool_literal
+pp_try_nullchar:
+    mov rdx, [r15 + TK_PTR]
+    cmp byte [rdx], 0x6e
+    jne pp_ident_path
+    cmp byte [rdx + 0x1], 0x75
+    jne pp_ident_path
+    cmp byte [rdx + 0x2], 0x6c
+    jne pp_ident_path
+    cmp byte [rdx + 0x3], 0x6c
+    jne pp_ident_path
+    cmp byte [rdx + 0x4], 0x63
+    jne pp_ident_path
+    cmp byte [rdx + 0x5], 0x68
+    jne pp_ident_path
+    cmp byte [rdx + 0x6], 0x61
+    jne pp_ident_path
+    cmp byte [rdx + 0x7], 0x72
+    jne pp_ident_path
+    jmp pp_bool_literal
+pp_bool_literal:
+    mov rdi, AN_EXPR_LITERAL
     call ast_new_node
     mov r12, rax
     mov rdi, r12
@@ -373,8 +774,21 @@ pp_ident:
     mov [rax + AN_TEXT_PTR], rcx
     mov rcx, [r15 + TK_LEN]
     mov [rax + AN_TEXT_LEN], rcx
+    mov [rax + AN_TOKIDX], r14
     mov [EXPR_CHILD], r13
     mov rax, r12
+    jmp pp_done
+pp_ident_path:
+    mov rdi, AN_EXPR_IDENT
+    call ast_new_node
+    mov r13, rax
+    mov rdi, r12
+    mov rsi, r14
+    mov rdx, r13
+    xor ecx, ecx
+    call parse_path
+    mov [EXPR_CHILD], rax
+    mov rax, r13
     jmp pp_done
 pp_literal:
     mov rcx, [r15 + TK_SUB]
@@ -389,6 +803,7 @@ pp_literal:
     mov [rax + AN_TEXT_PTR], rcx
     mov rcx, [r15 + TK_LEN]
     mov [rax + AN_TEXT_LEN], rcx
+    mov [rax + AN_TOKIDX], r14
     mov [EXPR_CHILD], r13
     mov rax, r12
     jmp pp_done
@@ -396,7 +811,21 @@ pp_punct:
     mov rcx, [r15 + TK_SUB]
     test rcx, rcx
     jne pp_bad_char
-    jmp pp_bad_token
+    mov rdx, [r15 + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3a
+    jne pp_bad_token
+    mov rdi, AN_EXPR_IDENT
+    call ast_new_node
+    mov r13, rax
+    mov rdi, r12
+    mov rsi, r14
+    mov rdx, r13
+    xor ecx, ecx
+    call parse_path
+    mov [EXPR_CHILD], rax
+    mov rax, r13
+    jmp pp_done
 pp_bad_token:
     mov rdi, r14
     lea rsi, [rel pmsg_expected_expr]
@@ -421,11 +850,17 @@ pp_paren:
     mov r14, r12
     mov rdi, r12
     call tt_ptr
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PP_TOK], rcx
     mov rcx, [rax + TT_NEXT]
     mov [EXPR_CHILD], rcx
     mov rdi, AN_EXPR_PAREN
     call ast_new_node
     mov r12, rax
+    mov rdi, r12
+    call ast_ptr
+    mov rcx, [PP_TOK]
+    mov [rax + AN_TOKIDX], rcx
     mov rdi, AN_ARGS
     call ast_new_node
     mov r13, rax
@@ -437,16 +872,85 @@ pp_paren:
     call parse_args_list
     mov rax, r12
     jmp pp_done
+pp_array:
+    mov r14, r12
+    mov rdi, r12
+    call tt_ptr
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PP_TOK], rcx
+    mov rcx, [rax + TT_NEXT]
+    mov [EXPR_CHILD], rcx
+    cmp qword [PARSE_TYPE_OPERAND], 0
+    je pp_array_expr
+    mov r13, [rax + TT_FIRST]
+pp_array_scan:
+    test r13, r13
+    je pp_array_expr
+    mov rdi, r13
+    call tt_ptr
+    mov r15, [rax + TT_NEXT]
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne pp_array_scan_next
+    mov rdi, [rax + TT_TOKIDX]
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_PUNCT
+    jne pp_array_scan_next
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne pp_array_scan_next
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3b
+    je pp_array_type
+pp_array_scan_next:
+    mov r13, r15
+    jmp pp_array_scan
+pp_array_type:
+    mov rdi, r12
+    mov rsi, [PP_TOK]
+    call parse_type_node
+    mov [EXPR_CHILD], rdx
+    jmp pp_done
+pp_array_expr:
+    mov rdi, AN_EXPR_ARRAY
+    call ast_new_node
+    mov r12, rax
+    mov rdi, r12
+    call ast_ptr
+    mov rcx, [PP_TOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rdi, r12
+    mov rsi, r14
+    call parse_array_elements
+    mov rax, r12
+    jmp pp_done
+    mov r12, rax
+    mov rdi, r12
+    call ast_ptr
+    mov rcx, [PP_TOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rdi, r12
+    mov rsi, r14
+    call parse_array_elements
+    mov rax, r12
+    jmp pp_done
 pp_scope:
     mov rax, [EXPR_END_TOK]
     mov [PP_SAVE_END], rax
     mov rdi, r12
     call tt_ptr
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PP_TOK], rcx
     mov rcx, [rax + TT_NEXT]
     mov [PP_OUTER], rcx
     mov rdi, AN_EXPR_SCOPE
     call ast_new_node
     mov r13, rax
+    mov rdi, r13
+    call ast_ptr
+    mov rcx, [PP_TOK]
+    mov [rax + AN_TOKIDX], rcx
     mov rdi, r12
     mov rsi, r13
     call parse_body_contents
@@ -462,11 +966,160 @@ pp_bad_group:
     lea rdx, [rel pmsg_expected_expr_end]
     call die_tt
 pp_done:
-    add rsp, 0x10
+    add rsp, 0x18
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     ret
+}
+
+parse_if_expression: // rdi=if tt 节点, rsi=if token 索引 -> rax=AN_EXPR_IF 节点索引
+{
+    alias PI_IFTT = rsp
+    alias PI_TOK = rsp + 0x8
+    alias PI_NODE = rsp + 0x10
+    alias PI_SAVE_END = rsp + 0x18
+    alias PI_NEXT = rsp + 0x20
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x28
+    mov [PI_IFTT], rdi
+    mov [PI_TOK], rsi
+    mov rax, [EXPR_END_TOK]
+    mov [PI_SAVE_END], rax
+    mov rdi, AN_EXPR_IF
+    call ast_new_node
+    mov [PI_NODE], rax
+    mov rdi, rax
+    call ast_ptr
+    mov rcx, [PI_TOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rdi, [PI_IFTT]
+    call tt_ptr
+    mov rcx, [rax + TT_NEXT]
+    mov [EXPR_CHILD], rcx
+    mov edi, 0x1
+    call parse_expr
+    mov rdi, [PI_NODE]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [EXPR_CHILD]
+    call parse_skip_trivia
+    mov r12, rax
+    test r12, r12
+    je pi_bad_lbrace
+    mov rdi, r12
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_BRACE
+    jne pi_bad_lbrace_group
+    mov rcx, [rax + TT_NEXT]
+    mov [PI_NEXT], rcx
+    mov rdi, AN_EXPR_SCOPE
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, [PI_NODE]
+    mov rsi, rbx
+    call ast_append_child
+    mov rdi, r12
+    mov rsi, rbx
+    call parse_body_contents
+    mov rax, [PI_SAVE_END]
+    mov [EXPR_END_TOK], rax
+    mov r13, [PI_NEXT]
+    mov [EXPR_CHILD], r13
+    mov rdi, r13
+    call parse_skip_trivia
+    mov r13, rax
+    mov [EXPR_CHILD], r13
+    test r13, r13
+    je pi_done
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_TOKEN
+    jne pi_done
+    mov r14, [rax + TT_TOKIDX]
+    mov rdi, r14
+    call tok1_ptr
+    mov rcx, [rax + TK_KIND]
+    cmp rcx, TK_IDENT
+    jne pi_done
+    mov rcx, [rax + TK_SUB]
+    test rcx, rcx
+    jne pi_done
+    cmp qword [rax + TK_LEN], 4
+    jne pi_done
+    mov rdx, [rax + TK_PTR]
+    cmp byte [rdx], 0x65
+    jne pi_done
+    cmp byte [rdx + 0x1], 0x6c
+    jne pi_done
+    cmp byte [rdx + 0x2], 0x73
+    jne pi_done
+    cmp byte [rdx + 0x3], 0x65
+    jne pi_done
+    mov rdi, r13
+    call tt_ptr
+    mov rcx, [rax + TT_NEXT]
+    mov [EXPR_CHILD], rcx
+    mov rdi, rcx
+    call parse_skip_trivia
+    mov r12, rax
+    test r12, r12
+    je pi_bad_else_lbrace
+    mov rdi, r12
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_BRACE
+    jne pi_bad_else_lbrace_group
+    mov rcx, [rax + TT_NEXT]
+    mov [PI_NEXT], rcx
+    mov rdi, AN_EXPR_SCOPE
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, [PI_NODE]
+    mov rsi, rbx
+    call ast_append_child
+    mov rdi, r12
+    mov rsi, rbx
+    call parse_body_contents
+    mov rax, [PI_SAVE_END]
+    mov [EXPR_END_TOK], rax
+    mov rax, [PI_NEXT]
+    mov [EXPR_CHILD], rax
+pi_done:
+    mov rax, [PI_NODE]
+    add rsp, 0x28
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+pi_bad_lbrace:
+    mov rdi, [PI_TOK]
+    lea rsi, [rel pmsg_expected_lbrace]
+    lea rdx, [rel pmsg_expected_lbrace_end]
+    call die_tok
+pi_bad_lbrace_group:
+    mov rdi, r12
+    lea rsi, [rel pmsg_expected_lbrace]
+    lea rdx, [rel pmsg_expected_lbrace_end]
+    call die_tt
+pi_bad_else_lbrace:
+    mov rdi, r14
+    lea rsi, [rel pmsg_expected_lbrace]
+    lea rdx, [rel pmsg_expected_lbrace_end]
+    call die_tok
+pi_bad_else_lbrace_group:
+    mov rdi, r12
+    lea rsi, [rel pmsg_expected_lbrace]
+    lea rdx, [rel pmsg_expected_lbrace_end]
+    call die_tt
 }

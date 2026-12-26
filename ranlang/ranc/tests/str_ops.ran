@@ -1,0 +1,14 @@
+fn f(s: str, r: &str) {
+    let parts: (usize, *u8) = s as (usize, *u8);
+    let parts2 = s as (usize, *u8);
+    let len = parts.0;
+    let p = parts.1;
+    let b: u8 = *p;
+    let rp = r as (usize, *u8);
+    let tsize = sizeof(parts);
+    let usize_size = sizeof(usize);
+    let ptr_size = sizeof(*u8);
+    let int_size = sizeof(i32);
+    let lit_size = sizeof(1);
+    let tuple_type_size = sizeof((usize, *u8));
+}

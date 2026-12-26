@@ -16,6 +16,7 @@ parse_program: // rdi=token tree 根节点索引 -> rax=语法树根节点索引
     mov [GUARD_R14], r14
     mov [GUARD_R15], r15
     mov qword [ERR_HAS_POS], 0
+    mov qword [PARSE_TYPE_OPERAND], 0
     call parse_program_internal
     ret
 
@@ -26,6 +27,7 @@ parse_program_internal: // rdi=token tree 根节点索引 -> rax=语法树根节
     mov [PR_ROOT], rdi
     mov rdi, AST_BUF
     call std.buf.init
+    mov qword [PATH_ARENA_NEXT], PATH_ARENA_BASE
     xor edi, edi
     call ast_new_node
     mov rdi, AN_ROOT
@@ -101,6 +103,8 @@ scope_ident:
     je scope_try_type
     cmp rcx, 0x3
     je scope_try_let
+    cmp rcx, 0x6
+    je scope_try_len6
     jmp scope_not_decl
 scope_try_fn:
     cmp byte [rdx], 0x66
@@ -109,6 +113,7 @@ scope_try_fn:
     jne scope_not_decl
     mov rdi, r13
     mov rsi, r14
+    xor edx, edx
     call parse_function
     mov r14, rax
     jmp scope_loop
@@ -138,6 +143,46 @@ scope_try_let:
     mov rdx, [TOK_BUF + RB_LEN]
     shr rdx, 6
     call parse_let_decl
+    mov r14, rax
+    jmp scope_loop
+scope_try_len6:
+    cmp byte [rdx], 0x65
+    jne scope_not_decl
+    cmp byte [rdx + 0x1], 0x78
+    jne scope_not_decl
+    cmp byte [rdx + 0x2], 0x70
+    je scope_try_export
+    cmp byte [rdx + 0x2], 0x74
+    je scope_try_extern
+    jmp scope_not_decl
+scope_try_export:
+    cmp byte [rdx + 0x3], 0x6f
+    jne scope_not_decl
+    cmp byte [rdx + 0x4], 0x72
+    jne scope_not_decl
+    cmp byte [rdx + 0x5], 0x74
+    jne scope_not_decl
+    mov rdi, r13
+    mov rsi, r14
+    call parse_export_decl
+    mov r14, rax
+    jmp scope_loop
+scope_try_extern:
+    cmp byte [rdx], 0x65
+    jne scope_not_decl
+    cmp byte [rdx + 0x1], 0x78
+    jne scope_not_decl
+    cmp byte [rdx + 0x2], 0x74
+    jne scope_not_decl
+    cmp byte [rdx + 0x3], 0x65
+    jne scope_not_decl
+    cmp byte [rdx + 0x4], 0x72
+    jne scope_not_decl
+    cmp byte [rdx + 0x5], 0x6e
+    jne scope_not_decl
+    mov rdi, r13
+    mov rsi, r14
+    call parse_extern_decl
     mov r14, rax
     jmp scope_loop
 scope_not_decl:
@@ -226,9 +271,11 @@ skip_done:
     ret
 }
 
+    .include "path.rasmh"
     .include "function.rasmh"
     .include "alias.rasmh"
     .include "let.rasmh"
+    .include "extern.rasmh"
     .include "type.rasmh"
     .include "params.rasmh"
     .include "body.rasmh"

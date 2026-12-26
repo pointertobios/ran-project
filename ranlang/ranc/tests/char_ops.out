@@ -1,0 +1,93 @@
+AST
+AstRoot
+  FunctionDecl name=f
+    Params
+      Param name=c
+        Type builtin=char
+      Param name=i
+        Type builtin=i32
+      Param name=u
+        Type builtin=u32
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Let name=cp
+        Expression as
+          Type builtin=u32
+          Expression identifier name=c
+            Type builtin=char
+      Let name=eq
+        Expression ==
+          Type builtin=bool
+          Expression identifier name=c
+            Type builtin=char
+          Expression literal text="'a'"
+            Type builtin=char
+      Let name=ne
+        Expression !=
+          Type builtin=bool
+          Expression identifier name=c
+            Type builtin=char
+          Expression literal text="nullchar"
+            Type builtin=char
+      Let name=a
+        Expression +
+          Type builtin=char
+          Expression identifier name=c
+            Type builtin=char
+          Expression literal text="1"
+            Type builtin=usize
+      Let name=b
+        Expression +
+          Type builtin=char
+          Expression literal text="1"
+            Type builtin=usize
+          Expression identifier name=c
+            Type builtin=char
+      Let name=d
+        Expression -
+          Type builtin=char
+          Expression identifier name=c
+            Type builtin=char
+          Expression literal text="1"
+            Type builtin=usize
+      Let name=e
+        Expression ==
+          Type builtin=bool
+          Expression +
+            Type builtin=char
+            Expression literal text="'a'"
+              Type builtin=char
+            Expression literal text="1"
+              Type builtin=usize
+          Expression literal text="'b'"
+            Type builtin=char
+      Let name=n
+        Expression !=
+          Type builtin=bool
+          Expression literal text="nullchar"
+            Type builtin=char
+          Expression literal text="'x'"
+            Type builtin=char
+      Let name=v
+        Expression ==
+          Type builtin=bool
+          Expression identifier name=c
+            Type builtin=char
+          Expression literal text="nullchar"
+            Type builtin=char
+      Let name=w
+        Expression +
+          Type builtin=char
+          Expression identifier name=i
+            Type builtin=i32
+          Expression identifier name=c
+            Type builtin=char
+      Let name=x
+        Expression +
+          Type builtin=char
+          Expression identifier name=c
+            Type builtin=char
+          Expression identifier name=u
+            Type builtin=u32

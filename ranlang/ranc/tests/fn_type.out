@@ -1,0 +1,502 @@
+AST
+AstRoot
+  TypeAlias name=F
+    Type function
+      Types
+        Type builtin=i32
+      Type builtin=i32
+  TypeAlias name=FF
+    Type function
+      Types
+        Type builtin=i32
+      Type function
+        Types
+          Type builtin=i32
+        Type builtin=i32
+  TypeAlias name=P
+    Type ptr
+      Type function
+        Types
+          Type builtin=i32
+        Type builtin=i32
+  FunctionDecl name=inc
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression identifier name=x
+        Type builtin=i32
+  FunctionDecl name=curried
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type function
+        Types
+          Type builtin=i32
+        Type builtin=i32
+    Body
+      Expression identifier name=inc
+        Type function
+          Types
+            Type builtin=i32
+          Type builtin=i32
+  FunctionDecl name=unit_fn
+    Params
+    ReturnType
+      Type tuple
+        Types
+    Body
+  FunctionDecl name=apply
+    Params
+      Param name=g
+        Type function
+          Types
+            Type builtin=i32
+          Type builtin=i32
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression call
+        Type builtin=i32
+        Callee
+          Expression identifier name=g
+            Type function
+              Types
+                Type builtin=i32
+              Type builtin=i32
+        Args
+          Expression identifier name=x
+            Type builtin=i32
+  FunctionDecl name=apply_alias
+    Params
+      Param name=g
+        Type alias=F
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression call
+        Type builtin=i32
+        Callee
+          Expression identifier name=g
+            Type alias=F
+        Args
+          Expression identifier name=x
+            Type builtin=i32
+  FunctionDecl name=make
+    Params
+    ReturnType
+      Type function
+        Types
+          Type builtin=i32
+        Type builtin=i32
+    Body
+      Expression identifier name=inc
+        Type function
+          Types
+            Type builtin=i32
+          Type builtin=i32
+  FunctionDecl name=call_ptr
+    Params
+      Param name=p
+        Type ptr
+          Type function
+            Types
+              Type builtin=i32
+            Type builtin=i32
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression call
+        Type builtin=i32
+        Callee
+          Expression identifier name=p
+            Type ptr
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
+        Args
+          Expression identifier name=x
+            Type builtin=i32
+  FunctionDecl name=call_ptr_alias
+    Params
+      Param name=p
+        Type alias=P
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression call
+        Type builtin=i32
+        Callee
+          Expression identifier name=p
+            Type alias=P
+        Args
+          Expression identifier name=x
+            Type builtin=i32
+  FunctionDecl name=call_ref
+    Params
+      Param name=r
+        Type ref
+          Type function
+            Types
+              Type builtin=i32
+            Type builtin=i32
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression call
+        Type builtin=i32
+        Callee
+          Expression identifier name=r
+            Type ref
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
+        Args
+          Expression identifier name=x
+            Type builtin=i32
+  FunctionDecl name=call_mut
+    Params
+      Param name=g
+        Type function mut
+          Types
+            Type builtin=i32
+          Type builtin=i32
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression call
+        Type builtin=i32
+        Callee
+          Expression identifier name=g
+            Type function mut
+              Types
+                Type builtin=i32
+              Type builtin=i32
+        Args
+          Expression identifier name=x
+            Type builtin=i32
+  FunctionDecl name=take_unit
+    Params
+      Param name=g
+        Type function
+          Types
+          Type tuple
+            Types
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Expression call
+        Type tuple
+          Types
+        Callee
+          Expression identifier name=g
+            Type function
+              Types
+              Type tuple
+                Types
+        Args
+  FunctionDecl name=take_unit2
+    Params
+      Param name=g
+        Type function
+          Types
+          Type tuple
+            Types
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Expression call
+        Type tuple
+          Types
+        Callee
+          Expression identifier name=g
+            Type function
+              Types
+              Type tuple
+                Types
+        Args
+  FunctionDecl name=call_twice
+    Params
+      Param name=g
+        Type alias=FF
+      Param name=a
+        Type builtin=i32
+      Param name=b
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression call
+        Type builtin=i32
+        Callee
+          Expression call
+            Type function
+              Types
+                Type builtin=i32
+              Type builtin=i32
+            Callee
+              Expression identifier name=g
+                Type alias=FF
+            Args
+              Expression identifier name=a
+                Type builtin=i32
+        Args
+          Expression identifier name=b
+            Type builtin=i32
+  FunctionDecl name=take_pair
+    Params
+      Param name=p
+        Type tuple
+          Types
+            Type function
+              Types
+                Type builtin=i32
+              Type builtin=i32
+            Type builtin=i32
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression call
+        Type builtin=i32
+        Callee
+          Expression .
+            Type function
+              Types
+                Type builtin=i32
+              Type builtin=i32
+            Expression identifier name=p
+              Type tuple
+                Types
+                  Type function
+                    Types
+                      Type builtin=i32
+                    Type builtin=i32
+                  Type builtin=i32
+            Expression literal text="0"
+              Type builtin=usize
+        Args
+          Expression identifier name=x
+            Type builtin=i32
+  FunctionDecl export conv=ranlang abi=C name=main
+    Params
+      Param name=args
+        Type tuple
+          Types
+            Type builtin=usize
+            Type ptr
+              Type builtin=str
+    ReturnType
+      Type builtin=i32
+    Body
+      Let name=h
+        Type alias=F
+        Expression identifier name=inc
+          Type function
+            Types
+              Type builtin=i32
+            Type builtin=i32
+      Let name=h2
+        Type function
+          Types
+            Type builtin=i32
+          Type builtin=i32
+        Expression identifier name=h
+          Type alias=F
+      Let name=a
+        Expression call
+          Type builtin=i32
+          Callee
+            Expression identifier name=apply
+              Type function
+                Types
+                  Type function
+                    Types
+                      Type builtin=i32
+                    Type builtin=i32
+                  Type builtin=i32
+                Type builtin=i32
+          Args
+            Expression identifier name=inc
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
+            Expression literal text="1"
+              Type builtin=i32
+      Let name=b
+        Expression call
+          Type builtin=i32
+          Callee
+            Expression identifier name=apply_alias
+              Type function
+                Types
+                  Type alias=F
+                  Type builtin=i32
+                Type builtin=i32
+          Args
+            Expression identifier name=h2
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
+            Expression literal text="2"
+              Type builtin=i32
+      Let name=c
+        Expression call
+          Type builtin=i32
+          Callee
+            Expression call
+              Type function
+                Types
+                  Type builtin=i32
+                Type builtin=i32
+              Callee
+                Expression identifier name=make
+                  Type function
+                    Types
+                    Type function
+                      Types
+                        Type builtin=i32
+                      Type builtin=i32
+              Args
+          Args
+            Expression literal text="3"
+              Type builtin=i32
+      Let name=d
+        Expression call
+          Type builtin=i32
+          Callee
+            Expression identifier name=call_twice
+              Type function
+                Types
+                  Type alias=FF
+                  Type builtin=i32
+                  Type builtin=i32
+                Type builtin=i32
+          Args
+            Expression identifier name=curried
+              Type function
+                Types
+                  Type builtin=i32
+                Type function
+                  Types
+                    Type builtin=i32
+                  Type builtin=i32
+            Expression literal text="1"
+              Type builtin=i32
+            Expression literal text="2"
+              Type builtin=i32
+      Let name=e
+        Expression call
+          Type builtin=i32
+          Callee
+            Expression identifier name=take_pair
+              Type function
+                Types
+                  Type tuple
+                    Types
+                      Type function
+                        Types
+                          Type builtin=i32
+                        Type builtin=i32
+                      Type builtin=i32
+                  Type builtin=i32
+                Type builtin=i32
+          Args
+            Expression paren
+              Type tuple
+                Types
+                  Type function
+                    Types
+                      Type builtin=i32
+                    Type builtin=i32
+                  Type builtin=i32
+              Args
+                Expression identifier name=inc
+                  Type function
+                    Types
+                      Type builtin=i32
+                    Type builtin=i32
+                Expression literal text="0"
+                  Type builtin=i32
+            Expression literal text="4"
+              Type builtin=i32
+      Statement
+        Expression call
+          Type tuple
+            Types
+          Callee
+            Expression identifier name=take_unit
+              Type function
+                Types
+                  Type function
+                    Types
+                    Type tuple
+                      Types
+                Type tuple
+                  Types
+          Args
+            Expression identifier name=unit_fn
+              Type function
+                Types
+                Type tuple
+                  Types
+      Statement
+        Expression call
+          Type tuple
+            Types
+          Callee
+            Expression identifier name=take_unit2
+              Type function
+                Types
+                  Type function
+                    Types
+                    Type tuple
+                      Types
+                Type tuple
+                  Types
+          Args
+            Expression identifier name=unit_fn
+              Type function
+                Types
+                Type tuple
+                  Types
+      Expression +
+        Type builtin=i32
+        Expression +
+          Type builtin=i32
+          Expression +
+            Type builtin=i32
+            Expression +
+              Type builtin=i32
+              Expression identifier name=a
+                Type builtin=i32
+              Expression identifier name=b
+                Type builtin=i32
+            Expression identifier name=c
+              Type builtin=i32
+          Expression identifier name=d
+            Type builtin=i32
+        Expression identifier name=e
+          Type builtin=i32

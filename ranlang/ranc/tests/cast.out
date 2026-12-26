@@ -1,0 +1,151 @@
+AST
+AstRoot
+  TypeAlias name=P
+    Type ptr
+      Type builtin=i32
+  FunctionDecl name=f
+    Params
+      Param name=i
+        Type builtin=i32
+      Param name=u
+        Type builtin=usize
+      Param name=p
+        Type ptr
+          Type builtin=i32
+      Param name=mp
+        Type ptr
+          Type builtin=i32 mut
+      Param name=m
+        Type builtin=usize mut
+      Param name=r
+        Type ref
+          Type builtin=i32 mut
+      Param name=q
+        Type ptr mut
+          Type builtin=i32
+    ReturnType
+      Type tuple
+        Types
+    Body
+      Let name=a
+        Expression as
+          Type builtin=u64
+          Expression identifier name=i
+            Type builtin=i32
+      Let name=b
+        Expression as
+          Type builtin=i8
+          Expression identifier name=u
+            Type builtin=usize
+      Let name=c
+        Expression as
+          Type ptr
+            Type builtin=i32
+          Expression identifier name=u
+            Type builtin=usize
+      Let name=d
+        Expression as
+          Type builtin=usize
+          Expression identifier name=p
+            Type ptr
+              Type builtin=i32
+      Let name=e
+        Expression as
+          Type builtin=usize
+          Expression identifier name=mp
+            Type ptr
+              Type builtin=i32 mut
+      Let name=f
+        Expression as
+          Type ptr
+            Type builtin=i32 mut
+          Expression literal text="0usize"
+            Type builtin=usize
+      Let name=g
+        Expression as
+          Type builtin=i32
+          Expression literal text="1"
+            Type builtin=usize
+      Let name=h
+        Expression as
+          Type builtin=u8
+          Expression paren
+            Type builtin=i32
+            Args
+              Expression +
+                Type builtin=i32
+                Expression identifier name=i
+                  Type builtin=i32
+                Expression literal text="1"
+                  Type builtin=i32
+      Let name=j
+        Expression as
+          Type alias=P
+          Expression identifier name=u
+            Type builtin=usize
+      Let name=k
+        Expression as
+          Type builtin=i32
+          Expression as
+            Type builtin=usize
+            Expression identifier name=p
+              Type ptr
+                Type builtin=i32
+      Let name=n
+        Expression as
+          Type builtin=i64
+          Expression identifier name=r
+            Type ref
+              Type builtin=i32 mut
+      Let name=o
+        Expression +
+          Type builtin=u64
+          Expression literal text="1"
+            Type builtin=u64
+          Expression as
+            Type builtin=u64
+            Expression literal text="2"
+              Type builtin=usize
+      Let name=a2
+        Type ptr
+          Type builtin=i32 mut
+        Expression as
+          Type ptr
+            Type builtin=i32 mut
+          Expression literal text="0"
+            Type builtin=usize
+      Let name=s
+        Type builtin=usize
+        Expression as
+          Type builtin=usize
+          Expression identifier name=mp
+            Type ptr
+              Type builtin=i32 mut
+      Let name=t
+        Expression as
+          Type ptr
+            Type builtin=i32
+          Expression identifier name=m
+            Type builtin=usize mut
+      Let name=w
+        Expression as
+          Type builtin=usize
+          Expression identifier name=q
+            Type ptr mut
+              Type builtin=i32
+      Let name=x
+        Expression as
+          Type builtin=isize
+          Expression -
+            Type builtin=isize
+            Expression literal text="1"
+              Type builtin=isize
+      Let name=y
+        Expression *
+          Type builtin=i32
+          Expression literal text="1"
+            Type builtin=i32
+          Expression as
+            Type builtin=i32
+            Expression literal text="2"
+              Type builtin=usize

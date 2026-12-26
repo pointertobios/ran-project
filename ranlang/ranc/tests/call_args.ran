@@ -1,0 +1,10 @@
+fn take(a: i32, b: mut i32) {}
+fn id(x: mut i32) -> mut i32 { x }
+fn f(r: &i32, m: &mut i32, v: mut i32) {
+    take(1, v);
+    take(r, v);
+    take(m, v);
+    take(id(m), v);
+    take({ m }, v);
+    take((m), v);
+}

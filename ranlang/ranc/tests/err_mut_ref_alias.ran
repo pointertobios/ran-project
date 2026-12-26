@@ -1,0 +1,2 @@
+type R = &i32;
+fn f(r: &mut R) {}

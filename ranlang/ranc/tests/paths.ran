@@ -1,0 +1,10 @@
+type A = ::i32;
+type B = p :: super :: A;
+extern let ::root :: value: ::i32;
+let x: ::i32 = ::root :: value;
+fn f(a: A) -> () {
+    let y: q :: super :: A = root . 0;
+}
+extern let ::root: (i32, i32);
+extern let ::mod :: gv: u8;
+extern fn ::mod :: gf(p: ::u16) -> ::u8;

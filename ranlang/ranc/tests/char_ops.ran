@@ -1,0 +1,13 @@
+fn f(c: char, i: i32, u: u32) {
+    let cp = c as u32;
+    let eq = c == 'a';
+    let ne = c != nullchar;
+    let a = c + 1;
+    let b = 1 + c;
+    let d = c - 1;
+    let e = 'a' + 1 == 'b';
+    let n = nullchar != 'x';
+    let v = c == nullchar;
+    let w = i + c;
+    let x = c + u;
+}

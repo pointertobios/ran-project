@@ -1,10 +1,10 @@
 # ran-project 开发规则
 
 - **硬约束：禁止依赖本项目之外的任何工具。** `rasm`、`texted` 及其源码、二进制的编写、修改、生成和验证只能依赖本项目自身的工具链与产物：不得使用外部汇编器、链接器、反汇编器、编译器、objcopy/objdump 或 Python/Node 等脚本/转换工具来编写、反汇编、生成、转写或自动修改实现与源码；只能运行本项目自身的程序进行验证和必要的逐字节比较；文本源码修改必须通过 `.install/texted` 手工完成，不得用外部工具自动生成、转写或反推源码。
-- 每次修改 rasm、增加新的指令/语法支持并汇编出新的 `rasm` 后，必须立即用新支持把
-  `rasm/src/` 各模块和 `texted/texted.rasm` 中对应的原始字节或旧写法替换为汇编语句。
-- 替换后必须用新 `rasm` 重新汇编 `rasm/src/` 各模块与 `texted/texted.rasm`，确认输出逐字节一致并验证自举（新 `rasm` 汇编自身源码输出与自身逐字节一致）。
+- 每次修改 rasm、增加新的指令/语法支持并汇编出新的 `rasm` 后，必须立即用新支持把 `rasm/src/` 各模块中对应的原始字节或旧写法替换为汇编语句。
+- 替换后必须用新 `rasm` 重新汇编 `rasm/src/` 各模块，确认输出逐字节一致并验证自举（新 `rasm` 汇编自身源码输出与自身逐字节一致）。
 - 修改文本源码优先通过 `.install/texted` 完成；详细说明见 `README.md` 与 `.ai/rules.md`。
+- 编译器不能因类型大小不确定或类型过大而生成隐式内存分配行为：生成代码不得隐式分配堆内存；按值复制只能使用寄存器或栈空间，堆内存分配必须是程序的显式行为。
 - 基础工具链与标准库的所有中间产物与目标产物都按原程序目录结构放在根目录 `build/` 中；构建目标只写入 `build/`，由根目录 `Makefile` 的 `install` 目标将 `build/` 目标产物安装到 `.install/`，不得在构建目标中写入 `.install/`；`.install/rasm`、`.install/rld`、`.install/texted`、`.install/rmake`、`.install/ranc`、`.install/libran.ranlib`、`.install/std.ranlib`、`.install/std.core.ranlib` 是当前入口，`.install/rasm`、`.install/rld` 与 `.install/rmake` 纳入 git。标准库构建时由 `rld ranlib` 生成 `build/std/std.ranlib`，同时构建仅含 `std.core` 模块的 `build/std/std.core.ranlib`；其它程序链接标准库时使用 `.install/std.ranlib`，平台无关程序可链接 `.install/std.core.ranlib`。根目录 `Makefile` 由 rmake 执行，使用 `subproject <target_name>: <path>` 声明各程序子项目（`std`、`rasm`、`rld`、`texted`、`rmake`、`ranlang`、`metaverse`），并通过 `./.install/rmake <子项目> [目标...]` 将 `all`、`install`、`test`、`clean` 分发到各程序自己的 Makefile（`std/Makefile`、`rasm/Makefile`、`rld/Makefile`、`texted/Makefile`、`rmake/Makefile`、`ranlang/Makefile`、`ranlang/libran/Makefile`、`ranlang/ranc/Makefile`、`metaverse/Makefile`），配方行不强制制表符缩进；rmake 的构建与 Makefile 子集见 `rmake/README.md`；其中 `ranlang/Makefile` 通过 `include` 引入 `ranlang/libran/Makefile` 与 `ranlang/ranc/Makefile`。各 Makefile 通过 `include` 引入 `Makefile.common`，其中基于 rmake 内建变量 `$(RMAKE_PROJECT_DIR)` 定义 `BUILD_DIR`、`INSTALL_DIR`、`RASM`、`RLD`、`RMAKE`、`STD_INCLUDE_DIR` 等变量。
 - 汇编语句的注释不要重复指令本身，只保留补充说明。
 - 汇编源码统一使用 4 空格缩进：标签、注释和顶层 `alias` 顶格，作用域花括号顶格，指令、`.uXX` 数据行及作用域内的 `alias` 缩进 4 空格。
