@@ -435,6 +435,231 @@ cg_ese_done:
     ret
 }
 
+cg_emit_enum_variant: // rdi=枚举变体表达式节点 -> rax=槽偏移
+{
+    alias EV_NODE = rsp
+    alias EV_TYPE = rsp + 0x8
+    alias EV_SIZE = rsp + 0x10
+    alias EV_SLOT = rsp + 0x18
+    alias EV_ORD = rsp + 0x20
+    alias EV_ORD_HI = rsp + 0x28
+    push rbx
+    sub rsp, 0x30
+    mov [EV_NODE], rdi
+    call cg_expr_type
+    mov [EV_TYPE], rax
+    mov rdi, rax
+    call cg_type_size
+    mov [EV_SIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [EV_SLOT], rax
+    mov rdi, [EV_NODE]
+    call ast_enum_ord_get
+    mov [EV_ORD], rax
+    mov [EV_ORD_HI], rdx
+    mov rdi, 0
+    mov rsi, [EV_ORD]
+    call cg_emit_mov_reg_imm
+    cmp qword [EV_SIZE], 8
+    ja cg_ev_size16
+    mov rdi, 0
+    mov rsi, [EV_SLOT]
+    mov rdx, [EV_SIZE]
+    call cg_emit_store_reg_off
+    jmp cg_ev_done
+cg_ev_size16:
+    mov rdi, 0
+    mov rsi, [EV_SLOT]
+    mov rdx, 8
+    call cg_emit_store_reg_off
+    mov rdi, 0
+    mov rsi, [EV_ORD_HI]
+    call cg_emit_mov_reg_imm
+    mov rdi, 0
+    mov rsi, [EV_SLOT]
+    sub rsi, 8
+    mov rdx, 8
+    call cg_emit_store_reg_off
+cg_ev_done:
+    mov rax, [EV_SLOT]
+    add rsp, 0x30
+    pop rbx
+    ret
+}
+
+cg_emit_match: // rdi=match 表达式节点 -> rax=槽偏移
+{
+    alias EM_NODE = rsp
+    alias EM_TYPE = rsp + 0x8
+    alias EM_SIZE = rsp + 0x10
+    alias EM_SLOT = rsp + 0x18
+    alias EM_SCRUT = rsp + 0x20
+    alias EM_STYPE = rsp + 0x28
+    alias EM_SSLOT = rsp + 0x30
+    alias EM_ARM = rsp + 0x38
+    alias EM_PAT = rsp + 0x40
+    alias EM_BODY = rsp + 0x48
+    alias EM_CUR = rsp + 0x50
+    alias EM_NEXT = rsp + 0x58
+    alias EM_ORD = rsp + 0x60
+    alias EM_NEXT_LABEL = rsp + 0x68
+    alias EM_END_LABEL = rsp + 0x70
+    alias EM_NAME_PTR = rsp + 0x78
+    alias EM_NAME_LEN = rsp + 0x80
+    alias EM_WILD = rsp + 0x88
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x90
+    mov [EM_NODE], rdi
+    mov rdi, [EM_NODE]
+    call cg_expr_type
+    mov [EM_TYPE], rax
+    mov rdi, rax
+    call cg_type_size
+    mov [EM_SIZE], rax
+    mov rdi, rax
+    call cg_slot_alloc
+    mov [EM_SLOT], rax
+    mov rdi, [EM_SLOT]
+    mov rsi, [EM_SIZE]
+    call cg_emit_zero_slot
+    mov rdi, [EM_NODE]
+    xor esi, esi
+    call cg_expr_operand
+    mov [EM_SCRUT], rax
+    mov rdi, rax
+    call cg_expr_type
+    mov [EM_STYPE], rax
+    mov rdi, [EM_SCRUT]
+    call cg_eval_slot
+    mov [EM_SSLOT], rax
+    mov rdi, [EM_STYPE]
+    call cg_type_size
+    mov [EM_SIZE], rax
+    mov rdi, [EM_SCRUT]
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EM_CUR], rcx
+    call cg_new_label
+    mov [EM_END_LABEL], rax
+    mov qword [EM_WILD], 0
+cg_em_loop:
+    mov rcx, [EM_CUR]
+    test rcx, rcx
+    je cg_em_done
+    mov [EM_ARM], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [EM_NEXT], rdx
+    mov rcx, [rax + AN_FIRST]
+    mov [EM_PAT], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [EM_BODY], rdx
+    mov rdi, [EM_PAT]
+    call cg_node_name
+    mov [EM_NAME_PTR], rax
+    mov [EM_NAME_LEN], rdx
+    cmp rdx, 1
+    jne cg_em_variant
+    cmp byte [rax], 0x5f
+    jne cg_em_variant
+    jmp cg_em_wild
+cg_em_variant:
+    mov rdi, [EM_PAT]
+    call ast_enum_ord_get
+    mov [EM_ORD], rax
+    mov [EM_NAME_LEN], rdx
+    call cg_new_label
+    mov [EM_NEXT_LABEL], rax
+    cmp qword [EM_SIZE], 8
+    ja cg_em_variant128
+    mov rdi, 0
+    mov rsi, [EM_SSLOT]
+    mov rdx, [EM_STYPE]
+    call cg_emit_load_scalar_slot
+    mov rdi, 1
+    mov rsi, [EM_ORD]
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_cmp_rax_rcx]
+    lea rsi, [rel cg_cmp_rax_rcx_end]
+    call out_static
+    mov rdi, 1
+    mov rsi, [EM_NEXT_LABEL]
+    call cg_emit_jcc_label
+    jmp cg_em_variant_body
+cg_em_variant128:
+    mov rdi, 0
+    mov rsi, [EM_SSLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 1
+    mov rsi, [EM_SSLOT]
+    sub rsi, 8
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 2
+    mov rsi, [EM_ORD]
+    call cg_emit_mov_reg_imm
+    mov rdi, 3
+    mov rsi, [EM_NAME_LEN]
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_expr_xor_rax_rdx]
+    lea rsi, [rel cg_expr_xor_rax_rdx_end]
+    call out_static
+    lea rdi, [rel cg_expr_xor_rcx_rsi]
+    lea rsi, [rel cg_expr_xor_rcx_rsi_end]
+    call out_static
+    lea rdi, [rel cg_expr_or_rax_rcx]
+    lea rsi, [rel cg_expr_or_rax_rcx_end]
+    call out_static
+    lea rdi, [rel cg_expr_test_rax]
+    lea rsi, [rel cg_expr_test_rax_end]
+    call out_static
+    mov rdi, 1
+    mov rsi, [EM_NEXT_LABEL]
+    call cg_emit_jcc_label
+cg_em_variant_body:
+    mov rdi, [EM_BODY]
+    mov rsi, [EM_TYPE]
+    mov rdx, [EM_SLOT]
+    call cg_expr_into_slot
+    mov rdi, [EM_END_LABEL]
+    call cg_emit_jmp_label
+    mov rdi, [EM_NEXT_LABEL]
+    call cg_emit_label
+    mov rcx, [EM_NEXT]
+    mov [EM_CUR], rcx
+    jmp cg_em_loop
+cg_em_wild:
+    mov rdi, [EM_BODY]
+    mov rsi, [EM_TYPE]
+    mov rdx, [EM_SLOT]
+    call cg_expr_into_slot
+    mov rdi, [EM_END_LABEL]
+    call cg_emit_jmp_label
+    jmp cg_em_done
+cg_em_done:
+    mov rdi, [EM_END_LABEL]
+    call cg_emit_label
+    mov rax, [EM_SLOT]
+    add rsp, 0x90
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
 cg_expr_raw: // rdi=表达式节点 -> rax=原始值槽偏移
 {
     alias ER_NODE = rsp
@@ -447,6 +672,8 @@ cg_expr_raw: // rdi=表达式节点 -> rax=原始值槽偏移
     mov [ER_KIND], rcx
     cmp rcx, AN_EXPR_IDENT
     je cg_er_ident
+    cmp rcx, AN_EXPR_ENUM_VARIANT
+    je cg_er_enum_variant
     cmp rcx, AN_EXPR_LITERAL
     je cg_er_literal
     cmp rcx, AN_EXPR_PAREN
@@ -461,10 +688,16 @@ cg_expr_raw: // rdi=表达式节点 -> rax=原始值槽偏移
     je cg_er_if
     cmp rcx, AN_EXPR_SCOPE
     je cg_er_scope
+    cmp rcx, AN_EXPR_MATCH
+    je cg_er_match
     jmp cg_er_zero
 cg_er_ident:
     mov rdi, [ER_NODE]
     call cg_emit_ident
+    jmp cg_er_done
+cg_er_enum_variant:
+    mov rdi, [ER_NODE]
+    call cg_emit_enum_variant
     jmp cg_er_done
 cg_er_literal:
     mov rdi, [ER_NODE]
@@ -494,6 +727,10 @@ cg_er_scope:
     mov rdi, [ER_NODE]
     call cg_emit_scope_expr
     jmp cg_er_done
+cg_er_match:
+    mov rdi, [ER_NODE]
+    call cg_emit_match
+    jmp cg_er_done
 cg_er_zero:
     mov rdi, 0
     call cg_slot_alloc
@@ -506,3 +743,13 @@ cg_er_done:
 cg_expr_test_rax:
     .str "    test rax, rax\n"
 cg_expr_test_rax_end:
+cg_expr_xor_rax_rdx:
+    .str "    xor rax, rdx\n"
+cg_expr_xor_rax_rdx_end:
+cg_expr_xor_rcx_rsi:
+    .str "    xor rcx, rsi\n"
+cg_expr_xor_rcx_rsi_end:
+cg_expr_or_rax_rcx:
+    .str "    or rax, rcx\n"
+cg_expr_or_rax_rcx_end:
+

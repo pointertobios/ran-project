@@ -1,0 +1,2 @@
+enum A { X }
+fn main(args: (usize, *str)) -> i32 { A::Y as i32 }

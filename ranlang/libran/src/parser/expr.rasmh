@@ -698,7 +698,7 @@ pp_ident_bool:
     cmp rcx, 4
     je pp_try_true
     cmp rcx, 5
-    je pp_try_false
+    je pp_try_len5
     cmp rcx, 7
     je pp_try_nullptr
     cmp rcx, 8
@@ -715,6 +715,22 @@ pp_try_true:
     cmp byte [rdx + 0x3], 0x65
     jne pp_ident_path
     jmp pp_bool_literal
+pp_try_len5:
+    mov rdx, [r15 + TK_PTR]
+    cmp byte [rdx], 0x6d
+    jne pp_try_false
+    cmp byte [rdx + 0x1], 0x61
+    jne pp_try_false
+    cmp byte [rdx + 0x2], 0x74
+    jne pp_try_false
+    cmp byte [rdx + 0x3], 0x63
+    jne pp_try_false
+    cmp byte [rdx + 0x4], 0x68
+    jne pp_try_false
+    mov rdi, r12
+    mov rsi, r14
+    call parse_match_expression
+    jmp pp_done
 pp_try_false:
     mov rdx, [r15 + TK_PTR]
     cmp byte [rdx], 0x66
@@ -1122,4 +1138,221 @@ pi_bad_else_lbrace_group:
     lea rsi, [rel pmsg_expected_lbrace]
     lea rdx, [rel pmsg_expected_lbrace_end]
     call die_tt
+}
+parse_match_expression: // rdi=match tt 节点, rsi=match token 索引 -> rax=AN_EXPR_MATCH 节点索引
+{
+    alias PM_MATCHTT = rsp
+    alias PM_TOK = rsp + 0x8
+    alias PM_NODE = rsp + 0x10
+    alias PM_SAVE_END = rsp + 0x18
+    alias PM_OUTER = rsp + 0x20
+    alias PM_CLOSE = rsp + 0x28
+    alias PM_CUR = rsp + 0x30
+    alias PM_ARM = rsp + 0x38
+    alias PM_PATPTR = rsp + 0x40
+    alias PM_PATLEN = rsp + 0x48
+    alias PM_PATTOK = rsp + 0x50
+    alias PM_BODY = rsp + 0x58
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x60
+    mov [PM_MATCHTT], rdi
+    mov [PM_TOK], rsi
+    mov rax, [EXPR_END_TOK]
+    mov [PM_SAVE_END], rax
+    mov rdi, AN_EXPR_MATCH
+    call ast_new_node
+    mov [PM_NODE], rax
+    mov rdi, rax
+    call ast_ptr
+    mov rcx, [PM_TOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rdi, [PM_MATCHTT]
+    call tt_ptr
+    mov rcx, [rax + TT_NEXT]
+    mov [EXPR_CHILD], rcx
+    mov edi, 0x1
+    call parse_expr
+    mov rdi, [PM_NODE]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [EXPR_CHILD]
+    call parse_skip_trivia
+    mov r12, rax
+    test r12, r12
+    je pm_bad_lbrace
+    mov rdi, r12
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_BRACE
+    jne pm_bad_lbrace_group
+    mov rcx, [rax + TT_NEXT]
+    mov [PM_OUTER], rcx
+    mov rcx, [rax + TT_CLOSEIDX]
+    mov [PM_CLOSE], rcx
+    mov rcx, [rax + TT_FIRST]
+    mov [PM_CUR], rcx
+    mov rax, [PM_CLOSE]
+    mov [EXPR_END_TOK], rax
+pm_arm_loop:
+    mov rdi, [PM_CUR]
+    call parse_skip_trivia
+    mov [PM_CUR], rax
+    test rax, rax
+    je pm_arms_done
+    mov rdi, AN_MATCH_ARM
+    call ast_new_node
+    mov [PM_ARM], rax
+    mov rdi, [PM_NODE]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [PM_CUR]
+    mov rsi, [PM_TOK]
+    call path_scan
+    mov [PM_PATPTR], rax
+    mov [PM_PATLEN], rdx
+    mov [PM_PATTOK], rcx
+    mov [PM_CUR], r8
+    mov rdi, AN_PATTERN
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, rbx
+    call ast_ptr
+    mov rcx, [PM_PATPTR]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [PM_PATLEN]
+    mov [rax + AN_TEXT_LEN], rcx
+    mov rcx, [PM_PATTOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rdi, [PM_ARM]
+    mov rsi, rbx
+    call ast_append_child
+    mov rdi, [PM_CUR]
+    call parse_skip_trivia
+    mov r12, rax
+    test r12, r12
+    je pm_bad_arrow
+    mov rdi, r12
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne pm_bad_arrow_group
+    mov r13, [rax + TT_TOKIDX]
+    mov r14, [rax + TT_NEXT]
+    mov rdi, r13
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_PUNCT
+    jne pm_bad_arrow_tok
+    cmp qword [rax + TK_SUB], 0
+    jne pm_bad_arrow_tok
+    mov rdx, [rax + TK_PTR]
+    cmp byte [rdx], 0x3d
+    jne pm_bad_arrow_tok
+    mov rdi, r14
+    call parse_skip_trivia
+    mov r12, rax
+    test r12, r12
+    je pm_bad_arrow
+    mov rdi, r12
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne pm_bad_arrow_group
+    mov r13, [rax + TT_TOKIDX]
+    mov r14, [rax + TT_NEXT]
+    mov rdi, r13
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_PUNCT
+    jne pm_bad_arrow_tok
+    cmp qword [rax + TK_SUB], 0
+    jne pm_bad_arrow_tok
+    mov rdx, [rax + TK_PTR]
+    cmp byte [rdx], 0x3e
+    jne pm_bad_arrow_tok
+    mov [EXPR_CHILD], r14
+    mov edi, 0x1
+    call parse_expr
+    mov [PM_BODY], rax
+    mov rdi, [PM_ARM]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [EXPR_CHILD]
+    call parse_skip_trivia
+    mov r12, rax
+    test r12, r12
+    je pm_arms_done
+    mov rdi, r12
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne pm_check_block_comma
+    mov r13, [rax + TT_TOKIDX]
+    mov r14, [rax + TT_NEXT]
+    mov rdi, r13
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_PUNCT
+    jne pm_check_block_comma
+    cmp qword [rax + TK_SUB], 0
+    jne pm_check_block_comma
+    mov rdx, [rax + TK_PTR]
+    cmp byte [rdx], 0x2c
+    jne pm_check_block_comma
+    mov [PM_CUR], r14
+    jmp pm_arm_loop
+pm_check_block_comma:
+    mov rdi, [PM_BODY]
+    call ast_ptr
+    mov rcx, [rax + AN_KIND]
+    cmp rcx, AN_EXPR_SCOPE
+    je pm_no_comma
+    cmp rcx, AN_EXPR_IF
+    je pm_no_comma
+    cmp rcx, AN_EXPR_MATCH
+    je pm_no_comma
+    mov rdi, r12
+    lea rsi, [rel pmsg_expected_comma]
+    lea rdx, [rel pmsg_expected_comma_end]
+    call die_tt
+pm_no_comma:
+    mov [PM_CUR], r12
+    jmp pm_arm_loop
+pm_arms_done:
+    mov rax, [PM_OUTER]
+    mov [EXPR_CHILD], rax
+    mov rax, [PM_SAVE_END]
+    mov [EXPR_END_TOK], rax
+    mov rax, [PM_NODE]
+    jmp pm_done
+pm_bad_lbrace:
+    mov rdi, [PM_TOK]
+    lea rsi, [rel pmsg_expected_lbrace]
+    lea rdx, [rel pmsg_expected_lbrace_end]
+    call die_tok
+pm_bad_lbrace_group:
+    mov rdi, r12
+    lea rsi, [rel pmsg_expected_lbrace]
+    lea rdx, [rel pmsg_expected_lbrace_end]
+    call die_tt
+pm_bad_arrow:
+    mov rdi, [PM_CLOSE]
+    lea rsi, [rel pmsg_expected_match_arrow]
+    lea rdx, [rel pmsg_expected_match_arrow_end]
+    call die_tok
+pm_bad_arrow_group:
+    mov rdi, r12
+    lea rsi, [rel pmsg_expected_match_arrow]
+    lea rdx, [rel pmsg_expected_match_arrow_end]
+    call die_tt
+pm_bad_arrow_tok:
+    mov rdi, r13
+    lea rsi, [rel pmsg_expected_match_arrow]
+    lea rdx, [rel pmsg_expected_match_arrow_end]
+    call die_tok
+pm_done:
+    add rsp, 0x60
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
 }

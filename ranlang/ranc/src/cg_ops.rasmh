@@ -204,6 +204,144 @@ cg_emit_bool_cmp: // rdi=条件码编号, rsi=结果槽偏移 -> 把 rax/rcx 比
     pop rbx
     ret
 }
+cg_emit_cmp128_bool: // rdi=运算符编号, rsi=结果槽偏移 -> 按 rax:rcx 与 rdx:rsi 的128位无符号比较写布尔
+{
+    alias C128_OP = rsp
+    alias C128_SLOT = rsp + 0x8
+    alias C128_T = rsp + 0x10
+    alias C128_E = rsp + 0x18
+    push rbx
+    sub rsp, 0x20
+    mov [C128_OP], rdi
+    mov [C128_SLOT], rsi
+    call cg_new_label
+    mov [C128_T], rax
+    call cg_new_label
+    mov [C128_E], rax
+    mov rdi, 5
+    mov rsi, 0
+    call cg_emit_mov_reg_imm
+    lea rdi, [rel cg_cmp_rcx_rsi]
+    lea rsi, [rel cg_cmp_rcx_rsi_end]
+    call out_static
+    mov rbx, [C128_OP]
+    cmp rbx, OP_EQ
+    je c128_eq
+    cmp rbx, OP_NE
+    je c128_ne
+    cmp rbx, OP_LT
+    je c128_lt
+    cmp rbx, OP_LE
+    je c128_le
+    cmp rbx, OP_GT
+    je c128_gt
+    jmp c128_ge
+c128_eq:
+    mov rdi, 1
+    mov rsi, [C128_E]
+    call cg_emit_jcc_label
+    lea rdi, [rel cg_cmp_rax_rdx]
+    lea rsi, [rel cg_cmp_rax_rdx_end]
+    call out_static
+    mov rdi, 1
+    mov rsi, [C128_E]
+    call cg_emit_jcc_label
+    mov rdi, [C128_T]
+    call cg_emit_jmp_label
+    jmp c128_finish
+c128_ne:
+    mov rdi, 1
+    mov rsi, [C128_T]
+    call cg_emit_jcc_label
+    lea rdi, [rel cg_cmp_rax_rdx]
+    lea rsi, [rel cg_cmp_rax_rdx_end]
+    call out_static
+    mov rdi, 1
+    mov rsi, [C128_T]
+    call cg_emit_jcc_label
+    mov rdi, [C128_E]
+    call cg_emit_jmp_label
+    jmp c128_finish
+c128_lt:
+    mov rdi, 6
+    mov rsi, [C128_T]
+    call cg_emit_jcc_label
+    mov rdi, 8
+    mov rsi, [C128_E]
+    call cg_emit_jcc_label
+    lea rdi, [rel cg_cmp_rax_rdx]
+    lea rsi, [rel cg_cmp_rax_rdx_end]
+    call out_static
+    mov rdi, 6
+    mov rsi, [C128_T]
+    call cg_emit_jcc_label
+    mov rdi, [C128_E]
+    call cg_emit_jmp_label
+    jmp c128_finish
+c128_le:
+    mov rdi, 6
+    mov rsi, [C128_T]
+    call cg_emit_jcc_label
+    mov rdi, 8
+    mov rsi, [C128_E]
+    call cg_emit_jcc_label
+    lea rdi, [rel cg_cmp_rax_rdx]
+    lea rsi, [rel cg_cmp_rax_rdx_end]
+    call out_static
+    mov rdi, 7
+    mov rsi, [C128_T]
+    call cg_emit_jcc_label
+    mov rdi, [C128_E]
+    call cg_emit_jmp_label
+    jmp c128_finish
+c128_gt:
+    mov rdi, 8
+    mov rsi, [C128_T]
+    call cg_emit_jcc_label
+    mov rdi, 6
+    mov rsi, [C128_E]
+    call cg_emit_jcc_label
+    lea rdi, [rel cg_cmp_rax_rdx]
+    lea rsi, [rel cg_cmp_rax_rdx_end]
+    call out_static
+    mov rdi, 8
+    mov rsi, [C128_T]
+    call cg_emit_jcc_label
+    mov rdi, [C128_E]
+    call cg_emit_jmp_label
+    jmp c128_finish
+c128_ge:
+    mov rdi, 8
+    mov rsi, [C128_T]
+    call cg_emit_jcc_label
+    mov rdi, 6
+    mov rsi, [C128_E]
+    call cg_emit_jcc_label
+    lea rdi, [rel cg_cmp_rax_rdx]
+    lea rsi, [rel cg_cmp_rax_rdx_end]
+    call out_static
+    mov rdi, 9
+    mov rsi, [C128_T]
+    call cg_emit_jcc_label
+    mov rdi, [C128_E]
+    call cg_emit_jmp_label
+c128_finish:
+    mov rdi, [C128_T]
+    call cg_emit_label
+    mov rdi, 5
+    mov rsi, 1
+    call cg_emit_mov_reg_imm
+    mov rdi, [C128_E]
+    call cg_emit_label
+    mov rdi, 5
+    mov rsi, [C128_SLOT]
+    mov rdx, 1
+    call cg_emit_store_reg_off
+    add rsp, 0x20
+    pop rbx
+    ret
+}
+
 
 cg_emit_op_binary: // rdi=表达式节点 -> rax=槽偏移
 {
@@ -425,6 +563,44 @@ cg_bo_cmp:
     mov rdi, [BO_RIGHT]
     call cg_eval_slot
     mov [BO_RSLOT], rax
+    cmp qword [BO_KIND_L], AN_TYPE_ENUM
+    jne cg_bo_cmp_scalar
+    mov rdi, [BO_LET]
+    call cg_type_size
+    cmp rax, 8
+    jbe cg_bo_cmp_scalar
+    mov [BO_RSIZE], rax
+    mov rdi, 0
+    mov rsi, [BO_LSLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 1
+    mov rsi, [BO_LSLOT]
+    sub rsi, 8
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 2
+    mov rsi, [BO_RSLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 3
+    mov rsi, [BO_RSLOT]
+    sub rsi, 8
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, 1
+    call cg_slot_alloc
+    mov [BO_RSLOTOUT], rax
+    mov rdi, [BO_OP]
+    mov rsi, rax
+    call cg_emit_cmp128_bool
+    mov rax, [BO_RSLOTOUT]
+    jmp cg_bo_done
+cg_bo_cmp_scalar:
     mov rdi, 0
     mov rsi, [BO_LSLOT]
     mov rdx, [BO_LET]
@@ -1025,6 +1201,9 @@ cg_emit_cast: // rdi=as 表达式节点 -> rax=槽偏移
     mov rdi, [CP_LEFT]
     call cg_eval_slot
     mov [CP_SLOT], rax
+    mov rdi, [CP_SRC]
+    call cg_type_size
+    mov [CP_TMP], rax
     mov rdi, [CP_NODE]
     call cg_expr_type
     mov [CP_TGT], rax
@@ -1046,17 +1225,67 @@ cg_emit_cast: // rdi=as 表达式节点 -> rax=槽偏移
     call cg_type_builtin_id
     cmp rax, BI_STR
     je cg_cp_zero_target
-    mov rdi, 0
-    mov rsi, [CP_SLOT]
-    mov rdx, [CP_SRC]
-    call cg_emit_load_scalar_slot
-    jmp cg_cp_store_target
+    jmp cg_cp_src_prepare
 cg_cp_src_bits:
+    mov rdi, [CP_SRC]
+    call cg_type_kind
+    cmp rax, AN_TYPE_ENUM
+    je cg_cp_src_prepare
     mov rdi, 0
     mov rsi, [CP_SLOT]
     mov rdx, 8
     xor ecx, ecx
     call cg_emit_load_reg_off
+    jmp cg_cp_store_target
+cg_cp_src_prepare:
+    cmp qword [CP_TMP], 8
+    jbe cg_cp_src_scalar
+    cmp qword [CP_TSIZE], 16
+    jne cg_cp_src16_trunc
+    mov rdi, [CP_TSIZE]
+    call cg_slot_alloc
+    mov [CP_OUT], rax
+    mov rdi, [CP_SLOT]
+    mov rsi, rax
+    mov rdx, 16
+    call cg_emit_copy_slot_slot
+    mov rax, [CP_OUT]
+    jmp cg_cast_done
+cg_cp_src16_trunc:
+    mov rdi, 0
+    mov rsi, [CP_SLOT]
+    mov rdx, 8
+    xor ecx, ecx
+    call cg_emit_load_reg_off
+    mov rdi, [CP_TSIZE]
+    call cg_slot_alloc
+    mov [CP_OUT], rax
+    mov rdi, 0
+    mov rsi, [CP_OUT]
+    mov rdx, [CP_TSIZE]
+    call cg_emit_store_reg_off
+    mov rax, [CP_OUT]
+    jmp cg_cast_done
+cg_cp_src_scalar:
+    mov rdi, [CP_SRC]
+    call cg_type_kind
+    cmp rax, AN_TYPE_ENUM
+    jne cg_cp_src_builtin_scalar
+    mov rdi, 0
+    mov rsi, [CP_SLOT]
+    mov rdx, [CP_SRC]
+    call cg_emit_load_scalar_slot
+    jmp cg_cp_store_target
+cg_cp_src_builtin_scalar:
+    mov rdi, [CP_SRC]
+    call cg_type_builtin_id
+    cmp rax, BI_STR
+    je cg_cp_zero_target
+    mov rdi, 0
+    mov rsi, [CP_SLOT]
+    mov rdx, [CP_SRC]
+    call cg_emit_load_scalar_slot
+    jmp cg_cp_store_target
 cg_cp_store_target:
     mov rdi, [CP_TSIZE]
     call cg_slot_alloc
@@ -1192,3 +1421,17 @@ cg_test_rdx_end:
 cg_call_ranlang_panic:
     .str "    call ranlang.panic\n"
 cg_call_ranlang_panic_end:
+cg_sub_rax_rdx:
+    .str "    sub rax, rdx\n"
+cg_sub_rax_rdx_end:
+cg_sbb_rcx_rsi:
+    .str "    sbb rcx, rsi\n"
+cg_sbb_rcx_rsi_end:
+
+cg_cmp_rax_rdx:
+    .str "    cmp rax, rdx\n"
+cg_cmp_rax_rdx_end:
+cg_cmp_rcx_rsi:
+    .str "    cmp rcx, rsi\n"
+cg_cmp_rcx_rsi_end:
+

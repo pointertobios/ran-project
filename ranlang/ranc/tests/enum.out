@@ -1,0 +1,1295 @@
+AST
+AstRoot
+  EnumDecl name=palette::Color
+    EnumVariant name=Red value=0
+    EnumVariant name=Green value=1
+    EnumVariant name=Blue value=2
+  FunctionDecl name=palette::pick
+    Params
+    ReturnType
+      Type enum=palette::Color
+    Body
+      Expression enum variant=palette::Color::Blue value=2
+        Type enum=palette::Color
+  FunctionDecl name=palette::same
+    Params
+      Param name=a
+        Type enum=palette::Color
+      Param name=b
+        Type enum=palette::Color
+    ReturnType
+      Type builtin=bool
+    Body
+      Expression ==
+        Type builtin=bool
+        Expression identifier name=a
+          Type enum=palette::Color
+        Expression identifier name=b
+          Type enum=palette::Color
+  EnumDecl name=Local
+    EnumVariant name=One value=0
+    EnumVariant name=Two value=1
+  EnumDecl name=Wide
+    EnumVariant name=A value=255
+    EnumVariant name=B value=256
+    EnumVariant name=C value=300
+    EnumVariant name=D value=301
+  Let name=global
+    Type enum=palette::Color
+    Expression enum variant=palette::Color::Red value=0
+      Type enum=palette::Color
+  Let name=global_wide
+    Type enum=Wide
+    Expression enum variant=Wide::C value=300
+      Type enum=Wide
+  EnumDecl name=Mid
+    EnumVariant name=A value=65536
+  EnumDecl name=Long
+    EnumVariant name=A value=4294967296
+  EnumDecl name=Huge
+    EnumVariant name=Min value=0
+    EnumVariant name=Mid value=18446744073709551616
+    EnumVariant name=High value=18446744073709551617
+    EnumVariant name=Max value=340282366920938463463374607431768211455
+  EnumDecl name=HexMax
+    EnumVariant name=Value value=340282366920938463463374607431768211455
+  Let name=global_huge
+    Type enum=Huge
+    Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+      Type enum=Huge
+  FunctionDecl name=echo_huge
+    Params
+      Param name=h
+        Type enum=Huge
+    ReturnType
+      Type enum=Huge
+    Body
+      Expression identifier name=h
+        Type enum=Huge
+  FunctionDecl name=echo
+    Params
+      Param name=c
+        Type enum=palette::Color
+    ReturnType
+      Type enum=palette::Color
+    Body
+      Expression identifier name=c
+        Type enum=palette::Color
+  FunctionDecl export conv=ranlang abi=C name=main
+    Params
+      Param name=args
+        Type tuple
+          Types
+            Type builtin=usize
+            Type ptr
+              Type builtin=str
+    ReturnType
+      Type builtin=i32
+    Body
+      EnumDecl name=Inner
+        EnumVariant name=A value=0
+        EnumVariant name=B value=1
+      Let name=c
+        Type enum=palette::Color
+        Expression call
+          Type enum=palette::Color
+          Callee
+            Expression identifier name=palette::pick
+              Type function
+                Types
+                Type enum=palette::Color
+          Args
+      Let name=g
+        Type enum=palette::Color
+        Expression enum variant=palette::Color::Green value=1
+          Type enum=palette::Color
+      Let name=l
+        Type enum=Local
+        Expression enum variant=Local::Two value=1
+          Type enum=Local
+      Let name=i
+        Type enum=Inner
+        Expression enum variant=Inner::B value=1
+          Type enum=Inner
+      Let name=arr
+        Type array len=2
+          Type enum=palette::Color
+        Expression array
+          Type array len=2
+            Type enum=palette::Color
+          Expression enum variant=palette::Color::Red value=0
+            Type enum=palette::Color
+          Expression enum variant=palette::Color::Blue value=2
+            Type enum=palette::Color
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=c
+              Type enum=palette::Color
+            Expression enum variant=palette::Color::Blue value=2
+              Type enum=palette::Color
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="1"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=g
+              Type enum=palette::Color
+            Expression enum variant=palette::Color::Green value=1
+              Type enum=palette::Color
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="2"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !
+            Type builtin=bool
+            Expression call
+              Type builtin=bool
+              Callee
+                Expression identifier name=palette::same
+                  Type function
+                    Types
+                      Type enum=palette::Color
+                      Type enum=palette::Color
+                    Type builtin=bool
+              Args
+                Expression identifier name=c
+                  Type enum=palette::Color
+                Expression enum variant=palette::Color::Blue value=2
+                  Type enum=palette::Color
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="3"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ||
+            Type builtin=bool
+            Expression !=
+              Type builtin=bool
+              Expression identifier name=l
+                Type enum=Local
+              Expression enum variant=Local::Two value=1
+                Type enum=Local
+            Expression !=
+              Type builtin=bool
+              Expression identifier name=i
+                Type enum=Inner
+              Expression enum variant=Inner::B value=1
+                Type enum=Inner
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="4"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !
+            Type builtin=bool
+            Expression paren
+              Type builtin=bool
+              Args
+                Expression &&
+                  Type builtin=bool
+                  Expression <
+                    Type builtin=bool
+                    Expression enum variant=palette::Color::Red value=0
+                      Type enum=palette::Color
+                    Expression enum variant=palette::Color::Blue value=2
+                      Type enum=palette::Color
+                  Expression >
+                    Type builtin=bool
+                    Expression enum variant=palette::Color::Blue value=2
+                      Type enum=palette::Color
+                    Expression enum variant=palette::Color::Green value=1
+                      Type enum=palette::Color
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="5"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression sizeof
+              Type builtin=usize
+              Type enum=palette::Color
+            Expression literal text="1"
+              Type builtin=usize
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="6"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=n
+        Type builtin=i32
+        Expression as
+          Type builtin=i32
+          Expression identifier name=c
+            Type enum=palette::Color
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=n
+              Type builtin=i32
+            Expression literal text="2"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="7"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=back
+        Type enum=palette::Color
+        Expression as
+          Type enum=palette::Color
+          Expression literal text="2"
+            Type builtin=usize
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=back
+              Type enum=palette::Color
+            Expression enum variant=palette::Color::Blue value=2
+              Type enum=palette::Color
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="8"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression call
+              Type enum=palette::Color
+              Callee
+                Expression identifier name=echo
+                  Type function
+                    Types
+                      Type enum=palette::Color
+                    Type enum=palette::Color
+              Args
+                Expression identifier name=global
+                  Type enum=palette::Color
+            Expression enum variant=palette::Color::Red value=0
+              Type enum=palette::Color
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="9"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression []
+              Type ref
+                Type enum=palette::Color
+              Expression identifier name=arr
+                Type array len=2
+                  Type enum=palette::Color
+              Expression literal text="1"
+                Type builtin=usize
+            Expression enum variant=palette::Color::Blue value=2
+              Type enum=palette::Color
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="10"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=t
+        Type tuple
+          Types
+            Type enum=palette::Color
+            Type enum=palette::Color
+        Expression paren
+          Type tuple
+            Types
+              Type enum=palette::Color
+              Type enum=palette::Color
+          Args
+            Expression enum variant=palette::Color::Green value=1
+              Type enum=palette::Color
+            Expression enum variant=palette::Color::Blue value=2
+              Type enum=palette::Color
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression .
+              Type enum=palette::Color
+              Expression identifier name=t
+                Type tuple
+                  Types
+                    Type enum=palette::Color
+                    Type enum=palette::Color
+              Expression literal text="0"
+                Type builtin=usize
+            Expression enum variant=palette::Color::Green value=1
+              Type enum=palette::Color
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="11"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression sizeof
+              Type builtin=usize
+              Type enum=Wide
+            Expression literal text="2"
+              Type builtin=usize
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="12"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression paren
+              Type builtin=i32
+              Args
+                Expression as
+                  Type builtin=i32
+                  Expression enum variant=Wide::B value=256
+                    Type enum=Wide
+            Expression literal text="256"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="13"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression paren
+              Type builtin=i32
+              Args
+                Expression as
+                  Type builtin=i32
+                  Expression enum variant=Wide::C value=300
+                    Type enum=Wide
+            Expression literal text="300"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="14"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression paren
+              Type builtin=i32
+              Args
+                Expression as
+                  Type builtin=i32
+                  Expression enum variant=Wide::D value=301
+                    Type enum=Wide
+            Expression literal text="301"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="15"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=global_wide
+              Type enum=Wide
+            Expression enum variant=Wide::C value=300
+              Type enum=Wide
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="16"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=copy
+        Type enum=Wide mut
+        Expression enum variant=Wide::A value=255
+          Type enum=Wide
+      Let name=original
+        Type enum=Wide
+        Expression identifier name=copy
+          Type enum=Wide mut
+      Statement
+        Expression =
+          Type ref
+            Type enum=Wide mut
+          Expression identifier name=copy
+            Type enum=Wide mut
+          Expression enum variant=Wide::D value=301
+            Type enum=Wide
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ||
+            Type builtin=bool
+            Expression !=
+              Type builtin=bool
+              Expression identifier name=original
+                Type enum=Wide
+              Expression enum variant=Wide::A value=255
+                Type enum=Wide
+            Expression !=
+              Type builtin=bool
+              Expression identifier name=copy
+                Type enum=Wide mut
+              Expression enum variant=Wide::D value=301
+                Type enum=Wide
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="17"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression sizeof
+              Type builtin=usize
+              Type enum=Mid
+            Expression literal text="4"
+              Type builtin=usize
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="18"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression sizeof
+              Type builtin=usize
+              Type enum=Long
+            Expression literal text="8"
+              Type builtin=usize
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="19"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression sizeof
+              Type builtin=usize
+              Type enum=Huge
+            Expression literal text="16"
+              Type builtin=usize
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="20"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression sizeof
+              Type builtin=usize
+              Type enum=HexMax
+            Expression literal text="16"
+              Type builtin=usize
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="21"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !
+            Type builtin=bool
+            Expression paren
+              Type builtin=bool
+              Args
+                Expression <
+                  Type builtin=bool
+                  Expression enum variant=Huge::Min value=0
+                    Type enum=Huge
+                  Expression enum variant=Huge::Mid value=18446744073709551616
+                    Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="22"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !
+            Type builtin=bool
+            Expression paren
+              Type builtin=bool
+              Args
+                Expression <
+                  Type builtin=bool
+                  Expression enum variant=Huge::Mid value=18446744073709551616
+                    Type enum=Huge
+                  Expression enum variant=Huge::High value=18446744073709551617
+                    Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="23"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !
+            Type builtin=bool
+            Expression paren
+              Type builtin=bool
+              Args
+                Expression <
+                  Type builtin=bool
+                  Expression enum variant=Huge::High value=18446744073709551617
+                    Type enum=Huge
+                  Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+                    Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="24"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !
+            Type builtin=bool
+            Expression paren
+              Type builtin=bool
+              Args
+                Expression >
+                  Type builtin=bool
+                  Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+                    Type enum=Huge
+                  Expression enum variant=Huge::Mid value=18446744073709551616
+                    Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="25"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ||
+            Type builtin=bool
+            Expression ==
+              Type builtin=bool
+              Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+                Type enum=Huge
+              Expression enum variant=Huge::Mid value=18446744073709551616
+                Type enum=Huge
+            Expression <=
+              Type builtin=bool
+              Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+                Type enum=Huge
+              Expression enum variant=Huge::Mid value=18446744073709551616
+                Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="26"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=global_huge
+              Type enum=Huge
+            Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+              Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="27"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression call
+              Type enum=Huge
+              Callee
+                Expression identifier name=echo_huge
+                  Type function
+                    Types
+                      Type enum=Huge
+                    Type enum=Huge
+              Args
+                Expression enum variant=Huge::Mid value=18446744073709551616
+                  Type enum=Huge
+            Expression enum variant=Huge::Mid value=18446744073709551616
+              Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="28"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=max128
+        Type builtin=u128
+        Expression as
+          Type builtin=u128
+          Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+            Type enum=Huge
+      Let name=round
+        Type enum=Huge
+        Expression as
+          Type enum=Huge
+          Expression identifier name=max128
+            Type builtin=u128
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=round
+              Type enum=Huge
+            Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+              Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="29"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=zero
+        Type enum=Huge
+        Expression as
+          Type enum=Huge
+          Expression literal text="0"
+            Type builtin=usize
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=zero
+              Type enum=Huge
+            Expression enum variant=Huge::Min value=0
+              Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="30"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=low64
+        Type builtin=u64
+        Expression as
+          Type builtin=u64
+          Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+            Type enum=Huge
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=low64
+              Type builtin=u64
+            Expression literal text="18446744073709551615u64"
+              Type builtin=u64
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="31"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=hcopy
+        Type enum=Huge mut
+        Expression enum variant=Huge::Min value=0
+          Type enum=Huge
+      Let name=horig
+        Type enum=Huge
+        Expression identifier name=hcopy
+          Type enum=Huge mut
+      Statement
+        Expression =
+          Type ref
+            Type enum=Huge mut
+          Expression identifier name=hcopy
+            Type enum=Huge mut
+          Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+            Type enum=Huge
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ||
+            Type builtin=bool
+            Expression !=
+              Type builtin=bool
+              Expression identifier name=horig
+                Type enum=Huge
+              Expression enum variant=Huge::Min value=0
+                Type enum=Huge
+            Expression !=
+              Type builtin=bool
+              Expression identifier name=hcopy
+                Type enum=Huge mut
+              Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+                Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="32"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=matched
+        Type builtin=i32
+        Expression match
+          Type builtin=i32
+          Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+            Type enum=Huge
+          MatchArm
+            Pattern name=Huge::Min
+            Expression literal text="1"
+              Type builtin=i32
+          MatchArm
+            Pattern name=Huge::Mid
+            Expression literal text="2"
+              Type builtin=i32
+          MatchArm
+            Pattern name=_
+            Expression literal text="3"
+              Type builtin=i32
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=matched
+              Type builtin=i32
+            Expression literal text="3"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="33"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression enum variant=HexMax::Value value=340282366920938463463374607431768211455
+              Type enum=HexMax
+            Expression enum variant=HexMax::Value value=340282366920938463463374607431768211455
+              Type enum=HexMax
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="34"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=mid_same
+        Type enum=Mid
+        Expression enum variant=Mid::A value=65536
+          Type enum=Mid
+      Let name=mid_other
+        Type enum=Mid
+        Expression as
+          Type enum=Mid
+          Expression literal text="65537"
+            Type builtin=usize
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ||
+            Type builtin=bool
+            Expression !
+              Type builtin=bool
+              Expression paren
+                Type builtin=bool
+                Args
+                  Expression ==
+                    Type builtin=bool
+                    Expression identifier name=mid_same
+                      Type enum=Mid
+                    Expression enum variant=Mid::A value=65536
+                      Type enum=Mid
+            Expression !=
+              Type builtin=bool
+              Expression identifier name=mid_same
+                Type enum=Mid
+              Expression enum variant=Mid::A value=65536
+                Type enum=Mid
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="35"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ||
+            Type builtin=bool
+            Expression ==
+              Type builtin=bool
+              Expression identifier name=mid_same
+                Type enum=Mid
+              Expression identifier name=mid_other
+                Type enum=Mid
+            Expression !
+              Type builtin=bool
+              Expression paren
+                Type builtin=bool
+                Args
+                  Expression !=
+                    Type builtin=bool
+                    Expression identifier name=mid_same
+                      Type enum=Mid
+                    Expression identifier name=mid_other
+                      Type enum=Mid
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="36"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=long_same
+        Type enum=Long
+        Expression enum variant=Long::A value=4294967296
+          Type enum=Long
+      Let name=long_other
+        Type enum=Long
+        Expression as
+          Type enum=Long
+          Expression literal text="4294967297"
+            Type builtin=usize
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ||
+            Type builtin=bool
+            Expression !
+              Type builtin=bool
+              Expression paren
+                Type builtin=bool
+                Args
+                  Expression ==
+                    Type builtin=bool
+                    Expression identifier name=long_same
+                      Type enum=Long
+                    Expression enum variant=Long::A value=4294967296
+                      Type enum=Long
+            Expression !=
+              Type builtin=bool
+              Expression identifier name=long_same
+                Type enum=Long
+              Expression enum variant=Long::A value=4294967296
+                Type enum=Long
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="37"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ||
+            Type builtin=bool
+            Expression ==
+              Type builtin=bool
+              Expression identifier name=long_same
+                Type enum=Long
+              Expression identifier name=long_other
+                Type enum=Long
+            Expression !
+              Type builtin=bool
+              Expression paren
+                Type builtin=bool
+                Args
+                  Expression !=
+                    Type builtin=bool
+                    Expression identifier name=long_same
+                      Type enum=Long
+                    Expression identifier name=long_other
+                      Type enum=Long
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="38"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=huge_same
+        Type enum=Huge
+        Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+          Type enum=Huge
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ||
+            Type builtin=bool
+            Expression !
+              Type builtin=bool
+              Expression paren
+                Type builtin=bool
+                Args
+                  Expression ==
+                    Type builtin=bool
+                    Expression identifier name=huge_same
+                      Type enum=Huge
+                    Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+                      Type enum=Huge
+            Expression !=
+              Type builtin=bool
+              Expression identifier name=huge_same
+                Type enum=Huge
+              Expression enum variant=Huge::Max value=340282366920938463463374607431768211455
+                Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="39"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ||
+            Type builtin=bool
+            Expression ==
+              Type builtin=bool
+              Expression identifier name=huge_same
+                Type enum=Huge
+              Expression enum variant=Huge::Min value=0
+                Type enum=Huge
+            Expression !
+              Type builtin=bool
+              Expression paren
+                Type builtin=bool
+                Args
+                  Expression !=
+                    Type builtin=bool
+                    Expression identifier name=huge_same
+                      Type enum=Huge
+                    Expression enum variant=Huge::Min value=0
+                      Type enum=Huge
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="40"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Expression literal text="0"
+        Type builtin=i32

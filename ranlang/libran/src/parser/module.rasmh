@@ -930,7 +930,20 @@ pmi_len2:
     jmp pmi_apply
 pmi_len4:
     cmp byte [rbx], 0x74
+    je pmi_type
+    cmp byte [rbx], 0x65
     jne pmi_bad
+    cmp byte [rbx + 0x1], 0x6e
+    jne pmi_bad
+    cmp byte [rbx + 0x2], 0x75
+    jne pmi_bad
+    cmp byte [rbx + 0x3], 0x6d
+    jne pmi_bad
+    mov rdi, [PMI_PARENT]
+    mov rsi, [PMI_TOK]
+    call parse_enum_decl
+    jmp pmi_apply
+pmi_type:
     cmp byte [rbx + 0x1], 0x79
     jne pmi_bad
     cmp byte [rbx + 0x2], 0x70

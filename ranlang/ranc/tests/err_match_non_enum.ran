@@ -1,0 +1,4 @@
+fn main(args: (usize, *str)) -> i32 {
+    let x: i32 = match 1 { _ => 2 };
+    x
+}

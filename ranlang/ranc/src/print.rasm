@@ -2,7 +2,7 @@
     .include "../../libran/src/defs.rasmh"
     .include "std/io/stdio.rasmh"
 
-    .extern tok1_ptr, ast_ptr
+    .extern tok1_ptr, ast_ptr, ast_enum_ord_get
     .extern out_init, out_append, out_static, out_byte, out_indent, out_dec, die_simple
 
     .export print_ast
@@ -66,6 +66,14 @@ print_node: // rdi=节点索引, rsi=缩进深度
     je pn_body
     cmp rax, AN_TYPEALIAS
     je pn_typealias
+    cmp rax, AN_ENUM
+    je pn_enum
+    cmp rax, AN_ENUM_VARIANT
+    je pn_enum_variant
+    cmp rax, AN_TYPE_ENUM
+    je pn_type_enum
+    cmp rax, AN_EXPR_ENUM_VARIANT
+    je pn_expr_enum_variant
     cmp rax, AN_TYPE
     je pn_type
     cmp rax, AN_TYPE_BUILTIN
@@ -116,6 +124,12 @@ print_node: // rdi=节点索引, rsi=缩进深度
     je pn_expr_if
     cmp rax, AN_EXPR_ARRAY
     je pn_expr_array
+    cmp rax, AN_PATTERN
+    je pn_pattern
+    cmp rax, AN_MATCH_ARM
+    je pn_match_arm
+    cmp rax, AN_EXPR_MATCH
+    je pn_expr_match
     jmp pn_done
 pn_root:
     lea rdi, [rel prs_root]
@@ -197,6 +211,57 @@ pn_typealias:
     lea rsi, [rel prs_typealias_end]
     call out_static
     jmp pn_named_attr
+pn_enum:
+    lea rdi, [rel prs_enum]
+    lea rsi, [rel prs_enum_end]
+    call out_static
+    jmp pn_named_attr
+pn_enum_variant:
+    lea rdi, [rel prs_enum_variant]
+    lea rsi, [rel prs_enum_variant_end]
+    call out_static
+    lea rdi, [rel prs_name]
+    lea rsi, [rel prs_name_end]
+    call out_static
+    mov rdi, r14
+    call print_node_name
+    lea rdi, [rel prs_value]
+    lea rsi, [rel prs_value_end]
+    call out_static
+    mov rdi, r12
+    call ast_enum_ord_get
+    mov rdi, rax
+    mov rsi, rdx
+    call print_u128
+    jmp pn_newline
+pn_type_enum:
+    lea rdi, [rel prs_type_enum]
+    lea rsi, [rel prs_type_enum_end]
+    call out_static
+    mov rdi, r14
+    call print_node_name
+    mov rdi, r14
+    call print_type_mut_suffix
+    jmp pn_newline
+pn_expr_enum_variant:
+    lea rdi, [rel prs_expr]
+    lea rsi, [rel prs_expr_end]
+    call out_static
+    lea rdi, [rel prs_expr_enum_variant]
+    lea rsi, [rel prs_expr_enum_variant_end]
+    call out_static
+    mov rdi, [r14 + AN_TEXT_PTR]
+    mov rsi, [r14 + AN_TEXT_LEN]
+    call out_append
+    lea rdi, [rel prs_value]
+    lea rsi, [rel prs_value_end]
+    call out_static
+    mov rdi, r12
+    call ast_enum_ord_get
+    mov rdi, rax
+    mov rsi, rdx
+    call print_u128
+    jmp pn_newline
 pn_type:
     lea rdi, [rel prs_type_node]
     lea rsi, [rel prs_type_node_end]
@@ -413,6 +478,24 @@ pn_expr_array:
     lea rsi, [rel prs_expr_array_end]
     call out_static
     jmp pn_newline
+pn_pattern:
+    lea rdi, [rel prs_pattern]
+    lea rsi, [rel prs_pattern_end]
+    call out_static
+    jmp pn_named_attr
+pn_match_arm:
+    lea rdi, [rel prs_match_arm]
+    lea rsi, [rel prs_match_arm_end]
+    call out_static
+    jmp pn_newline
+pn_expr_match:
+    lea rdi, [rel prs_expr]
+    lea rsi, [rel prs_expr_end]
+    call out_static
+    lea rdi, [rel prs_expr_match]
+    lea rsi, [rel prs_expr_match_end]
+    call out_static
+    jmp pn_newline
 pn_newline:
     mov edi, 0xa
     call out_byte
@@ -534,6 +617,57 @@ print_raw_tok: // rdi=1-based token 索引，直接输出原文
     mov rdi, [rax + TK_PTR]
     mov rsi, [rax + TK_LEN]
     jmp out_append
+
+print_u128: // rdi=低64, rsi=高64
+{
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x40
+    mov r12, rdi
+    mov r13, rsi
+    xor r14d, r14d
+    mov rax, r12
+    or rax, r13
+    jne pu_loop
+    mov edi, 0x30
+    call out_byte
+    jmp pu_done
+pu_loop:
+    mov rax, r13
+    xor edx, edx
+    mov rcx, 10
+    div rcx
+    mov r15, rax
+    mov rax, r12
+    div rcx
+    mov r12, rax
+    mov r13, r15
+    mov rax, rdx
+    add eax, 0x30
+    mov [rsp + r14], al
+    inc r14
+    mov rax, r12
+    or rax, r13
+    jne pu_loop
+pu_emit:
+    test r14, r14
+    je pu_done
+    dec r14
+    movzx edi, byte [rsp + r14]
+    call out_byte
+    jmp pu_emit
+pu_done:
+    add rsp, 0x40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
 
 print_node_name: // rdi=节点指针，优先输出路径文本，否则输出名称 token
 {
@@ -679,6 +813,21 @@ prs_body_end:
 prs_typealias:
     .str "TypeAlias"
 prs_typealias_end:
+prs_enum:
+    .str "EnumDecl"
+prs_enum_end:
+prs_enum_variant:
+    .str "EnumVariant"
+prs_enum_variant_end:
+prs_type_enum:
+    .str "Type enum="
+prs_type_enum_end:
+prs_expr_enum_variant:
+    .str " enum variant="
+prs_expr_enum_variant_end:
+prs_value:
+    .str " value="
+prs_value_end:
 prs_type_node:
     .str "Type"
 prs_type_node_end:
@@ -781,6 +930,15 @@ prs_type_array_end:
 prs_expr_array:
     .str " array"
 prs_expr_array_end:
+prs_pattern:
+    .str "Pattern"
+prs_pattern_end:
+prs_match_arm:
+    .str "MatchArm"
+prs_match_arm_end:
+prs_expr_match:
+    .str " match"
+prs_expr_match_end:
 prs_esc_quote:
     .u8 0x5c, 0x22
 prs_esc_quote_end:

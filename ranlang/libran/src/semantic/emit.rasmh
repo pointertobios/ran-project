@@ -64,6 +64,8 @@ sbc_loop:
     je sbc_func
     cmp rax, AN_TYPEALIAS
     je sbc_typealias
+    cmp rax, AN_ENUM
+    je sbc_enum
     cmp rax, AN_LET
     je sbc_let
     cmp rax, AN_STATEMENT
@@ -102,6 +104,12 @@ sbc_typealias:
     mov rdx, [SBC_MODE]
     call sem_emit_typealias
     jmp sbc_next
+sbc_enum:
+    mov rdi, r13
+    mov rsi, [SBC_PARENT]
+    mov rdx, [SBC_MODE]
+    call sem_emit_enum
+    jmp sbc_next
 sbc_let:
     mov rdi, r13
     mov rsi, [SBC_PARENT]
@@ -115,7 +123,9 @@ sbc_statement:
     mov rdi, [SBC_PARENT]
     mov rsi, r12
     call ast_append_child
-    mov rbx, [r14 + AN_FIRST]
+    mov rdi, r13
+    call ast_ptr
+    mov rbx, [rax + AN_FIRST]
     test rbx, rbx
     je sbc_next
     mov rdi, rbx
@@ -952,6 +962,115 @@ st_done:
     ret
 st_dup:
     mov rdi, [ST_TOK]
+    lea rsi, [rel sem_msg_dup_type]
+    lea rdx, [rel sem_msg_dup_type_end]
+    call die_tok
+}
+
+sem_emit_enum: // rdi=RST 枚举节点, rsi=AST 父节点, rdx=模式（0=全局，1=局部）
+{
+    alias SE_RST = rsp
+    alias SE_PARENT = rsp + 0x8
+    alias SE_MODE = rsp + 0x10
+    alias SE_AST = rsp + 0x18
+    alias SE_TOK = rsp + 0x20
+    alias SE_CUR = rsp + 0x28
+    alias SE_VAR = rsp + 0x30
+    alias SE_NAME_PTR = rsp + 0x38
+    alias SE_NAME_LEN = rsp + 0x40
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x48
+    mov [SE_RST], rdi
+    mov [SE_PARENT], rsi
+    mov [SE_MODE], rdx
+    mov rdi, [SE_RST]
+    call ast_ptr
+    mov r13, rax
+    mov r14, [r13 + AN_TOKIDX]
+    mov [SE_TOK], r14
+    mov rdi, AN_ENUM
+    call ast_new_node
+    mov [SE_AST], rax
+    mov rdi, [SE_RST]
+    mov rsi, rax
+    call sem_copy_decl_attrs
+    mov rdi, [SE_PARENT]
+    mov rsi, [SE_AST]
+    call ast_append_child
+    mov rdi, [SE_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [SE_CUR], rcx
+se_loop:
+    mov rcx, [SE_CUR]
+    test rcx, rcx
+    je se_variants_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [SE_VAR], rdx
+    cmp qword [rax + AN_KIND], AN_ENUM_VARIANT
+    jne se_next
+    mov rdi, AN_ENUM_VARIANT
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [SE_CUR]
+    mov rsi, r12
+    call sem_copy_decl_attrs
+    mov rdi, [SE_CUR]
+    call ast_enum_ord_get
+    mov rsi, rax
+    mov rdi, r12
+    call ast_enum_ord_set
+    mov rdi, [SE_AST]
+    mov rsi, r12
+    call ast_append_child
+se_next:
+    mov rcx, [SE_VAR]
+    mov [SE_CUR], rcx
+    jmp se_loop
+se_variants_done:
+    cmp qword [SE_MODE], 0
+    je se_done
+    mov rdi, [SE_TOK]
+    call tok1_ptr
+    mov rbx, [rax + TK_PTR]
+    mov r12, [rax + TK_LEN]
+    mov [SE_NAME_PTR], rbx
+    mov [SE_NAME_LEN], r12
+    mov rdi, rbx
+    mov rsi, r12
+    call sem_find_type
+    cmp rax, -1
+    jne se_dup
+    mov rdi, rbx
+    mov rsi, r12
+    call sem_type_entry_new
+    mov rcx, [SE_NAME_PTR]
+    mov [rax + TE_NAME_PTR], rcx
+    mov rcx, [SE_NAME_LEN]
+    mov [rax + TE_NAME_LEN], rcx
+    mov qword [rax + TE_KIND], TE_KIND_ENUM
+    mov qword [rax + TE_STATE], TE_STATE_RESOLVED
+    mov qword [rax + TE_SEM], 0
+    mov rcx, [SE_RST]
+    mov [rax + TE_RST], rcx
+    mov rcx, [SE_TOK]
+    mov [rax + TE_TOK], rcx
+se_done:
+    add rsp, 0x48
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+se_dup:
+    mov rdi, [SE_TOK]
     lea rsi, [rel sem_msg_dup_type]
     lea rdx, [rel sem_msg_dup_type_end]
     call die_tok

@@ -34,14 +34,6 @@ build_token_tree: // -> rax=0 成功，-1 失败
 
     .export build_token_tree_append
 build_token_tree_append: // rdi=起始 token(1-based), rsi=结束 token 数 -> rax=新根 tt 索引
-    mov [GUARD_RSP], rsp
-    mov [GUARD_RBX], rbx
-    mov [GUARD_RBP], rbp
-    mov [GUARD_R12], r12
-    mov [GUARD_R13], r13
-    mov [GUARD_R14], r14
-    mov [GUARD_R15], r15
-    mov qword [ERR_HAS_POS], 0
     mov qword [STACK_BUF + RB_LEN], 0
     push rdi
     push rsi

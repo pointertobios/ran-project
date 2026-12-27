@@ -64,6 +64,7 @@ libran 不在库内打印诊断或退出进程，错误通过状态与返回值�
 - 声明与类型：
   - `src/parser/function.rasmh`：函数声明、可选调用约定字符串与 `export` 标志解析、返回值解析。
   - `src/parser/alias.rasmh`：类型别名声明解析。
+  - `src/parser/enum.rasmh`：枚举声明解析（变体序号与 `=` 显式序号、重复/范围/载荷/嵌套枚举诊断）。
   - `src/parser/let.rasmh`：变量声明与可选可变建议（`: mut =`）、引用建议（`: & =`）解析。
   - `src/parser/extern.rasmh`：`extern let` / `extern fn` 声明及调用约定解析（名称为普通 identifier）。
   - `src/parser/type.rasmh`：统一类型解析（含 `mut` 属性、指针、引用、数组、函数项类型及调用约定、元组与空元组）。
@@ -71,17 +72,18 @@ libran 不在库内打印诊断或退出进程，错误通过状态与返回值�
   - `src/parser/module.rasmh`：`mod`（内联与文件加载）、`pub` 可见性、`use` 树解析与文件模块目录管理。
   - `src/parser/params.rasmh`：参数列表解析。
 - 函数体与表达式：
-  - `src/parser/body.rasmh`：函数体与嵌套作用域内容解析，含 `for` / `while` / `break` / `continue` / `return` 以及嵌套 `export` / `extern` 声明解析。
+  - `src/parser/body.rasmh`：函数体与嵌套作用域内容解析，含 `for` / `while` / `break` / `continue` / `return` 以及嵌套 `export` / `extern` / `enum` 声明解析。
   - `src/parser/expr_ops.rasmh`：表达式运算符匹配与优先级信息。
-  - `src/parser/expr.rasmh`：表达式项、一元运算、优先级爬升与括号/数组/调用解析。
+  - `src/parser/expr.rasmh`：表达式项、一元运算、优先级爬升、括号/数组/调用与 `match` 表达式及模式解析。
   - `src/parser/messages.rasmh`：语法错误消息文本。
 
 - `src/semantic/semantic.rasm`：语义分析入口、内建类型、全局声明收集、函数签名与作用域表；把根模块 `main` 函数隐式标记为 `export` 并校验其签名为 `fn((usize, *str)) -> i32`；在收集全局声明前调用 `resolve_modules`。
-- `src/semantic/modules.rasmh`：模块准备阶段：构建模块树、收集模块项目与 `use` 绑定、固定点解析导入与重导出、检查可见性、把类型/表达式引用重写为规范路径并展平模块树。
-- `src/semantic/types.rasmh`：语义类型解析、类型可变性标志、指针/引用/函数项（含调用约定）/数组类型、别名引用与循环检测。
+- `src/semantic/modules.rasmh`：模块准备阶段：构建模块树、收集模块项目与 `use` 绑定、固定点解析导入与重导出、检查可见性、把类型/表达式/模式引用重写为规范路径并展平模块树。
+- `src/semantic/types.rasmh`：语义类型解析、类型可变性标志、指针/引用/函数项（含调用约定）/数组/枚举类型（按最大序号选择 1/2/4/8/16 字节大小）、别名引用与循环检测。
 - `src/semantic/typeops.rasmh`：类型描述克隆、结构比较、求值类型、求位置与链式匹配、引用建议与数组类型构造、数组访问类型辅助、数组元素可变性退化辅助、内建类型与函数类型（含调用约定比较）辅助。
 - `src/semantic/expr.rasmh`：表达式类型推导、解引用、取地址、指针与字符运算、指针比较、`sizeof`、空字符字面量、类型转换、空指针类型与字面量、元组与数组索引、数组访问与转换、数组元素可变性退化、运算符检查、`if` 表达式处理、函数调用与赋值右侧的链式匹配；声明函数类型时嵌入有效调用约定。
-- `src/semantic/emit.rasmh`：声明、语句、表达式与作用域节点生成，循环语句与循环作用域处理；显式 `let`、可变建议、引用建议、`return` 语句与函数返回值的链式类型匹配；`extern` / `export` 与名义/有效调用约定等声明 flags 随节点复制。
+- `src/semantic/expr.rasmh` 同时负责 `match` 表达式：仅允许枚举 scrutinee、模式变体同枚举且去重、穷尽性检查（无 `_` 时覆盖全部变体）以及按期望类型/首分支推断分支结果类型。
+- `src/semantic/emit.rasmh`：声明、语句、表达式与作用域节点生成，枚举声明与局部枚举类型注册，循环语句与循环作用域处理；显式 `let`、可变建议、引用建议、`return` 语句与函数返回值的链式类型匹配；`extern` / `export` 与名义/有效调用约定等声明 flags 随节点复制。
 - `src/semantic/paths.rasmh`：模块路径规范化（根前缀、`super` 段与段边界校验）。
 
 ### 节点存储

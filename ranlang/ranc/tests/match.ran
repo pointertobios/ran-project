@@ -1,0 +1,94 @@
+mod palette { pub enum Color { Red, Green, Blue } }
+use palette::Color;
+use palette::Color::Green as green;
+use palette::Color::*;
+enum Small { A, B, C }
+enum Big { X = 200, Y = 300 }
+let global_big: Big = Big::Y;
+fn pick(s: Color) -> Color {
+    match s {
+        palette::Color::Red => palette::Color::Blue,
+        palette::Color::Green => palette::Color::Red,
+        palette::Color::Blue => palette::Color::Green,
+    }
+}
+fn add(a: i32, b: i32) -> i32 { a + b }
+fn main(args: (usize, *str)) -> i32 {
+    let c: Color = palette::Color::Green;
+    let p: Color = pick(c);
+    if p != Red { return 1; }
+    let w: i32 = match c {
+        Red => 1,
+        Green => 2,
+        Blue => 3,
+    };
+    if w != 2 { return 2; }
+    let g: i32 = match green {
+        Red => 1,
+        Green => 2,
+        _ => 3,
+    };
+    if g != 2 { return 3; }
+    enum Local { L1, L2 }
+    let l: Local = Local::L2;
+    let z: i32 = match l {
+        Local::L1 => 4,
+        Local::L2 => 5,
+    };
+    if z != 5 { return 4; }
+    let big: Big = global_big;
+    let h: i32 = match big {
+        Big::X => 1,
+        Big::Y => 2,
+    };
+    if h != 2 { return 5; }
+    let bc: Big = match big {
+        Big::X => Big::Y,
+        Big::Y => Big::X,
+    };
+    if bc != Big::X { return 6; }
+    let inferred = match Red {
+        Red => 11,
+        _ => 12,
+    };
+    if inferred != 11 { return 7; }
+    let cond: bool = match Green {
+        Green => true,
+        _ => false,
+    };
+    if !cond { return 8; }
+    let blk: i32 = match Blue {
+        _ => { let q: i32 = 7; q }
+        Blue => 9,
+    };
+    if blk != 7 { return 9; }
+    let iff: i32 = match Red {
+        Red => if true { 11 } else { 12 }
+        _ => if false { 13 } else { 14 }
+    };
+    if iff != 11 { return 10; }
+    let nested: i32 = match Red {
+        Red => match Blue {
+            Blue => 21,
+            _ => 22,
+        }
+        _ => 23,
+    };
+    if nested != 21 { return 11; }
+    let n: i32 = add(match Blue {
+        Blue => 10,
+        _ => 20,
+    }, 5);
+    if n != 15 { return 12; }
+    let arr: [i32; 3] = [match Blue { Blue => 1, _ => 2 }, 3, match Red { Red => 4, _ => 5 }];
+    if arr[0] != 1 || arr[2] != 4 { return 13; }
+    if match Red { Red => 5, _ => 6 } != 5 { return 14; }
+    let m: mut = Small::B;
+    let t: i32 = match m { Small::B => 31, _ => 30 };
+    if t != 31 { return 15; }
+    match m {
+        Small::A => { return 16; }
+        _ => { return 17; }
+    };
+    0
+}

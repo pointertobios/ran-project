@@ -142,6 +142,12 @@ ast_new_node: // rdi=节点种类 -> rax=新节点索引（追加零节点）
     call std.buf.append
     test rax, rax
     js ast_new_node_oom
+    mov rdi, ORD_BUF
+    lea rsi, [rel zero_node]
+    mov edx, 0x10
+    call std.buf.append
+    test rax, rax
+    js ast_new_node_oom
     mov rax, [ANA_IDX]
     mov rcx, rax
     shl rcx, 6
@@ -175,6 +181,26 @@ ast_append_child_has:
     add rdx, [AST_BUF + RB_PTR]
     mov [rdx + AN_NEXT], rsi
     mov [rax + AN_LAST], rsi
+    ret
+
+    .export ast_enum_ord_set
+ast_enum_ord_set: // rdi=节点索引, rsi=低64, rdx=高64
+    mov rax, [ORD_BUF + RB_PTR]
+    mov rcx, rdi
+    shl rcx, 4
+    add rax, rcx
+    mov [rax + ORD_LO], rsi
+    mov [rax + ORD_HI], rdx
+    ret
+
+    .export ast_enum_ord_get
+ast_enum_ord_get: // rdi=节点索引 -> rax=低64, rdx=高64
+    mov rax, [ORD_BUF + RB_PTR]
+    mov rcx, rdi
+    shl rcx, 4
+    add rax, rcx
+    mov rdx, [rax + ORD_HI]
+    mov rax, [rax + ORD_LO]
     ret
 
 zero_node:

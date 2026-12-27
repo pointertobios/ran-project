@@ -1,0 +1,91 @@
+mod palette {
+    pub enum Color { Red, Green, Blue }
+    pub fn pick() -> Color { Color::Blue }
+    pub fn same(a: Color, b: Color) -> bool { a == b }
+}
+use palette::Color;
+use palette::Color::Green as green;
+use palette::Color::*;
+enum Local { One, Two }
+enum Wide { A = 255, B, C = 300, D }
+let global: Color = Color::Red;
+let global_wide: Wide = Wide::C;
+enum Mid { A = 65536 }
+enum Long { A = 4294967296 }
+enum Huge { Min, Mid = 18446744073709551616, High = 18446744073709551617, Max = 340282366920938463463374607431768211455u128 }
+enum HexMax { Value = 0xffffffffffffffffffffffffffffffff }
+let global_huge: Huge = Huge::Max;
+fn echo_huge(h: Huge) -> Huge { h }
+fn echo(c: Color) -> Color { c }
+fn main(args: (usize, *str)) -> i32 {
+    enum Inner { A, B }
+    let c: Color = palette::pick();
+    let g: Color = green;
+    let l: Local = Local::Two;
+    let i: Inner = Inner::B;
+    let arr: [Color; 2] = [Red, Blue];
+    if c != Blue { return 1; }
+    if g != palette::Color::Green { return 2; }
+    if !palette::same(c, Blue) { return 3; }
+    if l != Local::Two || i != Inner::B { return 4; }
+    if !(Red < Blue && Blue > Green) { return 5; }
+    if sizeof(Color) != 1 { return 6; }
+    let n: i32 = c as i32;
+    if n != 2 { return 7; }
+    let back: Color = 2 as Color;
+    if back != Blue { return 8; }
+    if echo(global) != Red { return 9; }
+    if arr[1] != Blue { return 10; }
+    let t: (Color, Color) = (Green, Blue);
+    if t.0 != Green { return 11; }
+    if sizeof(Wide) != 2 { return 12; }
+    if (Wide::B as i32) != 256 { return 13; }
+    if (Wide::C as i32) != 300 { return 14; }
+    if (Wide::D as i32) != 301 { return 15; }
+    if global_wide != Wide::C { return 16; }
+    let copy: mut = Wide::A;
+    let original: Wide = copy;
+    copy = Wide::D;
+    if original != Wide::A || copy != Wide::D { return 17; }
+    if sizeof(Mid) != 4 { return 18; }
+    if sizeof(Long) != 8 { return 19; }
+    if sizeof(Huge) != 16 { return 20; }
+    if sizeof(HexMax) != 16 { return 21; }
+    if !(Huge::Min < Huge::Mid) { return 22; }
+    if !(Huge::Mid < Huge::High) { return 23; }
+    if !(Huge::High < Huge::Max) { return 24; }
+    if !(Huge::Max > Huge::Mid) { return 25; }
+    if Huge::Max == Huge::Mid || Huge::Max <= Huge::Mid { return 26; }
+    if global_huge != Huge::Max { return 27; }
+    if echo_huge(Huge::Mid) != Huge::Mid { return 28; }
+    let max128: u128 = Huge::Max as u128;
+    let round: Huge = max128 as Huge;
+    if round != Huge::Max { return 29; }
+    let zero: Huge = 0 as Huge;
+    if zero != Huge::Min { return 30; }
+    let low64: u64 = Huge::Max as u64;
+    if low64 != 18446744073709551615u64 { return 31; }
+    let hcopy: mut = Huge::Min;
+    let horig: Huge = hcopy;
+    hcopy = Huge::Max;
+    if horig != Huge::Min || hcopy != Huge::Max { return 32; }
+    let matched: i32 = match Huge::Max {
+        Huge::Min => 1,
+        Huge::Mid => 2,
+        _ => 3,
+    };
+    if matched != 3 { return 33; }
+    if HexMax::Value != HexMax::Value { return 34; }
+    let mid_same: Mid = Mid::A;
+    let mid_other: Mid = 65537 as Mid;
+    if !(mid_same == Mid::A) || mid_same != Mid::A { return 35; }
+    if mid_same == mid_other || !(mid_same != mid_other) { return 36; }
+    let long_same: Long = Long::A;
+    let long_other: Long = 4294967297 as Long;
+    if !(long_same == Long::A) || long_same != Long::A { return 37; }
+    if long_same == long_other || !(long_same != long_other) { return 38; }
+    let huge_same: Huge = Huge::Max;
+    if !(huge_same == Huge::Max) || huge_same != Huge::Max { return 39; }
+    if huge_same == Huge::Min || !(huge_same != Huge::Min) { return 40; }
+    0
+}

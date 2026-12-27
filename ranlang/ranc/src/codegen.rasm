@@ -14,7 +14,7 @@
     .include "cg_stmt.rasmh"
     .include "cg_func.rasmh"
 
-    .extern ast_ptr, tok1_ptr
+    .extern ast_ptr, tok1_ptr, ast_enum_ord_get
     .extern out_init, out_append, out_static, out_byte, out_dec, die_simple
     .extern std.io.write_stdout
 
@@ -221,7 +221,8 @@ cg_emit_global_let: // rdi=AN_LET 节点
     alias GL_INIT = rsp + 0x20
     alias GL_VAL = rsp + 0x28
     alias GL_OK = rsp + 0x30
-    sub rsp, 0x38
+    alias GL_HI = rsp + 0x38
+    sub rsp, 0x40
     mov [GL_NODE], rdi
     call cg_find_type_child
     mov [GL_TYPE], rax
@@ -255,15 +256,17 @@ cg_gl_align_ok:
     test rax, rax
     je cg_gl_res
     mov rdi, rax
-    call cg_const_eval
+    call cg_const_eval_u128
     mov [GL_VAL], rax
-    mov [GL_OK], rdx
+    mov [GL_HI], rdx
+    mov [GL_OK], rcx
     cmp qword [GL_OK], 0
     je cg_gl_res
     cmp qword [GL_SIZE], 16
     ja cg_gl_res
     mov rdi, [GL_VAL]
-    mov rsi, [GL_SIZE]
+    mov rsi, [GL_HI]
+    mov rdx, [GL_SIZE]
     call cg_emit_global_value
     jmp cg_gl_done
 cg_gl_res:
@@ -276,20 +279,21 @@ cg_gl_res:
     lea rsi, [rel cg_res_close_end]
     call out_static
 cg_gl_done:
-    add rsp, 0x38
+    add rsp, 0x40
     ret
 }
 
-cg_emit_global_value: // rdi=值, rsi=字节数
+cg_emit_global_value: // rdi=低64, rsi=高64, rdx=字节数
 {
-    alias GV_VAL = rsp
-    alias GV_SIZE = rsp + 0x8
-    alias GV_I = rsp + 0x10
-    alias GV_BYTE = rsp + 0x18
+    alias GV_LO = rsp
+    alias GV_HI = rsp + 0x8
+    alias GV_SIZE = rsp + 0x10
+    alias GV_I = rsp + 0x18
     push rbx
     sub rsp, 0x20
-    mov [GV_VAL], rdi
-    mov [GV_SIZE], rsi
+    mov [GV_LO], rdi
+    mov [GV_HI], rsi
+    mov [GV_SIZE], rdx
     lea rdi, [rel cg_u8_prefix]
     lea rsi, [rel cg_u8_prefix_end]
     call out_static
@@ -306,10 +310,20 @@ cg_gv_loop:
 cg_gv_byte:
     mov rax, [GV_I]
     cmp rax, 8
+    jb cg_gv_low
+    cmp rax, 16
     jae cg_gv_zero
+    sub rax, 8
     shl rax, 3
     mov rcx, rax
-    mov rax, [GV_VAL]
+    mov rax, [GV_HI]
+    shr rax, cl
+    and eax, 0xff
+    jmp cg_gv_emit
+cg_gv_low:
+    shl rax, 3
+    mov rcx, rax
+    mov rax, [GV_LO]
     shr rax, cl
     and eax, 0xff
     jmp cg_gv_emit
@@ -323,6 +337,87 @@ cg_gv_emit:
 cg_gv_done:
     call cg_emit_nl
     add rsp, 0x20
+    pop rbx
+    ret
+}
+
+cg_const_eval_u128: // rdi=表达式节点 -> rax=低64, rdx=高64, rcx=ok(1/0)
+{
+    alias CE128_NODE = rsp
+    alias CE128_CUR = rsp + 0x8
+    push rbx
+    sub rsp, 0x18
+    mov [CE128_NODE], rdi
+    call ast_ptr
+    mov rcx, [rax + AN_KIND]
+    cmp rcx, AN_EXPR_ENUM_VARIANT
+    je cg_ce128_enum
+    cmp rcx, AN_EXPR_PAREN
+    je cg_ce128_paren
+    cmp rcx, AN_EXPR_OP
+    je cg_ce128_op
+    mov rdi, [CE128_NODE]
+    call cg_const_eval
+    test rdx, rdx
+    je cg_ce128_fail
+    mov rdx, 0
+    mov rcx, 1
+    jmp cg_ce128_done
+cg_ce128_enum:
+    mov rdi, [CE128_NODE]
+    call ast_enum_ord_get
+    mov rcx, 1
+    jmp cg_ce128_done
+cg_ce128_op:
+    mov rdi, [CE128_NODE]
+    call ast_ptr
+    cmp qword [rax + AN_OP_ID], OP_CAST
+    jne cg_ce128_fallback
+    mov rdi, [CE128_NODE]
+    xor esi, esi
+    call cg_expr_operand
+    test rax, rax
+    je cg_ce128_fail
+    mov rdi, rax
+    call cg_const_eval_u128
+    jmp cg_ce128_done
+cg_ce128_fallback:
+    mov rdi, [CE128_NODE]
+    call cg_const_eval
+    test rdx, rdx
+    je cg_ce128_fail
+    mov rdx, 0
+    mov rcx, 1
+    jmp cg_ce128_done
+cg_ce128_paren:
+    mov rdi, [CE128_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [CE128_CUR], rcx
+cg_ce128_paren_loop:
+    mov rcx, [CE128_CUR]
+    test rcx, rcx
+    je cg_ce128_fail
+    mov rdi, rcx
+    call ast_ptr
+    mov rbx, rax
+    mov rdi, [rbx + AN_KIND]
+    call cg_is_type_kind
+    test eax, eax
+    je cg_ce128_paren_go
+    mov rcx, [rbx + AN_NEXT]
+    mov [CE128_CUR], rcx
+    jmp cg_ce128_paren_loop
+cg_ce128_paren_go:
+    mov rdi, [CE128_CUR]
+    call cg_const_eval_u128
+    jmp cg_ce128_done
+cg_ce128_fail:
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+cg_ce128_done:
+    add rsp, 0x18
     pop rbx
     ret
 }
@@ -348,7 +443,14 @@ cg_const_eval: // rdi=表达式节点 -> rax=值, rdx=ok(1/0)
     je cg_ce_paren
     cmp rcx, AN_EXPR_OP
     je cg_ce_op
+    cmp rcx, AN_EXPR_ENUM_VARIANT
+    je cg_ce_enum_variant
     jmp cg_ce_fail
+cg_ce_enum_variant:
+    mov rdi, [CE_NODE]
+    call ast_enum_ord_get
+    mov rdx, 1
+    jmp cg_ce_ret
 cg_ce_lit:
     mov rdi, [CE_NODE]
     call cg_node_name

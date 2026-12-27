@@ -4,6 +4,7 @@
 
     .extern ast_ptr, ast_new_node, ast_append_child, tok1_ptr
     .extern die_tok, fatal_oom
+    .extern ast_enum_ord_get, ast_enum_ord_set
 
     .export analyze_program
 analyze_program: // rdi=rst 根节点索引 -> rax=ast 根节点索引或 -1
@@ -304,6 +305,8 @@ sc_loop:
     mov rax, [r14 + AN_KIND]
     cmp rax, AN_TYPEALIAS
     je sc_typealias
+    cmp rax, AN_ENUM
+    je sc_typealias
     cmp rax, AN_FUNC
     je sc_var
     cmp rax, AN_LET
@@ -329,8 +332,18 @@ sc_typealias:
     call sem_type_entry_new
     mov [rax + TE_NAME_PTR], rbx
     mov [rax + TE_NAME_LEN], r12
+    mov rcx, [r14 + AN_KIND]
+    cmp rcx, AN_ENUM
+    je sc_enum_entry
     mov qword [rax + TE_KIND], TE_KIND_ALIAS
     mov qword [rax + TE_STATE], TE_STATE_UNRESOLVED
+    mov qword [rax + TE_SEM], 0
+    mov [rax + TE_RST], r13
+    mov [rax + TE_TOK], r15
+    jmp sc_next
+sc_enum_entry:
+    mov qword [rax + TE_KIND], TE_KIND_ENUM
+    mov qword [rax + TE_STATE], TE_STATE_RESOLVED
     mov qword [rax + TE_SEM], 0
     mov [rax + TE_RST], r13
     mov [rax + TE_TOK], r15
@@ -695,3 +708,15 @@ sem_msg_array_index_range_end:
 sem_msg_main_sig:
     .str "invalid main signature"
 sem_msg_main_sig_end:
+sem_msg_match_enum:
+    .str "match expression requires enum type"
+sem_msg_match_enum_end:
+sem_msg_match_pattern:
+    .str "invalid match pattern"
+sem_msg_match_pattern_end:
+sem_msg_match_duplicate:
+    .str "duplicate match pattern"
+sem_msg_match_duplicate_end:
+sem_msg_match_exhaustive:
+    .str "non-exhaustive match"
+sem_msg_match_exhaustive_end:

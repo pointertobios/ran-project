@@ -50,6 +50,8 @@ sem_expr_type_node: // rdi=AST 表达式节点 -> rax=首子 Type 节点索引�
     je setn_yes
     cmp rcx, AN_TYPE_ARRAY
     je setn_yes
+    cmp rcx, AN_TYPE_ENUM
+    je setn_yes
     je setn_yes
 setn_none:
     xor eax, eax
@@ -959,28 +961,227 @@ tet_done:
     ret
 }
 
+sem_try_enum_variant: // rdi=RST 名称表达式节点 -> rax=AN_TYPE_ENUM 类型描述或 0, rdx=变体序号
+{
+    alias STEV_NODE = rsp
+    alias STEV_NAME = rsp + 0x8
+    alias STEV_LEN = rsp + 0x10
+    alias STEV_TOK = rsp + 0x18
+    alias STEV_SEP = rsp + 0x20
+    alias STEV_VPTR = rsp + 0x28
+    alias STEV_VLEN = rsp + 0x30
+    alias STEV_CUR = rsp + 0x38
+    alias STEV_NEXT = rsp + 0x40
+    alias STEV_ORD = rsp + 0x48
+    alias STEV_ORD_HI = rsp + 0x50
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x58
+    mov [STEV_NODE], rdi
+    call sem_node_name
+    mov [STEV_NAME], rax
+    mov [STEV_LEN], rdx
+    mov [STEV_TOK], rcx
+    mov qword [STEV_SEP], -1
+    xor r13d, r13d
+stev_sep_loop:
+    mov rax, [STEV_LEN]
+    sub rax, 1
+    cmp r13, rax
+    jae stev_sep_done
+    mov rbx, [STEV_NAME]
+    cmp byte [rbx + r13], 0x3a
+    jne stev_sep_next
+    cmp byte [rbx + r13 + 1], 0x3a
+    jne stev_sep_next
+    mov [STEV_SEP], r13
+stev_sep_next:
+    inc r13
+    jmp stev_sep_loop
+stev_sep_done:
+    mov rax, [STEV_SEP]
+    test rax, rax
+    js stev_none
+    je stev_none
+    mov rbx, [STEV_NAME]
+    lea rcx, [rbx + rax + 2]
+    mov [STEV_VPTR], rcx
+    mov rdx, [STEV_LEN]
+    sub rdx, rax
+    sub rdx, 2
+    mov [STEV_VLEN], rdx
+    test rdx, rdx
+    je stev_none
+    xor r13d, r13d
+stev_var_scan:
+    cmp r13, [STEV_VLEN]
+    jae stev_find_type
+    mov rbx, [STEV_VPTR]
+    cmp byte [rbx + r13], 0x3a
+    je stev_none
+    inc r13
+    jmp stev_var_scan
+stev_find_type:
+    mov rdi, [STEV_NAME]
+    mov rsi, [STEV_SEP]
+    call sem_find_type
+    cmp rax, -1
+    je stev_none
+    mov rbx, rax
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, rbx
+    mov rcx, [r11 + TE_KIND]
+    cmp rcx, TE_KIND_ENUM
+    je stev_have_enum
+    cmp rcx, TE_KIND_ALIAS
+    jne stev_none
+    cmp qword [r11 + TE_STATE], TE_STATE_RESOLVED
+    je stev_alias_ready
+    mov rdi, rbx
+    call sem_resolve_alias_entry
+    jmp stev_alias_desc
+stev_alias_ready:
+    mov rax, [r11 + TE_SEM]
+stev_alias_desc:
+    mov rdi, rax
+    call sem_type_resolve_info
+    test rax, rax
+    je stev_none
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_ENUM
+    jne stev_none
+    mov rdi, [rcx + AN_TEXT_PTR]
+    mov rsi, [rcx + AN_TEXT_LEN]
+    call sem_find_type
+    cmp rax, -1
+    je stev_none
+    mov rbx, rax
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, rbx
+    cmp qword [r11 + TE_KIND], TE_KIND_ENUM
+    jne stev_none
+stev_have_enum:
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, rbx
+    mov rdi, [r11 + TE_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [STEV_CUR], rcx
+    mov qword [STEV_ORD], 0
+stev_var_loop:
+    mov rcx, [STEV_CUR]
+    test rcx, rcx
+    je stev_none
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [STEV_NEXT], rdx
+    cmp qword [rax + AN_KIND], AN_ENUM_VARIANT
+    jne stev_var_next
+    mov rdi, [STEV_CUR]
+    call sem_node_name
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, [STEV_VPTR]
+    mov rcx, [STEV_VLEN]
+    call sem_names_equal
+    test rax, rax
+    jne stev_found
+stev_var_next:
+    mov rcx, [STEV_NEXT]
+    mov [STEV_CUR], rcx
+    jmp stev_var_loop
+stev_found:
+    mov rdi, [STEV_CUR]
+    call ast_enum_ord_get
+    mov [STEV_ORD], rax
+    mov [STEV_ORD_HI], rdx
+    mov rdi, rbx
+    mov rsi, [STEV_TOK]
+    call sem_enum_type_desc
+    mov rdx, [STEV_ORD]
+    mov rcx, [STEV_ORD_HI]
+    jmp stev_done
+stev_none:
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+stev_done:
+    add rsp, 0x58
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
 sem_emit_ident_expr: // rdi=RST 节点, rsi=期望类型 -> rax=AST 节点, rdx=类型描述节点
 {
     alias EIE_RST = rsp
     alias EIE_EXP = rsp + 0x8
     push rbx
     push r12
-    sub rsp, 0x10
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x20
     mov [EIE_RST], rdi
     mov [EIE_EXP], rsi
+    mov rdi, [EIE_RST]
+    call sem_try_lookup_var_type
+    test rax, rax
+    je eie_try_enum
+    mov rbx, rax
     mov rdi, AN_EXPR_IDENT
     call ast_new_node
     mov r12, rax
     mov rdi, [EIE_RST]
     mov rsi, r12
     call sem_copy_expr_attrs
-    mov rdi, [EIE_RST]
-    call sem_lookup_symbol_type
-    mov rbx, rax
     mov rdi, r12
     mov rsi, rbx
     call sem_expr_attach_return
-    add rsp, 0x10
+    jmp eie_done
+eie_try_enum:
+    mov rdi, [EIE_RST]
+    call sem_try_enum_variant
+    test rax, rax
+    je eie_unknown
+    mov r13, rax
+    mov r14, rdx
+    mov r15, rcx
+    mov rdi, AN_EXPR_ENUM_VARIANT
+    call ast_new_node
+    mov r12, rax
+    mov rdi, [EIE_RST]
+    mov rsi, r12
+    call sem_copy_expr_attrs
+    mov rdi, r12
+    mov rsi, r14
+    mov rdx, r15
+    call ast_enum_ord_set
+    mov rdi, r12
+    mov rsi, r13
+    call sem_expr_attach_return
+    jmp eie_done
+eie_unknown:
+    mov rdi, [EIE_RST]
+    call ast_ptr
+    mov rdi, [rax + AN_TOKIDX]
+    lea rsi, [rel sem_msg_unknown_name]
+    lea rdx, [rel sem_msg_unknown_name_end]
+    call die_tok
+eie_done:
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
     pop r12
     pop rbx
     ret
@@ -2022,6 +2223,8 @@ eo_cast:
     je eo_cast_tgt_ptr
     cmp rax, AN_TYPE
     je eo_cast_tgt_tuple
+    cmp rax, AN_TYPE_ENUM
+    je eo_cast_tgt_enum
     cmp rax, AN_TYPE_BUILTIN
     jne eo_cast_err
     mov rax, [rcx + AN_OP_ID]
@@ -2049,6 +2252,10 @@ eo_cast_tgt_int_saved:
     call sem_type_is_int_operand
     test eax, eax
     jne eo_cast_build
+    mov rdi, [EO_LEFT_EVAL]
+    call sem_type_is_enum
+    test eax, eax
+    jne eo_cast_build
     mov rdi, [EO_LEFT_T]
     call sem_type_is_char
     test eax, eax
@@ -2065,6 +2272,26 @@ eo_cast_not_char:
     jne eo_cast_build
     mov rdi, [EO_LEFT_T]
     call sem_type_is_nullptr
+    test eax, eax
+    jne eo_cast_build
+    jmp eo_cast_err
+eo_cast_tgt_enum:
+    mov rdi, [EO_LEFT_T]
+    call sem_type_eval
+    mov [EO_LEFT_EVAL], rax
+    test rax, rax
+    je eo_cast_unknown
+    mov rdi, rax
+    call sem_type_is_int_operand
+    test eax, eax
+    jne eo_cast_build
+    mov rdi, [EO_LEFT_EVAL]
+    call sem_type_is_enum
+    test eax, eax
+    je eo_cast_err
+    mov rdi, [EO_RIGHT_EVAL]
+    mov rsi, [EO_LEFT_EVAL]
+    call sem_type_equal
     test eax, eax
     jne eo_cast_build
     jmp eo_cast_err
@@ -2709,6 +2936,37 @@ eo_cmp_right:
     call sem_emit_expr
     mov [EO_RIGHT_AST], rax
     mov [EO_RIGHT_T], rdx
+    mov rdi, [EO_LEFT_T]
+    call sem_type_is_enum
+    mov [EO_LEFT_EVAL], rax
+    mov rdi, [EO_RIGHT_T]
+    call sem_type_is_enum
+    mov [EO_RIGHT_EVAL], rax
+    mov rax, [EO_LEFT_EVAL]
+    mov rcx, [EO_RIGHT_EVAL]
+    or rax, rcx
+    je eo_cmp_non_enum
+    cmp qword [EO_LEFT_EVAL], 0
+    je eo_cmp_enum_mismatch
+    cmp qword [EO_RIGHT_EVAL], 0
+    je eo_cmp_enum_mismatch
+    mov rdi, [EO_LEFT_T]
+    call sem_type_eval
+    mov [EO_CAND], rax
+    mov rdi, [EO_RIGHT_T]
+    call sem_type_eval
+    mov rdi, [EO_CAND]
+    mov rsi, rax
+    call sem_type_equal
+    test eax, eax
+    je eo_cmp_enum_mismatch
+    jmp eo_cmp_bool
+eo_cmp_enum_mismatch:
+    mov rdi, [EO_RST]
+    lea rsi, [rel sem_msg_type_mismatch]
+    lea rdx, [rel sem_msg_type_mismatch_end]
+    call sem_error_expr
+eo_cmp_non_enum:
     mov rax, [EO_OP]
     cmp rax, OP_EQ
     je eo_cmp_try_char
@@ -3229,6 +3487,447 @@ eae_done:
     ret
 }
 
+sem_match_pattern_info: // rdi=RST 模式节点, rsi=scrutinee 枚举类型 -> rax=种类(0 wildcard,1 variant), rdx=序号低64, rcx=序号高64
+{
+    alias SMPI_PAT = rsp
+    alias SMPI_TYPE = rsp + 0x8
+    alias SMPI_TOK = rsp + 0x10
+    alias SMPI_ORD = rsp + 0x18
+    alias SMPI_ORD_HI = rsp + 0x20
+    push rbx
+    push r12
+    sub rsp, 0x28
+    mov [SMPI_PAT], rdi
+    mov [SMPI_TYPE], rsi
+    mov rdi, [SMPI_PAT]
+    call sem_node_name
+    mov [SMPI_TOK], rcx
+    cmp rdx, 1
+    jne smpi_variant
+    cmp byte [rax], 0x5f
+    jne smpi_variant
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+    jmp smpi_done
+smpi_variant:
+    mov rdi, [SMPI_PAT]
+    call sem_try_enum_variant
+    test rax, rax
+    je smpi_bad
+    mov [SMPI_ORD], rdx
+    mov [SMPI_ORD_HI], rcx
+    mov rdi, rax
+    mov rsi, [SMPI_TYPE]
+    call sem_type_equal
+    test eax, eax
+    je smpi_bad
+    mov eax, 1
+    mov rdx, [SMPI_ORD]
+    mov rcx, [SMPI_ORD_HI]
+    jmp smpi_done
+smpi_bad:
+    mov rdi, [SMPI_TOK]
+    lea rsi, [rel sem_msg_match_pattern]
+    lea rdx, [rel sem_msg_match_pattern_end]
+    call die_tok
+smpi_done:
+    add rsp, 0x28
+    pop r12
+    pop rbx
+    ret
+}
+
+
+sem_enum_variant_count: // rdi=类型描述 -> rax=枚举变体数量
+{
+    alias SEVC_TYPE = rsp
+    alias SEVC_CUR = rsp + 0x8
+    alias SEVC_COUNT = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov [SEVC_TYPE], rdi
+    mov qword [SEVC_COUNT], 0
+    test rdi, rdi
+    je sevc_done
+    mov rdi, [SEVC_TYPE]
+    call sem_type_eval
+    test rax, rax
+    je sevc_done
+    mov rbx, rax
+    mov rdi, rbx
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_TYPE_ENUM
+    jne sevc_done
+    mov rdi, [rax + AN_TEXT_PTR]
+    mov rsi, [rax + AN_TEXT_LEN]
+    call sem_find_type
+    cmp rax, -1
+    je sevc_done
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, rax
+    cmp qword [r11 + TE_KIND], TE_KIND_ENUM
+    jne sevc_done
+    mov rdi, [r11 + TE_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [SEVC_CUR], rcx
+sevc_loop:
+    mov rcx, [SEVC_CUR]
+    test rcx, rcx
+    je sevc_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [SEVC_CUR], rdx
+    cmp qword [rax + AN_KIND], AN_ENUM_VARIANT
+    jne sevc_loop
+    inc qword [SEVC_COUNT]
+    jmp sevc_loop
+sevc_done:
+    mov rax, [SEVC_COUNT]
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_match_has_pattern: // rdi=AST match 节点, rsi=种类(0 wildcard,1 variant), rdx=序号低64, rcx=序号高64 -> eax=1/0
+{
+    alias SMHP_NODE = rsp
+    alias SMHP_KIND = rsp + 0x8
+    alias SMHP_LO = rsp + 0x10
+    alias SMHP_HI = rsp + 0x18
+    alias SMHP_CUR = rsp + 0x20
+    push rbx
+    sub rsp, 0x30
+    mov [SMHP_NODE], rdi
+    mov [SMHP_KIND], rsi
+    mov [SMHP_LO], rdx
+    mov [SMHP_HI], rcx
+    mov rdi, [SMHP_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [SMHP_CUR], rcx
+smhp_loop:
+    mov rcx, [SMHP_CUR]
+    test rcx, rcx
+    je smhp_no
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [SMHP_CUR], rdx
+    cmp qword [rax + AN_KIND], AN_MATCH_ARM
+    jne smhp_loop
+    mov rbx, [rax + AN_FIRST]
+    test rbx, rbx
+    je smhp_loop
+    mov rdi, rbx
+    call ast_ptr
+    cmp qword [rax + AN_KIND], AN_PATTERN
+    jne smhp_loop
+    cmp qword [rax + AN_OP_ID], -1
+    je smhp_prior_wild
+    cmp qword [SMHP_KIND], 0
+    je smhp_loop
+    mov rdi, rbx
+    call ast_enum_ord_get
+    cmp rdx, [SMHP_HI]
+    jne smhp_loop
+    cmp rax, [SMHP_LO]
+    jne smhp_loop
+    mov eax, 1
+    jmp smhp_done
+smhp_prior_wild:
+    cmp qword [SMHP_KIND], 0
+    jne smhp_loop
+    mov eax, 1
+    jmp smhp_done
+smhp_no:
+    xor eax, eax
+smhp_done:
+    add rsp, 0x30
+    pop rbx
+    ret
+}
+
+
+sem_emit_match_arm: // rdi=AST match, rsi=RST arm, rdx=目标类型, rcx=预求值 body AST, r8=scrutinee 类型 -> rax=种类
+{
+    alias SMA_MATCH = rsp
+    alias SMA_RST = rsp + 0x8
+    alias SMA_TARGET = rsp + 0x10
+    alias SMA_PRE = rsp + 0x18
+    alias SMA_STYPE = rsp + 0x20
+    alias SMA_PAT_RST = rsp + 0x28
+    alias SMA_BODY_RST = rsp + 0x30
+    alias SMA_KIND = rsp + 0x38
+    alias SMA_ORD = rsp + 0x40
+    alias SMA_PAT_AST = rsp + 0x48
+    alias SMA_BODY_AST = rsp + 0x50
+    alias SMA_ARM_AST = rsp + 0x58
+    alias SMA_BODY_T = rsp + 0x60
+    alias SMA_ORD_HI = rsp + 0x68
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x70
+    mov [SMA_MATCH], rdi
+    mov [SMA_RST], rsi
+    mov [SMA_TARGET], rdx
+    mov [SMA_PRE], rcx
+    mov [SMA_STYPE], r8
+    mov rdi, [SMA_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [SMA_PAT_RST], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [SMA_BODY_RST], rdx
+    mov rdi, [SMA_PAT_RST]
+    mov rsi, [SMA_STYPE]
+    call sem_match_pattern_info
+    mov [SMA_KIND], rax
+    mov [SMA_ORD], rdx
+    mov [SMA_ORD_HI], rcx
+    mov rdi, [SMA_MATCH]
+    mov rsi, [SMA_KIND]
+    mov rdx, [SMA_ORD]
+    mov rcx, [SMA_ORD_HI]
+    call sem_match_has_pattern
+    test eax, eax
+    je sma_new_pattern
+    mov rdi, [SMA_PAT_RST]
+    call ast_ptr
+    mov rdi, [rax + AN_TOKIDX]
+    lea rsi, [rel sem_msg_match_duplicate]
+    lea rdx, [rel sem_msg_match_duplicate_end]
+    call die_tok
+sma_new_pattern:
+    mov rdi, AN_PATTERN
+    call ast_new_node
+    mov [SMA_PAT_AST], rax
+    mov rdi, [SMA_PAT_RST]
+    mov rsi, rax
+    call sem_copy_expr_attrs
+    mov rdi, [SMA_PAT_AST]
+    call ast_ptr
+    cmp qword [SMA_KIND], 0
+    jne sma_pat_ord
+    mov qword [rax + AN_OP_ID], -1
+    jmp sma_pat_ready
+sma_pat_ord:
+    mov qword [rax + AN_OP_ID], 0
+    mov rdi, [SMA_PAT_AST]
+    mov rsi, [SMA_ORD]
+    mov rdx, [SMA_ORD_HI]
+    call ast_enum_ord_set
+sma_pat_ready:
+    mov rdi, AN_MATCH_ARM
+    call ast_new_node
+    mov [SMA_ARM_AST], rax
+    mov rdi, rax
+    mov rsi, [SMA_PAT_AST]
+    call ast_append_child
+    mov rcx, [SMA_PRE]
+    test rcx, rcx
+    je sma_eval_body
+    mov [SMA_BODY_AST], rcx
+    jmp sma_body_ready
+sma_eval_body:
+    inc qword [SEM_EXPECT_CHAIN]
+    mov rdi, [SMA_BODY_RST]
+    mov rsi, [SMA_TARGET]
+    call sem_emit_expr
+    dec qword [SEM_EXPECT_CHAIN]
+    mov [SMA_BODY_AST], rax
+    mov [SMA_BODY_T], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+sma_body_ready:
+    mov rdi, [SMA_ARM_AST]
+    mov rsi, [SMA_BODY_AST]
+    call ast_append_child
+    mov rdi, [SMA_MATCH]
+    mov rsi, [SMA_ARM_AST]
+    call ast_append_child
+    mov rax, [SMA_KIND]
+    mov rdx, [SMA_ORD]
+    add rsp, 0x70
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+
+sem_emit_match_expr: // rdi=RST match 节点, rsi=期望类型 -> rax=AST 节点, rdx=类型描述节点
+{
+    alias EMR_RST = rsp
+    alias EMR_EXP = rsp + 0x8
+    alias EMR_AST = rsp + 0x10
+    alias EMR_AST_TYPE = rsp + 0x18
+    alias EMR_TARGET = rsp + 0x20
+    alias EMR_SCRUT_RST = rsp + 0x28
+    alias EMR_SCRUT_AST = rsp + 0x30
+    alias EMR_SCRUT_T = rsp + 0x38
+    alias EMR_FIRST_ARM = rsp + 0x40
+    alias EMR_FIRST_BODY = rsp + 0x48
+    alias EMR_CUR = rsp + 0x50
+    alias EMR_NEXT_ARM = rsp + 0x58
+    alias EMR_PRE = rsp + 0x60
+    alias EMR_VARIANTS = rsp + 0x68
+    alias EMR_VARARM = rsp + 0x70
+    alias EMR_WILDCARD = rsp + 0x78
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x80
+    mov [EMR_RST], rdi
+    mov [EMR_EXP], rsi
+    mov qword [EMR_AST_TYPE], 0
+    mov qword [EMR_TARGET], 0
+    mov qword [EMR_FIRST_BODY], 0
+    mov qword [EMR_VARARM], 0
+    mov qword [EMR_WILDCARD], 0
+    mov rdi, [EMR_RST]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [EMR_SCRUT_RST], rcx
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov [EMR_FIRST_ARM], rcx
+    mov rdi, [EMR_SCRUT_RST]
+    xor esi, esi
+    call sem_emit_expr
+    mov [EMR_SCRUT_AST], rax
+    mov rdi, rax
+    mov rsi, rdx
+    call sem_expr_finalize_if_flex
+    mov rdi, rax
+    call sem_type_eval
+    mov [EMR_SCRUT_T], rax
+    mov rdi, rax
+    call sem_type_is_enum
+    test eax, eax
+    jne emr_scrut_ok
+    mov rdi, [EMR_RST]
+    lea rsi, [rel sem_msg_match_enum]
+    lea rdx, [rel sem_msg_match_enum_end]
+    call sem_error_expr
+emr_scrut_ok:
+    mov rdi, [EMR_SCRUT_T]
+    call sem_enum_variant_count
+    mov [EMR_VARIANTS], rax
+    mov rdi, [EMR_EXP]
+    test rdi, rdi
+    je emr_no_exp
+    call sem_type_eval
+    test rax, rax
+    je emr_no_exp
+    mov [EMR_TARGET], rax
+    jmp emr_target_done
+emr_no_exp:
+    mov rcx, [EMR_FIRST_ARM]
+    test rcx, rcx
+    je emr_target_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov rdi, rcx
+    call ast_ptr
+    mov rcx, [rax + AN_NEXT]
+    mov r12, rcx
+    mov rdi, r12
+    xor esi, esi
+    call sem_emit_expr
+    mov [EMR_FIRST_BODY], rax
+    mov r13, rax
+    mov r14, rdx
+    mov rdi, r13
+    mov rsi, r14
+    call sem_expr_finalize_if_flex
+    mov rdi, rax
+    call sem_type_eval
+    mov [EMR_TARGET], rax
+emr_target_done:
+    mov rdi, AN_EXPR_MATCH
+    call ast_new_node
+    mov [EMR_AST], rax
+    mov rdi, [EMR_RST]
+    mov rsi, rax
+    call sem_copy_expr_attrs
+    mov rsi, [EMR_TARGET]
+    test rsi, rsi
+    je emr_no_type
+    mov rdi, [EMR_AST]
+    call sem_type_attach_to_expr
+    mov [EMR_AST_TYPE], rax
+emr_no_type:
+    mov rdi, [EMR_AST]
+    mov rsi, [EMR_SCRUT_AST]
+    call ast_append_child
+    mov rax, [EMR_FIRST_ARM]
+    mov [EMR_CUR], rax
+    mov rax, [EMR_FIRST_BODY]
+    mov [EMR_PRE], rax
+emr_arm_loop:
+    mov rcx, [EMR_CUR]
+    test rcx, rcx
+    je emr_arms_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [EMR_NEXT_ARM], rdx
+    mov rdi, [EMR_AST]
+    mov rsi, [EMR_CUR]
+    mov rdx, [EMR_TARGET]
+    mov rcx, [EMR_PRE]
+    mov r8, [EMR_SCRUT_T]
+    call sem_emit_match_arm
+    mov qword [EMR_PRE], 0
+    cmp rax, 0
+    jne emr_variant_arm
+    mov qword [EMR_WILDCARD], 1
+    jmp emr_arm_next
+emr_variant_arm:
+    inc qword [EMR_VARARM]
+emr_arm_next:
+    mov rcx, [EMR_NEXT_ARM]
+    mov [EMR_CUR], rcx
+    jmp emr_arm_loop
+emr_arms_done:
+    cmp qword [EMR_WILDCARD], 0
+    jne emr_ok
+    mov rax, [EMR_VARARM]
+    cmp rax, [EMR_VARIANTS]
+    je emr_ok
+    mov rdi, [EMR_RST]
+    lea rsi, [rel sem_msg_match_exhaustive]
+    lea rdx, [rel sem_msg_match_exhaustive_end]
+    call sem_error_expr
+emr_ok:
+    mov rax, [EMR_AST]
+    mov rdx, [EMR_AST_TYPE]
+    add rsp, 0x80
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
 sem_emit_expr_inner: // rdi=RST 表达式, rsi=期望类型 -> rax=AST 表达式节点, rdx=类型描述节点
 {
     alias SEI_RST = rsp
@@ -3256,6 +3955,8 @@ sem_emit_expr_inner: // rdi=RST 表达式, rsi=期望类型 -> rax=AST 表达式
     je sei_if
     cmp rcx, AN_EXPR_ARRAY
     je sei_array
+    cmp rcx, AN_EXPR_MATCH
+    je sei_match
     xor eax, eax
     xor edx, edx
     jmp sei_done
@@ -3293,6 +3994,11 @@ sei_if:
     mov rdi, [SEI_RST]
     mov rsi, [SEI_EXP]
     call sem_emit_if_expr
+    jmp sei_done
+sei_match:
+    mov rdi, [SEI_RST]
+    mov rsi, [SEI_EXP]
+    call sem_emit_match_expr
     jmp sei_done
 sei_array:
     mov rdi, [SEI_RST]

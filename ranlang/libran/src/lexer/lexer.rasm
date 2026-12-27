@@ -27,14 +27,6 @@ lex_source: // rdi=源码起始, rsi=长度 -> rax=0 成功，-1 失败
 
     .export lex_source_append
 lex_source_append: // rdi=源码起始, rsi=长度, rdx=文件编号 -> rax=起始 token(1-based), rdx=结束 token 数(含 EOF)
-    mov [GUARD_RSP], rsp
-    mov [GUARD_RBX], rbx
-    mov [GUARD_RBP], rbp
-    mov [GUARD_R12], r12
-    mov [GUARD_R13], r13
-    mov [GUARD_R14], r14
-    mov [GUARD_R15], r15
-    mov qword [ERR_HAS_POS], 0
     mov rax, [TOK_BUF + RB_LEN]
     shr rax, 6
     inc rax

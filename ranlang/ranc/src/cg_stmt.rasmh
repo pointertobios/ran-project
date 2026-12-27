@@ -36,6 +36,8 @@ cg_bi_loop:
     je cg_bi_func
     cmp rax, AN_TYPEALIAS
     je cg_bi_next
+    cmp rax, AN_ENUM
+    je cg_bi_next
     cmp rax, AN_FOR
     je cg_bi_for
     cmp rax, AN_WHILE

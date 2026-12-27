@@ -266,6 +266,23 @@ stb_no:
     ret
 }
 
+sem_type_is_enum: // rdi=类型描述节点 -> eax=1/0
+{
+    call sem_type_eval
+    test rax, rax
+    je stie_no
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    cmp qword [rcx + AN_KIND], AN_TYPE_ENUM
+    jne stie_no
+    mov eax, 0x1
+    ret
+stie_no:
+    xor eax, eax
+    ret
+}
+
 sem_type_is_usize: // rdi=类型描述节点 -> eax=1/0
 {
     call sem_type_eval
@@ -658,6 +675,8 @@ sem_type_clone: // rdi=类型描述节点 -> rax=克隆的新节点
     cmp rax, AN_TYPE_ALIAS
     je tc_leaf
     cmp rax, AN_TYPE_INT_LIT
+    je tc_leaf
+    cmp rax, AN_TYPE_ENUM
     je tc_leaf
     cmp rax, AN_TYPE
     je tc_tuple
@@ -1478,7 +1497,16 @@ teq_diff:
     je teq_wrap
     cmp rax, AN_TYPE_ARRAY
     je teq_array
+    cmp rax, AN_TYPE_ENUM
+    je teq_enum
     jmp teq_no
+teq_enum:
+    mov rdi, [r14 + AN_TEXT_PTR]
+    mov rsi, [r14 + AN_TEXT_LEN]
+    mov rdx, [r15 + AN_TEXT_PTR]
+    mov rcx, [r15 + AN_TEXT_LEN]
+    call sem_names_equal
+    jmp teq_done
 teq_scalar:
     mov rax, [r14 + AN_OP_ID]
     shl rax, 1

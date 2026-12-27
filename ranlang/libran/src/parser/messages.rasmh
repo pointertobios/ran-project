@@ -130,3 +130,36 @@ pmsg_too_many_files_end:
 pmsg_cannot_read_module:
     .str "cannot read module file"
 pmsg_cannot_read_module_end:
+pmsg_expected_enum_name:
+    .str "expected enum name"
+pmsg_expected_enum_name_end:
+pmsg_expected_enum_variant:
+    .str "expected enum variant"
+pmsg_expected_enum_variant_end:
+pmsg_duplicate_enum_variant:
+    .str "duplicate enum variant"
+pmsg_duplicate_enum_variant_end:
+pmsg_enum_variant_value:
+    .str "enum variant cannot carry a value"
+pmsg_enum_variant_value_end:
+pmsg_expected_enum_discriminant:
+    .str "expected integer literal for enum discriminant"
+pmsg_expected_enum_discriminant_end:
+pmsg_invalid_enum_discriminant:
+    .str "invalid enum discriminant"
+pmsg_invalid_enum_discriminant_end:
+pmsg_enum_discriminant_range:
+    .str "enum discriminant out of range"
+pmsg_enum_discriminant_range_end:
+pmsg_duplicate_enum_discriminant:
+    .str "duplicate enum discriminant"
+pmsg_duplicate_enum_discriminant_end:
+pmsg_nested_enum:
+    .str "nested enum declaration is not allowed"
+pmsg_nested_enum_end:
+pmsg_expected_match_pattern:
+    .str "expected match pattern"
+pmsg_expected_match_pattern_end:
+pmsg_expected_match_arrow:
+    .str "expected '=>' in match arm"
+pmsg_expected_match_arrow_end:

@@ -138,9 +138,23 @@ cg_type_size: // rdi=类型节点 -> rax=大小, rdx=对齐
     je cg_ts_ptr
     cmp rax, AN_TYPE_ARRAY
     je cg_ts_array
+    cmp rax, AN_TYPE_ENUM
+    je cg_ts_enum
     cmp rax, AN_TYPE
     je cg_ts_tuple
     jmp cg_ts_zero
+cg_ts_enum:
+    mov rax, [r12 + AN_OP_ID]
+    and eax, 0xff
+    test rax, rax
+    jne cg_ts_enum_have
+    mov eax, 1
+cg_ts_enum_have:
+    mov edx, eax
+    cmp rdx, 8
+    jbe cg_ts_done
+    mov edx, 8
+    jmp cg_ts_done
 cg_ts_builtin:
     mov rdi, [r12 + AN_OP_ID]
     shl rdi, 2
@@ -311,7 +325,24 @@ cg_type_equal: // rdi=A, rsi=B -> eax=1/0（忽略别名与 mut）
     je cteq_array
     cmp rax, AN_TYPE_FUNC
     je cteq_func
+    cmp rax, AN_TYPE_ENUM
+    je cteq_enum
     jmp cteq_no
+cteq_enum:
+    mov rax, [r12 + AN_TEXT_LEN]
+    cmp rax, [r13 + AN_TEXT_LEN]
+    jne cteq_no
+    xor rbx, rbx
+cteq_enum_loop:
+    cmp rbx, [r12 + AN_TEXT_LEN]
+    jae cteq_yes
+    mov rdi, [r12 + AN_TEXT_PTR]
+    mov dl, [rdi + rbx]
+    mov rsi, [r13 + AN_TEXT_PTR]
+    cmp dl, [rsi + rbx]
+    jne cteq_no
+    inc rbx
+    jmp cteq_enum_loop
 cteq_builtin:
     mov rax, [r12 + AN_OP_ID]
     shl rax, 2

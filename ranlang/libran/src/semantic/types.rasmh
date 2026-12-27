@@ -59,6 +59,103 @@ sarm_done:
     ret
 }
 
+sem_enum_size: // rdi=枚举 RST 节点索引 -> rax=枚举字节大小（1/2/4/8/16）
+{
+    push rbx
+    push r12
+    push r13
+    push r14
+    call ast_ptr
+    mov rbx, [rax + AN_FIRST]
+    xor r12d, r12d
+    xor r13d, r13d
+ses_loop:
+    test rbx, rbx
+    je ses_done
+    mov rdi, rbx
+    call ast_ptr
+    mov r14, [rax + AN_NEXT]
+    cmp qword [rax + AN_KIND], AN_ENUM_VARIANT
+    jne ses_next
+    mov rdi, rbx
+    call ast_enum_ord_get
+    cmp rdx, r13
+    ja ses_update
+    jb ses_next
+    cmp rax, r12
+    jbe ses_next
+ses_update:
+    mov r12, rax
+    mov r13, rdx
+ses_next:
+    mov rbx, r14
+    jmp ses_loop
+ses_done:
+    mov rax, 1
+    test r13, r13
+    jne ses_size16
+    mov rcx, 0xffffffff
+    cmp r12, rcx
+    ja ses_size8
+    cmp r12, 0xffff
+    ja ses_size4
+    cmp r12, 0xff
+    ja ses_size2
+    jmp ses_ret
+ses_size2:
+    mov rax, 2
+    jmp ses_ret
+ses_size4:
+    mov rax, 4
+    jmp ses_ret
+ses_size8:
+    mov rax, 8
+    jmp ses_ret
+ses_size16:
+    mov rax, 16
+ses_ret:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+sem_enum_type_desc: // rdi=类型条目偏移, rsi=token -> rax=AN_TYPE_ENUM 类型描述节点
+{
+    alias SET_OFF = rsp
+    alias SET_TOK = rsp + 0x8
+    alias SET_SIZE = rsp + 0x10
+    push rbx
+    sub rsp, 0x18
+    mov [SET_OFF], rdi
+    mov [SET_TOK], rsi
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, [SET_OFF]
+    mov rdi, [r11 + TE_RST]
+    call sem_enum_size
+    mov [SET_SIZE], rax
+    mov rdi, AN_TYPE_ENUM
+    call ast_new_node
+    mov rbx, rax
+    mov rdi, rbx
+    call ast_ptr
+    mov r11, [SEM_TYPE_BUF + RB_PTR]
+    add r11, [SET_OFF]
+    mov rcx, [r11 + TE_NAME_PTR]
+    mov [rax + AN_TEXT_PTR], rcx
+    mov rcx, [r11 + TE_NAME_LEN]
+    mov [rax + AN_TEXT_LEN], rcx
+    mov rcx, [SET_TOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rcx, [SET_SIZE]
+    mov [rax + AN_OP_ID], rcx
+    mov rax, rbx
+    add rsp, 0x18
+    pop rbx
+    ret
+}
+
 sem_resolve_type: // rdi=rst Type 节点索引 -> rax=语义 Type 节点索引
 {
     alias SRF_RET = rsp
@@ -123,11 +220,25 @@ sem_rt_found:
     mov rcx, [r11 + TE_KIND]
     cmp rcx, TE_KIND_BUILTIN
     je sem_rt_builtin
+    cmp rcx, TE_KIND_ENUM
+    je sem_rt_enum
     mov rcx, [r11 + TE_STATE]
     cmp rcx, TE_STATE_RESOLVED
     je sem_rt_alias_ready
     mov rdi, rbx
     call sem_resolve_alias_entry
+    jmp sem_rt_alias_ready
+sem_rt_enum:
+    mov rdi, rbx
+    mov rsi, r15
+    call sem_enum_type_desc
+    mov r12, r13
+    mov r13, rax
+    mov rdi, r12
+    mov rsi, r13
+    call sem_apply_rst_mut
+    mov rax, r13
+    jmp sem_rt_done
 sem_rt_alias_ready:
     mov r11, [SEM_TYPE_BUF + RB_PTR]
     add r11, rbx

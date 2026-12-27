@@ -1,0 +1,727 @@
+AST
+AstRoot
+  EnumDecl name=palette::Color
+    EnumVariant name=Red value=0
+    EnumVariant name=Green value=1
+    EnumVariant name=Blue value=2
+  EnumDecl name=Small
+    EnumVariant name=A value=0
+    EnumVariant name=B value=1
+    EnumVariant name=C value=2
+  EnumDecl name=Big
+    EnumVariant name=X value=200
+    EnumVariant name=Y value=300
+  Let name=global_big
+    Type enum=Big
+    Expression enum variant=Big::Y value=300
+      Type enum=Big
+  FunctionDecl name=pick
+    Params
+      Param name=s
+        Type enum=palette::Color
+    ReturnType
+      Type enum=palette::Color
+    Body
+      Expression match
+        Type enum=palette::Color
+        Expression identifier name=s
+          Type enum=palette::Color
+        MatchArm
+          Pattern name=palette::Color::Red
+          Expression enum variant=palette::Color::Blue value=2
+            Type enum=palette::Color
+        MatchArm
+          Pattern name=palette::Color::Green
+          Expression enum variant=palette::Color::Red value=0
+            Type enum=palette::Color
+        MatchArm
+          Pattern name=palette::Color::Blue
+          Expression enum variant=palette::Color::Green value=1
+            Type enum=palette::Color
+  FunctionDecl name=add
+    Params
+      Param name=a
+        Type builtin=i32
+      Param name=b
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression +
+        Type builtin=i32
+        Expression identifier name=a
+          Type builtin=i32
+        Expression identifier name=b
+          Type builtin=i32
+  FunctionDecl export conv=ranlang abi=C name=main
+    Params
+      Param name=args
+        Type tuple
+          Types
+            Type builtin=usize
+            Type ptr
+              Type builtin=str
+    ReturnType
+      Type builtin=i32
+    Body
+      Let name=c
+        Type enum=palette::Color
+        Expression enum variant=palette::Color::Green value=1
+          Type enum=palette::Color
+      Let name=p
+        Type enum=palette::Color
+        Expression call
+          Type enum=palette::Color
+          Callee
+            Expression identifier name=pick
+              Type function
+                Types
+                  Type enum=palette::Color
+                Type enum=palette::Color
+          Args
+            Expression identifier name=c
+              Type enum=palette::Color
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=p
+              Type enum=palette::Color
+            Expression enum variant=palette::Color::Red value=0
+              Type enum=palette::Color
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="1"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=w
+        Type builtin=i32
+        Expression match
+          Type builtin=i32
+          Expression identifier name=c
+            Type enum=palette::Color
+          MatchArm
+            Pattern name=palette::Color::Red
+            Expression literal text="1"
+              Type builtin=i32
+          MatchArm
+            Pattern name=palette::Color::Green
+            Expression literal text="2"
+              Type builtin=i32
+          MatchArm
+            Pattern name=palette::Color::Blue
+            Expression literal text="3"
+              Type builtin=i32
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=w
+              Type builtin=i32
+            Expression literal text="2"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="2"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=g
+        Type builtin=i32
+        Expression match
+          Type builtin=i32
+          Expression enum variant=palette::Color::Green value=1
+            Type enum=palette::Color
+          MatchArm
+            Pattern name=palette::Color::Red
+            Expression literal text="1"
+              Type builtin=i32
+          MatchArm
+            Pattern name=palette::Color::Green
+            Expression literal text="2"
+              Type builtin=i32
+          MatchArm
+            Pattern name=_
+            Expression literal text="3"
+              Type builtin=i32
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=g
+              Type builtin=i32
+            Expression literal text="2"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="3"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      EnumDecl name=Local
+        EnumVariant name=L1 value=0
+        EnumVariant name=L2 value=1
+      Let name=l
+        Type enum=Local
+        Expression enum variant=Local::L2 value=1
+          Type enum=Local
+      Let name=z
+        Type builtin=i32
+        Expression match
+          Type builtin=i32
+          Expression identifier name=l
+            Type enum=Local
+          MatchArm
+            Pattern name=Local::L1
+            Expression literal text="4"
+              Type builtin=i32
+          MatchArm
+            Pattern name=Local::L2
+            Expression literal text="5"
+              Type builtin=i32
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=z
+              Type builtin=i32
+            Expression literal text="5"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="4"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=big
+        Type enum=Big
+        Expression identifier name=global_big
+          Type enum=Big
+      Let name=h
+        Type builtin=i32
+        Expression match
+          Type builtin=i32
+          Expression identifier name=big
+            Type enum=Big
+          MatchArm
+            Pattern name=Big::X
+            Expression literal text="1"
+              Type builtin=i32
+          MatchArm
+            Pattern name=Big::Y
+            Expression literal text="2"
+              Type builtin=i32
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=h
+              Type builtin=i32
+            Expression literal text="2"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="5"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=bc
+        Type enum=Big
+        Expression match
+          Type enum=Big
+          Expression identifier name=big
+            Type enum=Big
+          MatchArm
+            Pattern name=Big::X
+            Expression enum variant=Big::Y value=300
+              Type enum=Big
+          MatchArm
+            Pattern name=Big::Y
+            Expression enum variant=Big::X value=200
+              Type enum=Big
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=bc
+              Type enum=Big
+            Expression enum variant=Big::X value=200
+              Type enum=Big
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="6"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=inferred
+        Expression match
+          Type builtin=usize
+          Expression enum variant=palette::Color::Red value=0
+            Type enum=palette::Color
+          MatchArm
+            Pattern name=palette::Color::Red
+            Expression literal text="11"
+              Type builtin=usize
+          MatchArm
+            Pattern name=_
+            Expression literal text="12"
+              Type builtin=usize
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=inferred
+              Type builtin=usize
+            Expression literal text="11"
+              Type builtin=usize
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="7"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=cond
+        Type builtin=bool
+        Expression match
+          Type builtin=bool
+          Expression enum variant=palette::Color::Green value=1
+            Type enum=palette::Color
+          MatchArm
+            Pattern name=palette::Color::Green
+            Expression literal text="true"
+              Type builtin=bool
+          MatchArm
+            Pattern name=_
+            Expression literal text="false"
+              Type builtin=bool
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !
+            Type builtin=bool
+            Expression identifier name=cond
+              Type builtin=bool
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="8"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=blk
+        Type builtin=i32
+        Expression match
+          Type builtin=i32
+          Expression enum variant=palette::Color::Blue value=2
+            Type enum=palette::Color
+          MatchArm
+            Pattern name=_
+            Expression scope
+              Type builtin=i32
+              Scope
+                Let name=q
+                  Type builtin=i32
+                  Expression literal text="7"
+                    Type builtin=i32
+                Expression identifier name=q
+                  Type builtin=i32
+          MatchArm
+            Pattern name=palette::Color::Blue
+            Expression literal text="9"
+              Type builtin=i32
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=blk
+              Type builtin=i32
+            Expression literal text="7"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="9"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=iff
+        Type builtin=i32
+        Expression match
+          Type builtin=i32
+          Expression enum variant=palette::Color::Red value=0
+            Type enum=palette::Color
+          MatchArm
+            Pattern name=palette::Color::Red
+            Expression if
+              Type builtin=i32
+              Expression literal text="true"
+                Type builtin=bool
+              Expression scope
+                Type builtin=i32
+                Scope
+                  Expression literal text="11"
+                    Type builtin=i32
+              Expression scope
+                Type builtin=i32
+                Scope
+                  Expression literal text="12"
+                    Type builtin=i32
+          MatchArm
+            Pattern name=_
+            Expression if
+              Type builtin=i32
+              Expression literal text="false"
+                Type builtin=bool
+              Expression scope
+                Type builtin=i32
+                Scope
+                  Expression literal text="13"
+                    Type builtin=i32
+              Expression scope
+                Type builtin=i32
+                Scope
+                  Expression literal text="14"
+                    Type builtin=i32
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=iff
+              Type builtin=i32
+            Expression literal text="11"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="10"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=nested
+        Type builtin=i32
+        Expression match
+          Type builtin=i32
+          Expression enum variant=palette::Color::Red value=0
+            Type enum=palette::Color
+          MatchArm
+            Pattern name=palette::Color::Red
+            Expression match
+              Type builtin=i32
+              Expression enum variant=palette::Color::Blue value=2
+                Type enum=palette::Color
+              MatchArm
+                Pattern name=palette::Color::Blue
+                Expression literal text="21"
+                  Type builtin=i32
+              MatchArm
+                Pattern name=_
+                Expression literal text="22"
+                  Type builtin=i32
+          MatchArm
+            Pattern name=_
+            Expression literal text="23"
+              Type builtin=i32
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=nested
+              Type builtin=i32
+            Expression literal text="21"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="11"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=n
+        Type builtin=i32
+        Expression call
+          Type builtin=i32
+          Callee
+            Expression identifier name=add
+              Type function
+                Types
+                  Type builtin=i32
+                  Type builtin=i32
+                Type builtin=i32
+          Args
+            Expression match
+              Type builtin=i32
+              Expression enum variant=palette::Color::Blue value=2
+                Type enum=palette::Color
+              MatchArm
+                Pattern name=palette::Color::Blue
+                Expression literal text="10"
+                  Type builtin=i32
+              MatchArm
+                Pattern name=_
+                Expression literal text="20"
+                  Type builtin=i32
+            Expression literal text="5"
+              Type builtin=i32
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=n
+              Type builtin=i32
+            Expression literal text="15"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="12"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=arr
+        Type array len=3
+          Type builtin=i32
+        Expression array
+          Type array len=3
+            Type builtin=i32
+          Expression match
+            Type builtin=i32
+            Expression enum variant=palette::Color::Blue value=2
+              Type enum=palette::Color
+            MatchArm
+              Pattern name=palette::Color::Blue
+              Expression literal text="1"
+                Type builtin=i32
+            MatchArm
+              Pattern name=_
+              Expression literal text="2"
+                Type builtin=i32
+          Expression literal text="3"
+            Type builtin=i32
+          Expression match
+            Type builtin=i32
+            Expression enum variant=palette::Color::Red value=0
+              Type enum=palette::Color
+            MatchArm
+              Pattern name=palette::Color::Red
+              Expression literal text="4"
+                Type builtin=i32
+            MatchArm
+              Pattern name=_
+              Expression literal text="5"
+                Type builtin=i32
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression ||
+            Type builtin=bool
+            Expression !=
+              Type builtin=bool
+              Expression []
+                Type ref
+                  Type builtin=i32
+                Expression identifier name=arr
+                  Type array len=3
+                    Type builtin=i32
+                Expression literal text="0"
+                  Type builtin=usize
+              Expression literal text="1"
+                Type builtin=i32
+            Expression !=
+              Type builtin=bool
+              Expression []
+                Type ref
+                  Type builtin=i32
+                Expression identifier name=arr
+                  Type array len=3
+                    Type builtin=i32
+                Expression literal text="2"
+                  Type builtin=usize
+              Expression literal text="4"
+                Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="13"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression match
+              Type builtin=usize
+              Expression enum variant=palette::Color::Red value=0
+                Type enum=palette::Color
+              MatchArm
+                Pattern name=palette::Color::Red
+                Expression literal text="5"
+                  Type builtin=usize
+              MatchArm
+                Pattern name=_
+                Expression literal text="6"
+                  Type builtin=usize
+            Expression literal text="5"
+              Type builtin=usize
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="14"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Let name=m
+        Type enum=Small mut
+        Expression enum variant=Small::B value=1
+          Type enum=Small
+      Let name=t
+        Type builtin=i32
+        Expression match
+          Type builtin=i32
+          Expression identifier name=m
+            Type enum=Small mut
+          MatchArm
+            Pattern name=Small::B
+            Expression literal text="31"
+              Type builtin=i32
+          MatchArm
+            Pattern name=_
+            Expression literal text="30"
+              Type builtin=i32
+      Statement
+        Expression if
+          Type tuple
+            Types
+          Expression !=
+            Type builtin=bool
+            Expression identifier name=t
+              Type builtin=i32
+            Expression literal text="31"
+              Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+              Return
+                Expression literal text="15"
+                  Type builtin=i32
+          Expression scope
+            Type tuple
+              Types
+            Scope
+      Statement
+        Expression match
+          Type tuple
+            Types
+          Expression identifier name=m
+            Type enum=Small mut
+          MatchArm
+            Pattern name=Small::A
+            Expression scope
+              Type tuple
+                Types
+              Scope
+                Return
+                  Expression literal text="16"
+                    Type builtin=i32
+          MatchArm
+            Pattern name=_
+            Expression scope
+              Type tuple
+                Types
+              Scope
+                Return
+                  Expression literal text="17"
+                    Type builtin=i32
+      Expression literal text="0"
+        Type builtin=i32

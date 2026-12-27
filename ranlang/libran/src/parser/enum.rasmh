@@ -1,0 +1,559 @@
+enum_parse_literal: // rdi=字面量文本, rsi=长度 -> rax=低64, rdx=高64, rcx=状态(0=非法,1=有效,2=越界)
+{
+    alias EPL_PTR = rsp
+    alias EPL_LEN = rsp + 0x8
+    alias EPL_I = rsp + 0x10
+    alias EPL_BASE = rsp + 0x18
+    alias EPL_START = rsp + 0x20
+    alias EPL_LO = rsp + 0x28
+    alias EPL_HI = rsp + 0x30
+    alias EPL_OVER = rsp + 0x38
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x40
+    mov [EPL_PTR], rdi
+    mov [EPL_LEN], rsi
+    mov qword [EPL_BASE], 10
+    mov qword [EPL_I], 0
+    cmp rsi, 2
+    jb epl_prefix_done
+    mov rax, [EPL_PTR]
+    cmp byte [rax], 0x30
+    jne epl_prefix_done
+    movzx ecx, byte [rax + 0x1]
+    cmp ecx, 0x78
+    je epl_hex
+    cmp ecx, 0x58
+    je epl_hex
+    cmp ecx, 0x62
+    je epl_bin
+    cmp ecx, 0x42
+    je epl_bin
+    cmp ecx, 0x6f
+    je epl_oct
+    cmp ecx, 0x4f
+    je epl_oct
+    jmp epl_prefix_done
+epl_hex:
+    mov qword [EPL_BASE], 16
+    jmp epl_prefix_advance
+epl_bin:
+    mov qword [EPL_BASE], 2
+    jmp epl_prefix_advance
+epl_oct:
+    mov qword [EPL_BASE], 8
+epl_prefix_advance:
+    mov qword [EPL_I], 2
+epl_prefix_done:
+    mov rax, [EPL_I]
+    mov [EPL_START], rax
+    mov qword [EPL_LO], 0
+    mov qword [EPL_HI], 0
+    mov qword [EPL_OVER], 0
+epl_digit_loop:
+    mov rax, [EPL_I]
+    cmp rax, [EPL_LEN]
+    jae epl_digits_done
+    mov rbx, [EPL_PTR]
+    movzx ecx, byte [rbx + rax]
+    cmp ecx, 0x30
+    jb epl_suffix_start
+    cmp ecx, 0x39
+    jbe epl_dec_digit
+    cmp qword [EPL_BASE], 16
+    jne epl_suffix_start
+    cmp ecx, 0x61
+    jb epl_try_upper
+    cmp ecx, 0x66
+    ja epl_suffix_start
+    sub ecx, 0x61
+    add ecx, 10
+    jmp epl_have_digit
+epl_try_upper:
+    cmp ecx, 0x41
+    jb epl_suffix_start
+    cmp ecx, 0x46
+    ja epl_suffix_start
+    sub ecx, 0x41
+    add ecx, 10
+    jmp epl_have_digit
+epl_dec_digit:
+    sub ecx, 0x30
+epl_have_digit:
+    mov rax, [EPL_BASE]
+    cmp rcx, rax
+    jae epl_suffix_start
+    cmp qword [EPL_OVER], 0
+    jne epl_digit_next
+    mov r14, rcx
+    mov r12, [EPL_LO]
+    mov r13, [EPL_HI]
+    mov r15, [EPL_BASE]
+    mov rax, r12
+    mul r15
+    mov rbx, rax
+    mov r8, rdx
+    add rbx, r14
+    adc r8, 0
+    jc epl_overflow
+    mov rax, r13
+    mul r15
+    test rdx, rdx
+    jne epl_overflow
+    add rax, r8
+    jc epl_overflow
+    mov [EPL_LO], rbx
+    mov [EPL_HI], rax
+    jmp epl_digit_next
+epl_overflow:
+    mov qword [EPL_OVER], 1
+epl_digit_next:
+    inc qword [EPL_I]
+    jmp epl_digit_loop
+epl_digits_done:
+epl_suffix_start:
+    mov rax, [EPL_I]
+    cmp rax, [EPL_START]
+    jbe epl_invalid
+    mov rcx, [EPL_LEN]
+    sub rcx, rax
+    je epl_suffix_ok
+    cmp rcx, 5
+    je epl_suffix_usize
+    cmp rcx, 4
+    je epl_suffix_u128
+    jmp epl_invalid
+epl_suffix_usize:
+    mov rbx, [EPL_PTR]
+    add rbx, rax
+    cmp byte [rbx], 0x75
+    jne epl_invalid
+    cmp byte [rbx + 0x1], 0x73
+    jne epl_invalid
+    cmp byte [rbx + 0x2], 0x69
+    jne epl_invalid
+    cmp byte [rbx + 0x3], 0x7a
+    jne epl_invalid
+    cmp byte [rbx + 0x4], 0x65
+    jne epl_invalid
+    jmp epl_suffix_ok
+epl_suffix_u128:
+    mov rbx, [EPL_PTR]
+    add rbx, rax
+    cmp byte [rbx], 0x75
+    jne epl_invalid
+    cmp byte [rbx + 0x1], 0x31
+    jne epl_invalid
+    cmp byte [rbx + 0x2], 0x32
+    jne epl_invalid
+    cmp byte [rbx + 0x3], 0x38
+    jne epl_invalid
+epl_suffix_ok:
+    cmp qword [EPL_OVER], 0
+    jne epl_range
+    mov rax, [EPL_LO]
+    mov rdx, [EPL_HI]
+    mov rcx, 1
+    jmp epl_done
+epl_range:
+    xor eax, eax
+    xor edx, edx
+    mov rcx, 2
+    jmp epl_done
+epl_invalid:
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+epl_done:
+    add rsp, 0x40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+parse_enum_decl: // rdi=父 AST, rsi=enum 关键字 tt 节点 -> rax=声明之后的 tt 节点
+{
+    alias PE_PARENT = rsp
+    alias PE_KW = rsp + 0x8
+    alias PE_NODE = rsp + 0x10
+    alias PE_NEXT = rsp + 0x18
+    alias PE_CUR = rsp + 0x20
+    alias PE_NAMEP = rsp + 0x28
+    alias PE_NAMEL = rsp + 0x30
+    alias PE_NAMETOK = rsp + 0x38
+    alias PE_CHILD = rsp + 0x40
+    alias PE_CNEXT = rsp + 0x48
+    alias PE_VAR = rsp + 0x50
+    alias PE_VTOK = rsp + 0x58
+    alias PE_VNEXT = rsp + 0x60
+    alias PE_NEXT_LO = rsp + 0x68
+    alias PE_NEXT_HI = rsp + 0x70
+    alias PE_ORD_LO = rsp + 0x78
+    alias PE_ORD_HI = rsp + 0x80
+    alias PE_LIT_TOK = rsp + 0x88
+    alias PE_AFTER = rsp + 0x90
+    alias PE_NEXT_OVER = rsp + 0x98
+    alias PE_ORD_OVER = rsp + 0xa0
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0xa8
+    mov [PE_PARENT], rdi
+    mov [PE_KW], rsi
+    mov rdi, AN_ENUM
+    call ast_new_node
+    mov [PE_NODE], rax
+    mov rdi, [PE_PARENT]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [PE_KW]
+    call tt_ptr
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PE_VTOK], rcx
+    mov rdi, [rax + TT_NEXT]
+    mov rsi, rcx
+    lea rdx, [rel pmsg_expected_enum_name]
+    lea rcx, [rel pmsg_expected_enum_name_end]
+    call parse_simple_ident
+    mov [PE_NEXT], rax
+    mov [PE_NAMETOK], rdx
+    mov rdi, rdx
+    call tok1_ptr
+    mov rcx, [rax + TK_PTR]
+    mov [PE_NAMEP], rcx
+    mov rcx, [rax + TK_LEN]
+    mov [PE_NAMEL], rcx
+    mov rdi, [PE_NODE]
+    call ast_ptr
+    mov rcx, [PE_NAMETOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov qword [PE_NEXT_LO], 0
+    mov qword [PE_NEXT_HI], 0
+    mov qword [PE_NEXT_OVER], 0
+    mov rdi, [PE_NEXT]
+    call parse_skip_trivia
+    mov [PE_CUR], rax
+    test rax, rax
+    je pen_missing_lbrace
+    mov rdi, rax
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_BRACE
+    jne pen_not_lbrace
+    mov rcx, [rax + TT_NEXT]
+    mov [PE_NEXT], rcx
+    mov rcx, [rax + TT_FIRST]
+    mov [PE_CUR], rcx
+pen_loop:
+    mov rdi, [PE_CUR]
+    call parse_skip_trivia
+    mov [PE_CUR], rax
+    test rax, rax
+    je pen_done
+    mov rdi, rax
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne pen_bad_variant_group
+    mov r12, [rax + TT_TOKIDX]
+    mov [PE_VTOK], r12
+    mov r13, [rax + TT_NEXT]
+    mov [PE_VNEXT], r13
+    mov rdi, r12
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_IDENT
+    jne pen_bad_variant_tok
+    cmp qword [rax + TK_SUB], 0
+    jne pen_bad_variant_tok
+    mov rcx, [rax + TK_LEN]
+    mov [PE_NAMEL], rcx
+    mov rcx, [rax + TK_PTR]
+    mov [PE_NAMEP], rcx
+    mov rcx, [PE_VTOK]
+    mov [PE_NAMETOK], rcx
+    cmp qword [PE_NAMEL], 4
+    jne pen_dup_start
+    mov rdi, [PE_NAMEP]
+    cmp byte [rdi], 0x65
+    jne pen_dup_start
+    cmp byte [rdi + 0x1], 0x6e
+    jne pen_dup_start
+    cmp byte [rdi + 0x2], 0x75
+    jne pen_dup_start
+    cmp byte [rdi + 0x3], 0x6d
+    jne pen_dup_start
+    jmp pen_nested_enum
+pen_dup_start:
+    mov rdi, [PE_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [PE_CHILD], rcx
+pen_dup_loop:
+    mov rcx, [PE_CHILD]
+    test rcx, rcx
+    je pen_ord_start
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [PE_CNEXT], rdx
+    mov rdi, [rax + AN_TOKIDX]
+    call tok1_ptr
+    mov rcx, [rax + TK_LEN]
+    cmp rcx, [PE_NAMEL]
+    jne pen_dup_next
+    mov rdi, [rax + TK_PTR]
+    mov rsi, [PE_NAMEP]
+    xor rdx, rdx
+pen_dup_cmp:
+    cmp rdx, rcx
+    jae pen_dup_found
+    mov r8b, [rdi + rdx]
+    cmp r8b, [rsi + rdx]
+    jne pen_dup_next
+    inc rdx
+    jmp pen_dup_cmp
+pen_dup_next:
+    mov rcx, [PE_CNEXT]
+    mov [PE_CHILD], rcx
+    jmp pen_dup_loop
+pen_dup_found:
+    mov rdi, [PE_NAMETOK]
+    lea rsi, [rel pmsg_duplicate_enum_variant]
+    lea rdx, [rel pmsg_duplicate_enum_variant_end]
+    call die_tok
+pen_ord_start:
+    mov rax, [PE_NEXT_LO]
+    mov [PE_ORD_LO], rax
+    mov rax, [PE_NEXT_HI]
+    mov [PE_ORD_HI], rax
+    mov rax, [PE_NEXT_OVER]
+    mov [PE_ORD_OVER], rax
+    mov rdi, [PE_VNEXT]
+    call parse_skip_trivia
+    mov [PE_CUR], rax
+    test rax, rax
+    je pen_ord_ready
+    mov rdi, rax
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne pen_ord_ready
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PE_VTOK], rcx
+    mov rcx, [rax + TT_NEXT]
+    mov [PE_AFTER], rcx
+    mov rdi, [PE_VTOK]
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_PUNCT
+    jne pen_ord_ready
+    cmp qword [rax + TK_SUB], 0
+    jne pen_ord_ready
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x3d
+    jne pen_ord_ready
+    mov rcx, [PE_AFTER]
+    mov [PE_VNEXT], rcx
+    mov rdi, rcx
+    call parse_skip_trivia
+    mov [PE_CUR], rax
+    test rax, rax
+    je pen_missing_discriminant
+    mov rdi, rax
+    call tt_ptr
+    cmp qword [rax + TT_KIND], TTG_TOKEN
+    jne pen_bad_discriminant_group
+    mov rcx, [rax + TT_TOKIDX]
+    mov [PE_LIT_TOK], rcx
+    mov rcx, [rax + TT_NEXT]
+    mov [PE_VNEXT], rcx
+    mov rdi, [PE_LIT_TOK]
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_LITERAL
+    jne pen_bad_discriminant
+    cmp qword [rax + TK_SUB], SU_LIT_DEC
+    je pen_lit_ok
+    cmp qword [rax + TK_SUB], SU_LIT_RADIX
+    jne pen_bad_discriminant
+pen_lit_ok:
+    mov rdi, [rax + TK_PTR]
+    mov rsi, [rax + TK_LEN]
+    call enum_parse_literal
+    test rcx, rcx
+    je pen_bad_discriminant
+    cmp rcx, 2
+    je pen_range_discriminant
+    mov [PE_ORD_LO], rax
+    mov [PE_ORD_HI], rdx
+    mov qword [PE_ORD_OVER], 0
+    mov rdi, [PE_VNEXT]
+    call parse_skip_trivia
+    mov [PE_CUR], rax
+    jmp pen_ord_ready
+pen_ord_ready:
+    cmp qword [PE_ORD_OVER], 0
+    jne pen_range_variant
+    mov rdi, [PE_NODE]
+    call ast_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [PE_CHILD], rcx
+pen_disc_loop:
+    mov rcx, [PE_CHILD]
+    test rcx, rcx
+    je pen_disc_done
+    mov rdi, rcx
+    call ast_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [PE_CNEXT], rdx
+    mov rdi, [PE_CHILD]
+    call ast_enum_ord_get
+    cmp rdx, [PE_ORD_HI]
+    jne pen_disc_next
+    cmp rax, [PE_ORD_LO]
+    je pen_dup_disc
+pen_disc_next:
+    mov rcx, [PE_CNEXT]
+    mov [PE_CHILD], rcx
+    jmp pen_disc_loop
+pen_dup_disc:
+    mov rdi, [PE_NAMETOK]
+    lea rsi, [rel pmsg_duplicate_enum_discriminant]
+    lea rdx, [rel pmsg_duplicate_enum_discriminant_end]
+    call die_tok
+pen_disc_done:
+    mov rdi, AN_ENUM_VARIANT
+    call ast_new_node
+    mov [PE_VAR], rax
+    mov rdi, [PE_NODE]
+    mov rsi, rax
+    call ast_append_child
+    mov rdi, [PE_VAR]
+    mov rsi, [PE_ORD_LO]
+    mov rdx, [PE_ORD_HI]
+    call ast_enum_ord_set
+    mov rdi, [PE_VAR]
+    call ast_ptr
+    mov rcx, [PE_NAMETOK]
+    mov [rax + AN_TOKIDX], rcx
+    mov rax, [PE_ORD_LO]
+    mov rdx, [PE_ORD_HI]
+    add rax, 1
+    adc rdx, 0
+    jnc pen_next_ok
+    mov qword [PE_NEXT_OVER], 1
+    jmp pen_next_store
+pen_next_ok:
+    mov qword [PE_NEXT_OVER], 0
+pen_next_store:
+    mov [PE_NEXT_LO], rax
+    mov [PE_NEXT_HI], rdx
+    mov rdi, [PE_CUR]
+    test rdi, rdi
+    je pen_done
+    mov rdi, [PE_CUR]
+    call tt_ptr
+    mov rcx, [rax + TT_KIND]
+    cmp rcx, TTG_PAREN
+    je pen_value_group
+    cmp rcx, TTG_BRACE
+    je pen_bad_after_group
+    cmp rcx, TTG_TOKEN
+    jne pen_bad_after_group
+    mov rbx, [rax + TT_TOKIDX]
+    mov [PE_VTOK], rbx
+    mov rcx, [rax + TT_NEXT]
+    mov [PE_VNEXT], rcx
+    mov rdi, rbx
+    call tok1_ptr
+    cmp qword [rax + TK_KIND], TK_PUNCT
+    jne pen_expected_comma
+    cmp qword [rax + TK_SUB], 0
+    jne pen_expected_comma
+    mov rdx, [rax + TK_PTR]
+    movzx edx, byte [rdx]
+    cmp edx, 0x2c
+    jne pen_expected_comma
+    mov rcx, [PE_VNEXT]
+    mov [PE_CUR], rcx
+    jmp pen_loop
+pen_missing_lbrace:
+    mov rdi, [PE_NAMETOK]
+    lea rsi, [rel pmsg_expected_lbrace]
+    lea rdx, [rel pmsg_expected_lbrace_end]
+    call die_tok
+pen_not_lbrace:
+    mov rdi, [PE_CUR]
+    lea rsi, [rel pmsg_expected_lbrace]
+    lea rdx, [rel pmsg_expected_lbrace_end]
+    call die_tt
+pen_bad_variant_group:
+    mov rdi, [PE_CUR]
+    lea rsi, [rel pmsg_expected_enum_variant]
+    lea rdx, [rel pmsg_expected_enum_variant_end]
+    call die_tt
+pen_bad_variant_tok:
+    mov rdi, [PE_VTOK]
+    lea rsi, [rel pmsg_expected_enum_variant]
+    lea rdx, [rel pmsg_expected_enum_variant_end]
+    call die_tok
+pen_nested_enum:
+    mov rdi, [PE_NAMETOK]
+    lea rsi, [rel pmsg_nested_enum]
+    lea rdx, [rel pmsg_nested_enum_end]
+    call die_tok
+pen_missing_discriminant:
+    mov rdi, [PE_NAMETOK]
+    lea rsi, [rel pmsg_expected_enum_discriminant]
+    lea rdx, [rel pmsg_expected_enum_discriminant_end]
+    call die_tok
+pen_bad_discriminant_group:
+    mov rdi, [PE_CUR]
+    lea rsi, [rel pmsg_expected_enum_discriminant]
+    lea rdx, [rel pmsg_expected_enum_discriminant_end]
+    call die_tt
+pen_bad_discriminant:
+    mov rdi, [PE_LIT_TOK]
+    lea rsi, [rel pmsg_invalid_enum_discriminant]
+    lea rdx, [rel pmsg_invalid_enum_discriminant_end]
+    call die_tok
+pen_range_discriminant:
+    mov rdi, [PE_LIT_TOK]
+    lea rsi, [rel pmsg_enum_discriminant_range]
+    lea rdx, [rel pmsg_enum_discriminant_range_end]
+    call die_tok
+pen_range_variant:
+    mov rdi, [PE_NAMETOK]
+    lea rsi, [rel pmsg_enum_discriminant_range]
+    lea rdx, [rel pmsg_enum_discriminant_range_end]
+    call die_tok
+pen_value_group:
+    mov rdi, [PE_CUR]
+    lea rsi, [rel pmsg_enum_variant_value]
+    lea rdx, [rel pmsg_enum_variant_value_end]
+    call die_tt
+pen_bad_after_group:
+    mov rdi, [PE_CUR]
+    lea rsi, [rel pmsg_expected_comma]
+    lea rdx, [rel pmsg_expected_comma_end]
+    call die_tt
+pen_expected_comma:
+    mov rdi, [PE_VTOK]
+    lea rsi, [rel pmsg_expected_comma]
+    lea rdx, [rel pmsg_expected_comma_end]
+    call die_tok
+pen_done:
+    mov rax, [PE_NEXT]
+    add rsp, 0xa8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+

@@ -1,0 +1,4 @@
+enum A { X, Y }
+fn main(args: (usize, *str)) -> i32 {
+    match A::X { A::X => 1 A::Y => 2 }
+}

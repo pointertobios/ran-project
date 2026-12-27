@@ -144,6 +144,8 @@ cg_is_type_kind: // rdi=节点种类 -> eax=1/0
     je cg_itk_yes
     cmp rdi, AN_TYPE_ARRAY
     je cg_itk_yes
+    cmp rdi, AN_TYPE_ENUM
+    je cg_itk_yes
     cmp rdi, AN_TYPE_INT_LIT
     je cg_itk_yes
     xor eax, eax

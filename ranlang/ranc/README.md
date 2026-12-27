@@ -62,6 +62,11 @@
   可被赋值；引用建议下 `&` 后直接跟 `=`，右侧表达式以无期望类型求值，已是引用则直接使用，否则添加一层引用。
   初始化器按完整表达式解析；关键字在词法阶段只是普通 identifier，在声明位置按上下文识别。
 - **类型别名**：语义分析阶段检查可见性、重名与循环，详见下一节。
+- **枚举声明**：`enum Name { Variant, ... }`，变体为不带值的标识符，允许尾随逗号与空枚举；枚举声明可出现在
+  与函数声明相同的作用域（模块级、函数体与嵌套块），模块级支持 `pub` 可见性。枚举体内不能嵌套声明枚举，
+  变体重复、携带载荷（如 `A(i32)`）以及嵌套 `enum` 均在语法阶段报错。变体默认序号从 0 开始按声明顺序递增，
+  也可写 `Variant = <integer literal>` 指定当前变体序号（支持十进制/十六/二/八进制与可选 `usize` / `u128` 后缀），其后
+  未显式指定序号的变体从该序号加 1 继续递增；序号必须在 `0..=340282366920938463463374607431768211455`（u128 最大值）范围内且不得重复。
 - **外部声明**：`extern let` 与 `extern fn` 用于补充当前模块中外部程序符号的类型信息；名称是普通
   identifier，不接受绝对全路径名。它们复用 `Let` / `FunctionDecl` 节点并带 `extern` 标记，`extern let`
   只含 `Type` 子节点，`extern fn` 不含 `Body`，返回值规则与普通 `fn` 相同，并可在 `fn` 后写调用约定字符串
@@ -77,7 +82,7 @@
 
 ### 模块路径
 
-类型、表达式项（函数项与变量项）以及 `use` 路径支持用 `::` 分隔的模块路径。
+类型、表达式项（函数项、变量项与枚举变体 `E::V`）以及 `use` 路径支持用 `::` 分隔的模块路径。
 
 - **根路径**：路径以 `::` 开头表示从根模块开始；单独的 `::` 表示根模块本身。
 - **相对路径**：不以 `::` 开头时从当前模块解析；`self::` 表示当前模块，`super::` 表示父模块，可连续写多个
@@ -114,6 +119,9 @@
 - **布尔字面量**：`true` 与 `false` 在表达式项位置识别为布尔字面量，RST 输出为 `Expression literal`。
 - **`if` 表达式**：语法为 `if <expr> {} [else {}]`；两个分支是嵌套作用域块表达式；RST 为 `Expression if`，
   依次包含条件表达式、then 分支与存在时的 else 分支。语义见下一节。
+- **`match` 表达式**：语法为 `match <expr> { <pattern> => <expr>, ... }`，当前只支持对枚举做 `match`；
+  模式为枚举变体路径或通配符 `_`；`=>` 后的表达式为块、`if` 或 `match` 时可省略其后的逗号；
+  RST 为 `Expression match`，依次包含被匹配表达式与各 `MatchArm`（模式与分支表达式）。
 - **一元 `+`**：与 `-`、`~` 一样作为一元数字运算解析，RST 为 `Expression +`。
 - **一元 `&`**：取地址运算解析为 `Expression &`；语义见下一节。
 - 圆括号的含义取决于上下文：
@@ -208,13 +216,22 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
   赋值、函数实参、返回值、`if` 分支、数组元素等携带期望类型的上下文，并同样在链式匹配中生效。
 - **别名引用**：AST 中保留别名引用节点 `Type alias=<name>`，节点内部记录解析目标；内建类型引用输出
   `Type builtin=<name>`；元组输出 `Type tuple` 与 `Types`。
+- **枚举类型**：枚举声明引入独立类型命名空间中的类型，类型描述输出 `Type enum=<name>`。枚举大小取决于所有
+  变体的最大序号：最大序号不超过 255、65535、2^32-1、2^64-1 时分别为 1、2、4、8 字节，否则为 16 字节；空枚举按 1 字节处理，
+  大小超过 8 字节时对齐按 8 字节。
+- **枚举变体表达式**：`E::V`（支持模块路径与 `use` 导入，如 `use m::E::*;` 后可直接使用 `V`）的类型为对应
+  枚举类型，值是该变体的序号。枚举类型之间可做 `==`、`!=` 与 `<`、`>`、`<=`、`>=` 比较（按无符号序号比较，
+  结果类型为 `bool`），不同枚举类型比较报类型不匹配；枚举不参与算术、位运算或逻辑运算。显式 `as` 支持枚举与
+  整数类型互相转换（枚举转为整数得到序号，整数转为枚举按枚举实际大小保留低位）。枚举都是默认拷贝类型，赋值与
+  传值按枚举实际字节大小复制。
 - **循环别名**：类型别名循环引用报错。
 - **函数项类型**：函数项的类型为 `fn [约定](P1, ..., Pn) -> R`，也可用 `Type` 语法写出（省略 `-> R` 时返回类型
   为 `()`）；参数类型列表、返回类型与调用约定都相同的函数类型才相同；调用约定默认 `"ranlang"`。RST 中输出
   `Type function`，显式或非默认约定时附加 ` conv=<约定>`；语义 AST 的函数项类型记录有效调用约定（声明
   `extern` / `export` 按降级规则得到的约定即其函数类型约定），非 `"ranlang"` 或显式时同样打印 ` conv=<约定>`。
   子节点依次为参数类型列表 `Types` 与返回类型 `Type`。
-- **类型等价**：比较类型时展开类型别名并按结构逐项比较，同时比较最外层可变性；元组、指针与引用类型要求
+- **类型等价**：比较类型时展开类型别名并按结构逐项比较，同时比较最外层可变性；枚举类型要求规范枚举名相同；
+  元组、指针与引用类型要求
   对应子类型相等且种类相同，函数类型要求参数列表、返回类型与调用约定均相同，数组类型还要求长度相同。
 
 ### 作用域与命名
@@ -237,7 +254,8 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
 - **同名函数/变量**：顺序无关作用域内当前作用域不能互相遮蔽（全局重复声明报错）；顺序有关作用域内可按
   顺序遮蔽外层及同作用域先前声明（函数与 `let` 使用同一规则）。
 - **未找到名称**：表达式项名称按上述规则搜索不到时报告 `unknown name` 错误。
-- 语义错误包括未知类型、未知名称、重复类型名、循环类型别名、重复声明名、非法 `mut`（重复 `mut`、对引用类型使用
+- 语义与枚举相关错误包括重复枚举变体、重复枚举序号、非法/越界枚举序号、枚举内嵌套枚举、变体携带载荷、未知枚举变体、不同枚举类型间的比较或转换；
+  其它语义错误包括未知类型、未知名称、重复类型名、循环类型别名、重复声明名、非法 `mut`（重复 `mut`、对引用类型使用
   `mut` 等）、非法求位置、类型不匹配、运算符类型错误、非法类型转换、条件或分支类型错误、循环条件类型错误、循环体外
   `break`/`continue`、解引用非指针类型、非法指针运算、调用参数错误、非法整数字面量后缀、非法数组长度字面量、
   非法数组索引类型与子类型不匹配的数组转换。
@@ -275,6 +293,11 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
 - **`if` 表达式**：条件表达式的求值类型必须为 `bool`（未定类型时不报错）；两个分支的求值类型必须相同；
   `if` 表达式的结果类型为该求值类型。缺少 `else` 时视为存在一个隐含空分支（类型为 `()`），因此 then
   分支的求值类型必须为 `()`。
+- **`match` 表达式**：被匹配表达式的求值类型必须为枚举类型；每个变体模式必须解析为同一枚举类型的不同变体，
+  `_` 为通配符且最多出现一次，重复模式或重复通配符报错；若没有 `_`，分支必须覆盖该枚举的全部变体，
+  否则报非穷尽错误。分支结果类型与数组推断方式相近：有期望类型时各分支以期望类型求值并采用该类型；
+  无期望类型时以首个分支推断结果类型作为其余分支的期望类型；各分支最终类型均需与结果类型匹配。
+  `match` 可出现在任意表达式位置，作为语句使用时与 `if` 一样允许省略末尾分号。
 - **函数调用**：被调用表达式的求值类型必须是函数项类型或函数项指针类型（指向函数项的 `*T`）；按函数参数
   列表检查实参个数，并要求每个实参表达式以其形参类型作为期望类型参与求值；实参求值过程中的期望类型检查与
   最终类型都按链式匹配（求值过程中第一次与形参类型相同的类型即通过），否则报错；调用表达式的结果类型为函数
@@ -292,7 +315,7 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
   结果类型为 `isize`；`*`、`/`、`%` 仍只接受整数。
 - **移位**：左操作数的求值类型必须是整数类型，右操作数的求值类型必须是 `usize`（未定整数字面量按 `usize`
   处理），结果类型为左操作数的求值类型；无符号整数做逻辑移位，有符号整数做算术移位。
-- **比较**：两侧的求值类型必须是相同的整数类型，结果为 `bool`。
+- **比较**：两侧的求值类型必须是相同的整数类型，或相同的枚举类型，结果为 `bool`。
 - **逻辑运算**：`&&`、`||`、`!` 的操作数的求值类型必须是 `bool`，结果为 `bool`。
 - **一元数字运算**：`-`、`+`、`~` 接受整数求值类型，结果类型为该求值类型。
 - **`sizeof` 运算符**：接受表达式或大小已定的类型操作数，写作 `sizeof(<expr>)` 或 `sizeof(<Type>)`（也支持一元前缀形式）；对表达式取其类型的固定内存大小，对类型取其类型的内存大小，结果类型为 `usize`；`str` 及包含 `str` 的元组或数组等大小未定类型报错（如 `sizeof(str)` 非法）；操作数类型未定时结果保持未定。
@@ -308,7 +331,8 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
   指向紧密排列元素序列首元素的指针），其中指针的内层可变性必须与源数组表达式原始类型对应的数组可变性一致
   （不可变数组只能转为 `(usize, *T)`，可变数组可变性随元素类型传递后只能是 `(usize, *mut T)`）；
   `usize` 转换为任意指针类型 `*T`（包括 `*mut T` 等）；任意指针类型或 `nullptr` 类型转换为 `usize`；
-  `usize` 或 `nullptr` 类型转换为任意指针类型；其余组合（指针与指针、非 `usize` 整数与指针、除数组外的
+  `usize` 或 `nullptr` 类型转换为任意指针类型；枚举类型可转换为任意整数类型（得到变体序号），任意整数
+  类型也可转换为枚举类型（按枚举实际大小保留低位，同枚举类型之间也允许显式转换）；其余组合（指针与指针、非 `usize` 整数与指针、除数组外的
   引用/元组/函数项等非标量类型）报错。结果类型为目标类型本身；操作数类型未定时结果保持未定。
 - **赋值 `=`**：左侧表达式不进行求值而进行求位置（见上节“求位置与位置类型”），赋值表达式的结果类型为
   求位置得到的求位置类型 `&mut T`。右侧表达式以位置类型 `T` 作为期望类型参与求值，并要求其求值过程
@@ -340,7 +364,7 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
 ## AST 输出
 
 启用 `--verbose-ast` 时，标准输出打印单独一行 `AST` 与 AST 树；AST 树按缩进树输出，每层两个空格。
-已被语法规则消费的 token（`fn`、`type`、`mod`、`use`、`pub`、圆括号、花括号、冒号、逗号、`=`、`;`、空白、
+已被语法规则消费的 token（`fn`、`type`、`enum`、`mod`、`use`、`pub`、圆括号、花括号、冒号、逗号、`=`、`;`、空白、
 注释与 eof）不进入语法树；名称与类型以节点属性输出。模块声明与 `use` 声明在前端模块准备阶段解析并展平，输出
 的 AST 使用规范路径作为项目名与引用名（例如 `math::add`），不包含模块或 `use` 节点。以下同时列出解析阶段
 内部 RST 节点与本工具输出的 AST 节点。
@@ -358,6 +382,7 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
 - `ReturnType`：返回值类型，位于 `Params` 与 `Body` 之间，内部有一个 `Type`；未写 `->` 时同样生成。
 - `Body`：块体，用于函数体与 `for` / `while` 循环体。
 - `TypeAlias name=<name>`：类型别名声明。
+- `EnumDecl name=<name>`：枚举声明，子节点依次为各 `EnumVariant name=<name> value=<ordinal>`；枚举体内不包含其他声明节点。
 - `Type name=<type>`：标识符类型节点；带可变性时输出 `Type name=<type> mut`。
 - `Type tuple`：元组类型节点，子节点为 `Types`；`()` 输出空的 `Types` 子节点；带可变性时输出
   `Type tuple mut`。
@@ -379,7 +404,8 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
 - `Break`、`Continue`：`break` / `continue` 语句，无子节点。
 - `Return`：`return` 语句；存在返回值表达式时有一个表达式子节点，`return;` 无子节点。
 - 表达式节点：`Expression identifier name=<name>`、`Expression literal text="<escaped>"`、
-  `Expression paren`、`Expression call`、`Callee`、`Args`、`Expression scope`、`Expression if`、`Expression array`、`Expression []`、`Expression <op>`。
+  `Expression paren`、`Expression call`、`Callee`、`Args`、`Expression scope`、`Expression if`、`Expression match`、`Expression array`、`Expression []`、
+  `Expression enum variant=<path> value=<ordinal>`、`Expression <op>`。
   - 字面量文本中的 `"`、`\`、换行、回车、制表符分别转义为 `\"`、`\\`、`\n`、`\r`、`\t`，其余不可打印
     字节输出为 `\xHH`。
   - `Expression paren` 子节点为 `Args`；`Expression call` 依次包含 `Callee` 与 `Args`；`Args` 空列表
@@ -387,6 +413,7 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
   - `Expression <op>` 中一元运算符有一个子节点，二元运算符依次有左、右两个子节点；`Expression sizeof` 的表达式操作数输出表达式子节点，按类型解释的操作数在 AST 中输出 `Type` 子节点；`Expression as` 依次为左表达式与目标 `Type`；`Expression []` 依次为数组表达式与索引表达式。
   - `Expression if` 依次包含条件表达式、then 分支与存在时的 else 分支；`Expression literal` 也用于
     `true` / `false`、`nullptr` 与 `nullchar`。
+  - `Expression match` 依次包含被匹配表达式与各 `MatchArm`；每个 `MatchArm` 依次包含 `Pattern name=<pattern>` 与分支表达式，模式为解析后的枚举变体路径或通配符 `_`。
 
 ### AST 节点
 
@@ -397,6 +424,8 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
   函数声明；参数类型与返回类型均解析为语义类型子节点；约定属性格式与 RST 相同；外部函数声明没有 `Body`；
   函数体包含语句与表达式。
 - `TypeAlias name=<name>`：类型别名声明，子节点为解析后的右侧类型。
+- `EnumDecl name=<name>`：枚举声明，子节点依次为 `EnumVariant name=<name> value=<ordinal>`；`value=` 为解析后的最终序号。
+- `Type enum=<name>`：枚举类型引用；带可变性时输出 `Type enum=<name> mut`。
 - `Let [extern ]name=<name>`：变量声明；有类型标注、可变建议或引用建议时先输出解析后的 `Type` 子节点（可变建议
   输出带 `mut` 的推断类型，引用建议输出推断出的引用类型），无标注与建议时不输出 `Type`；普通变量声明的初始化表达式随后输出为表达式子节点；
   外部变量声明保留 ` extern` 标记。
@@ -414,7 +443,10 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
   - `Expression paren` 子节点为 `Args`；`Expression call` 子节点为 `Callee` 与 `Args`；`Expression <op>`
     按运算符有一或两个表达式子节点；`Expression as` 首个子节点为结果目标 `Type`，随后是左表达式。
   - `Expression array` 依次包含可选 `Type` 与各元素表达式子节点。
+  - `Expression enum variant=<path> value=<ordinal>` 表示枚举变体值表达式，首个子节点为对应枚举 `Type`。
   - `Expression []` 首个子节点为结果引用 `Type`，随后为数组表达式与索引表达式子节点。
+  - `Expression match` 依次包含可选 `Type`、被匹配表达式与各 `MatchArm`；`MatchArm` 依次包含 `Pattern name=<pattern>` 与分支表达式。
+  - `Pattern name=<pattern>` 输出解析后的枚举变体路径或通配符 `_`。
 - `Type builtin=<name>`：内建类型引用；带可变性时输出 `Type builtin=<name> mut`。
 - `Type alias=<name>`：类型别名引用；节点内部记录解析目标，不展开打印；带可变性时输出
   `Type alias=<name> mut`。
@@ -441,9 +473,13 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
 `cg_emit_value_copy`/`cg_emit_dup_resources` 对 `str` 及递归包含 `str` 的复合值在当前函数栈帧中预留对齐的栈空间并深拷贝字节，其余类型按槽字节复制；深拷贝不使用堆分配。编译器不得因类型大小不确定或类型过大而生成隐式内存分配，堆分配必须由程序显式发起。
 
 模块准备阶段已把模块项目展开为规范路径（如 `math::add`），代码生成以规范路径建立全局符号表；输出汇编时
-`::` 转为 `.`（生成 `math.add`），`pub` / `use` / 可见性不生成运行期代码，重导出直接指向目标符号。根模块的
+`::` 转为 `.`（生成 `math.add`），`pub` / `use` / 可见性不生成运行期代码，重导出直接指向目标符号。枚举声明
+不生成运行期符号，枚举变体表达式按枚举实际大小（1/2/4/8/16 字节）的无符号序号常量生成；枚举变量的赋值、参数传递
+与返回值按枚举默认拷贝语义和实际大小复制。根模块的
 `main` 是特殊函数：即使未显式写 `export`，语义阶段也会把 `main` 标记为导出；其签名必须为
 `fn((usize, *str)) -> i32`，否则前端报 `invalid main signature`；子模块中的同名函数只是普通项目。
+
+`match` 表达式按枚举实际大小读取被匹配值并与各变体序号比较，按分支顺序跳转执行并把分支结果复制到结果槽，`_` 作为默认分支。
 
 ## Linux 启动对象
 
@@ -490,7 +526,7 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
 采用 ISO/IEC 14977 EBNF 记法：`=` 为定义，`;` 结束，`|` 选择，`[ ... ]` 可选，`{ ... }` 重复零次或
 多次，`( ... )` 分组，`"..."` 为终结符，`(* ... *)` 为注释，`? ... ?` 为特殊序列。
 
-关键字（包括 `true`、`false`、`if`、`else`、`mut`、`nullptr`、`nullchar`、`sizeof`、`return`）在词法阶段均为 `Identifier`，由语法上下文识别。空白与注释作为
+关键字（包括 `true`、`false`、`if`、`else`、`match`、`mut`、`nullptr`、`nullchar`、`sizeof`、`return`）在词法阶段均为 `Identifier`，由语法上下文识别。空白与注释作为
 trivia 可出现在任意两个 token 之间，但多字符运算符的字符之间不能有 trivia；注释与空白不进入语法结构。
 裸作用域块在块项位置始终按 `ScopeStatement` 处理，即使位于块末尾。
 
@@ -547,8 +583,12 @@ Item = FunctionDeclaration
      | ExportFunctionDeclaration
      | ExternFunctionDeclaration
      | TypeAliasDeclaration
+     | EnumDeclaration
      | LetDeclaration
      | ExternLetDeclaration ;
+
+EnumDeclaration = "enum" Identifier "{" [ EnumVariant { "," EnumVariant } [ "," ] ] "}" ;
+EnumVariant     = Identifier [ "=" Number ] ; (* 变体不携带载荷；Number 为 0..=u128 最大值的整数字面量，枚举内不允许再声明 enum *)
 
 FunctionDeclaration       = "fn" [ CallingConvention ] Identifier "(" ParameterList ")" [ "->" Type ] Block ;
 ExportFunctionDeclaration = "export" FunctionDeclaration ;
@@ -600,13 +640,15 @@ PostfixExpression        = PrimaryExpression
 ArgumentList             = [ Expression { "," Expression } [ "," ] ] ;
 
 PrimaryExpression       = ExpressionItem | ParenthesizedExpression | ScopeExpression | IfExpression
-                        | ArrayExpression ;
+                        | ArrayExpression | MatchExpression ;
 ExpressionItem          = Path | Literal | BooleanLiteral ;
 BooleanLiteral          = "true" | "false" ;
 ParenthesizedExpression = "(" ArgumentList ")" ;
 ScopeExpression         = Block ;
 IfExpression            = "if" Expression Block [ "else" Block ] ;
 ArrayExpression         = "[" [ Expression { "," Expression } [ "," ] ] "]" ;
+MatchExpression         = "match" Expression "{" { MatchArm } "}" ;
+MatchArm                = ( Path | "_" ) "=>" Expression [ "," ] ;
 ```
 
 `ForStatement` 中的可选 `LetDeclaration` 自带结尾 `;`，因此写作 `for let i = 0; cond; step { ... }`；
