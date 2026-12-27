@@ -1,0 +1,8 @@
+keep _start
+output code {
+    load
+    perm rx
+    type progbits
+    vaddr 0
+    input code
+}

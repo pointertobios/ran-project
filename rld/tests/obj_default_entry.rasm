@@ -1,7 +1,0 @@
-// 测试对象：依赖默认入口 _start
-    .export _start
-
-_start:
-    mov eax, 60
-    mov edi, 7
-    syscall

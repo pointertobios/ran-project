@@ -1,6 +1,5 @@
-// 测试对象 B：导出 func，返回 42
+    .section code
     .export func
-
 func:
     mov eax, 42
     ret

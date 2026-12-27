@@ -1,0 +1,14 @@
+keep _start
+output code {
+    load
+    perm rx
+    type progbits
+    align 16
+    vaddr 0
+    input code
+}
+output dbg {
+    noload
+    type progbits
+    input dbg
+}

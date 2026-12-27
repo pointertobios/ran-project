@@ -1,4 +1,5 @@
 // ranc 后端运算符代码生成
+    .section code
 
 cg_type_kind: // rdi=类型节点 -> rax=节点种类或 0xffff
     call cg_type_unwrap
@@ -1408,6 +1409,7 @@ cg_cast_done:
     ret
 }
 
+    .section rodata
 cg_imul_rcx_rdx:
     .str "    imul rcx, rdx\n"
 cg_imul_rcx_rdx_end:
@@ -1435,3 +1437,4 @@ cg_cmp_rcx_rsi:
     .str "    cmp rcx, rsi\n"
 cg_cmp_rcx_rsi_end:
 
+    .section code

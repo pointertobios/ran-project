@@ -1,0 +1,13 @@
+// elf-ran 公共接口：引入 ELF 常量定义并声明 dot 分隔模块路径的导出函数
+
+    .include "elf/defs.rasmh"
+
+    .extern elf.ehdr.write_rel
+    .extern elf.ehdr.write_exec
+    .extern elf.ehdr.check_object
+    .extern elf.records.shdr_head
+    .extern elf.records.shdr_tail
+    .extern elf.records.phdr_load
+    .extern elf.records.write_sym
+    .extern elf.records.write_rela
+    .extern elf.records.reloc_width

@@ -2,6 +2,7 @@
 
 include Makefile.common
 
+subproject elf-ran: elf-ran
 subproject std: std
 subproject rasm: rasm
 subproject rld: rld
@@ -13,6 +14,7 @@ subproject metaverse: metaverse
 .PHONY: all install test clean
 
 all:
+    $(RMAKE) elf-ran
     $(RMAKE) std
     $(RMAKE) rasm
     $(RMAKE) rld
@@ -22,6 +24,7 @@ all:
 
 install:
     $(RMAKE) std install
+    $(RMAKE) elf-ran install
     $(RMAKE) rasm install
     $(RMAKE) rld install
     $(RMAKE) rmake install
@@ -36,6 +39,7 @@ clean:
     $(RMAKE) std clean
     $(RMAKE) rasm clean
     $(RMAKE) rld clean
+    $(RMAKE) elf-ran clean
     $(RMAKE) texted clean
     $(RMAKE) rmake clean
     $(RMAKE) ranlang clean

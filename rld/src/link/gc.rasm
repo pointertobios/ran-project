@@ -1,0 +1,714 @@
+    .section code
+// rld 未使用符号剔除：根标记、重定位传播、块收集与段压紧
+    .include "../defs.rasmh"
+    .include "std/mem/allocate.rasmh"
+    .include "std/mem/copy.rasmh"
+
+    .extern find_global_sym, in_sec_count, isec_ptr, nb_alloc, nb_init, pat_match, sym_ptr, ndie
+    .u8 0x90
+gc_mark_sym: // rdi=全局符号索引
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    call sym_ptr
+    mov rbx, rax
+    test qword [rbx + RS_KEEP], 1
+    jne gms_done
+    or qword [rbx + RS_KEEP], 1
+    mov rdi, R_GCQ
+    mov rsi, 8
+    call nb_alloc
+    mov [rax], r12
+    cmp qword [rbx + RS_SIZE], 0
+    jne gms_done
+    mov r13, [R_SYMS + NB_BASE]
+    mov r14, [R_SYMS + NB_END]
+    xor r15, r15
+    .u8 0x90
+gms_alias_loop:
+    cmp r13, r14
+    jae gms_done
+    mov rax, [rbx + RS_ISEC]
+    cmp [r13 + RS_ISEC], rax
+    jne gms_alias_next
+    cmp qword [r13 + RS_SIZE], 0
+    jbe gms_alias_next
+    mov rax, [rbx + RS_VALUE]
+    cmp [r13 + RS_VALUE], rax
+    jne gms_alias_next
+    mov rdi, r15
+    call gc_mark_sym
+    jmp gms_done
+    .u8 0x90
+gms_alias_next:
+    add r15, 1
+    add r13, RS_ENTRY_SIZE
+    jmp gms_alias_loop
+    .u8 0x90
+gms_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+    .u8 0x90
+gc_chunk_add: // rdi=old, rsi=size, rdx=new
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov rdi, R_CHUNKS
+    mov rsi, GC_ENTRY_SIZE
+    call nb_alloc
+    mov [rax + GC_OLD], rbx
+    mov [rax + GC_OLDSIZE], r12
+    mov [rax + GC_NEW], r13
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .u8 0x90
+gc_map_off: // rdi=旧偏移 -> rax=新偏移或 0，rdx=1/0
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, [R_CHUNKS + NB_BASE]
+    mov r14, [R_CHUNKS + NB_END]
+    sub r14, r13
+    mov rcx, GC_ENTRY_SIZE
+    mov rax, r14
+    xor edx, edx
+    div rcx
+    mov r15, rax
+    xor rbx, rbx
+    mov rbp, r15
+    .u8 0x90
+gmo_loop:
+    cmp rbx, rbp
+    jae gmo_none
+    mov rax, rbx
+    add rax, rbp
+    shr rax, 1
+    mov r14, rax
+    mov rcx, GC_ENTRY_SIZE
+    imul r14, rcx
+    add r14, r13
+    cmp r12, [r14 + GC_OLD]
+    jb gmo_hi
+    mov rax, [r14 + GC_OLD]
+    add rax, [r14 + GC_OLDSIZE]
+    cmp r12, rax
+    ja gmo_lo
+    mov rax, r12
+    sub rax, [r14 + GC_OLD]
+    add rax, [r14 + GC_NEW]
+    mov rdx, 1
+    jmp gmo_done
+    .u8 0x90
+gmo_lo:
+    mov rbx, r14
+    mov rax, rbx
+    sub rax, r13
+    mov rcx, GC_ENTRY_SIZE
+    xor edx, edx
+    div rcx
+    add rax, 1
+    mov rbx, rax
+    jmp gmo_loop
+    .u8 0x90
+gmo_hi:
+    mov rax, r14
+    sub rax, r13
+    mov rcx, GC_ENTRY_SIZE
+    xor edx, edx
+    div rcx
+    mov rbp, rax
+    jmp gmo_loop
+    .u8 0x90
+gmo_none:
+    xor eax, eax
+    xor edx, edx
+    .u8 0x90
+gmo_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+    .u8 0x90
+gc_sort_syms: // 对 R_SORT 中的符号索引按 RS_VALUE 升序选择排序
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, [R_SORT + NB_BASE]
+    mov r13, [R_SORT + NB_END]
+    mov rax, r13
+    sub rax, r12
+    shr rax, 3
+    mov r15, rax
+    cmp r15, 1
+    jbe gss_done
+    xor r14, r14
+    .u8 0x90
+gss_outer:
+    mov rax, r15
+    sub rax, 1
+    cmp r14, rax
+    jae gss_done
+    mov rbx, r14
+    mov rbp, r14
+    .u8 0x90
+gss_inner:
+    add rbp, 1
+    cmp rbp, r15
+    jae gss_swap_chk
+    mov rax, r12
+    mov rcx, rbp
+    shl rcx, 3
+    add rax, rcx
+    mov rdi, [rax]
+    call sym_ptr
+    mov rcx, [rax + RS_VALUE]
+    mov rdx, r12
+    mov rax, rbx
+    shl rax, 3
+    add rdx, rax
+    mov rdi, [rdx]
+    push rcx
+    call sym_ptr
+    pop rcx
+    cmp rcx, [rax + RS_VALUE]
+    jae gss_inner
+    mov rbx, rbp
+    jmp gss_inner
+    .u8 0x90
+gss_swap_chk:
+    cmp rbx, r14
+    je gss_next
+    mov rax, r12
+    mov rcx, r14
+    shl rcx, 3
+    add rax, rcx
+    mov rdx, r12
+    mov rcx, rbx
+    shl rcx, 3
+    add rdx, rcx
+    mov r8, [rax]
+    mov r9, [rdx]
+    mov [rax], r9
+    mov [rdx], r8
+    .u8 0x90
+gss_next:
+    add r14, 1
+    jmp gss_outer
+    .u8 0x90
+gss_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+    .u8 0x90
+gc_compact_section: // rdi=输入段编号（从 1 开始）
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov [R_TMP12], rdi
+    call isec_ptr
+    mov [R_TMP13], rax
+    mov rcx, [rax + RI_OUT]
+    test rcx, rcx
+    jg gc_cs_active
+    // 被丢弃：标记其重定位为丢弃
+    mov r12, [R_RELOCS + NB_BASE]
+    mov r13, [R_RELOCS + NB_END]
+    .u8 0x90
+gc_cs_disc_rel:
+    cmp r12, r13
+    jae gc_cs_disc_done
+    mov rax, [R_TMP12]
+    cmp [r12 + RR_ISEC], rax
+    jne gc_cs_disc_next
+    or qword [r12 + RR_FLAGS], 1
+    .u8 0x90
+gc_cs_disc_next:
+    add r12, RR_ENTRY_SIZE
+    jmp gc_cs_disc_rel
+    .u8 0x90
+gc_cs_disc_done:
+    mov rax, [R_TMP13]
+    mov qword [rax + RI_SIZE], 0
+    jmp gc_cs_done
+    .u8 0x90
+gc_cs_active:
+    // 收集该段 size>0 的符号索引
+    mov rdi, R_SORT
+    call nb_init
+    mov r12, [R_SYMS + NB_BASE]
+    mov r13, [R_SYMS + NB_END]
+    xor r14, r14
+    .u8 0x90
+gc_cs_collect:
+    cmp r12, r13
+    jae gc_cs_sorted
+    mov rax, [R_TMP12]
+    cmp [r12 + RS_ISEC], rax
+    jne gc_cs_col_next
+    cmp qword [r12 + RS_SIZE], 0
+    jbe gc_cs_col_next
+    mov rdi, R_SORT
+    mov rsi, 8
+    call nb_alloc
+    mov [rax], r14
+    .u8 0x90
+gc_cs_col_next:
+    add r14, 1
+    add r12, RS_ENTRY_SIZE
+    jmp gc_cs_collect
+    .u8 0x90
+gc_cs_sorted:
+    call gc_sort_syms
+    mov rdi, R_CHUNKS
+    call nb_init
+    mov qword [R_TMP4], 0
+    mov qword [R_TMP5], 0
+    mov r12, [R_SORT + NB_BASE]
+    mov r13, [R_SORT + NB_END]
+    .u8 0x90
+gc_cs_chunk_loop:
+    cmp r12, r13
+    jae gc_cs_tail
+    mov rdi, [r12]
+    call sym_ptr
+    mov r14, rax
+    mov rbx, [r14 + RS_VALUE]
+    mov r15, [r14 + RS_SIZE]
+    mov rbp, rbx
+    add rbp, r15
+    jc ndie
+    cmp rbx, [R_TMP4]
+    jb ndie
+    mov rax, [R_TMP13]
+    cmp rbp, [rax + RI_ORIGSIZE]
+    ja ndie
+    cmp rbx, [R_TMP4]
+    je gc_cs_no_gap
+    mov rdi, [R_TMP4]
+    mov rsi, rbx
+    sub rsi, rdi
+    mov rdx, [R_TMP5]
+    call gc_chunk_add
+    mov rax, rbx
+    sub rax, [R_TMP4]
+    add [R_TMP5], rax
+    .u8 0x90
+gc_cs_no_gap:
+    test qword [r14 + RS_KEEP], 1
+    je gc_cs_dropped
+    mov rdi, rbx
+    mov rsi, r15
+    mov rdx, [R_TMP5]
+    call gc_chunk_add
+    add [R_TMP5], r15
+    .u8 0x90
+gc_cs_dropped:
+    mov [R_TMP4], rbp
+    add r12, 8
+    jmp gc_cs_chunk_loop
+    .u8 0x90
+gc_cs_tail:
+    mov rax, [R_TMP13]
+    mov rcx, [rax + RI_ORIGSIZE]
+    cmp [R_TMP4], rcx
+    jae gc_cs_build
+    mov rdi, [R_TMP4]
+    mov rsi, rcx
+    sub rsi, rdi
+    mov rdx, [R_TMP5]
+    call gc_chunk_add
+    mov rax, [R_TMP13]
+    mov rcx, [rax + RI_ORIGSIZE]
+    sub rcx, [R_TMP4]
+    add [R_TMP5], rcx
+    .u8 0x90
+gc_cs_build:
+    mov rax, [R_TMP13]
+    cmp qword [rax + RI_TYPE], 1
+    jne gc_cs_nobits
+    mov rdi, [R_TMP5]
+    test rdi, rdi
+    je gc_cs_pro_empty
+    call std.mem.allocate
+    test rax, rax
+    je ndie
+    mov [R_TMP6], rax
+    mov r12, [R_CHUNKS + NB_BASE]
+    mov r13, [R_CHUNKS + NB_END]
+    .u8 0x90
+gc_cs_copy_loop:
+    cmp r12, r13
+    jae gc_cs_copy_done
+    mov rdi, [R_TMP6]
+    add rdi, [r12 + GC_NEW]
+    mov rsi, [R_TMP13]
+    mov rsi, [rsi + RI_ORIGDATA]
+    add rsi, [r12 + GC_OLD]
+    mov rdx, [r12 + GC_OLDSIZE]
+    call std.mem.copy
+    add r12, GC_ENTRY_SIZE
+    jmp gc_cs_copy_loop
+    .u8 0x90
+gc_cs_copy_done:
+    mov rax, [R_TMP13]
+    mov rcx, [R_TMP6]
+    mov [rax + RI_DATA], rcx
+    mov rcx, [R_TMP5]
+    mov [rax + RI_SIZE], rcx
+    jmp gc_cs_update_syms
+    .u8 0x90
+gc_cs_pro_empty:
+    mov rax, [R_TMP13]
+    mov qword [rax + RI_DATA], 0
+    mov qword [rax + RI_SIZE], 0
+    jmp gc_cs_update_syms
+    .u8 0x90
+gc_cs_nobits:
+    mov rax, [R_TMP13]
+    mov qword [rax + RI_DATA], 0
+    mov rcx, [R_TMP5]
+    mov [rax + RI_SIZE], rcx
+    .u8 0x90
+gc_cs_update_syms:
+    mov r12, [R_SYMS + NB_BASE]
+    mov r13, [R_SYMS + NB_END]
+    xor r14, r14
+    .u8 0x90
+gc_cs_sym_loop:
+    cmp r12, r13
+    jae gc_cs_sym_done
+    mov rax, [R_TMP12]
+    cmp [r12 + RS_ISEC], rax
+    jne gc_cs_sym_next
+    mov rdi, [r12 + RS_VALUE]
+    call gc_map_off
+    test rdx, rdx
+    je gc_cs_sym_dropped
+    mov [r12 + RS_VALUE], rax
+    jmp gc_cs_sym_next
+    .u8 0x90
+gc_cs_sym_dropped:
+    mov qword [r12 + RS_VALUE], 0
+    .u8 0x90
+gc_cs_sym_next:
+    add r12, RS_ENTRY_SIZE
+    jmp gc_cs_sym_loop
+    .u8 0x90
+gc_cs_sym_done:
+    mov r12, [R_RELOCS + NB_BASE]
+    mov r13, [R_RELOCS + NB_END]
+    .u8 0x90
+gc_cs_rel_loop:
+    cmp r12, r13
+    jae gc_cs_done
+    mov rax, [R_TMP12]
+    cmp [r12 + RR_ISEC], rax
+    jne gc_cs_rel_next
+    mov rdi, [r12 + RR_OFF]
+    call gc_map_off
+    test rdx, rdx
+    je gc_cs_rel_drop
+    mov [r12 + RR_OFF], rax
+    jmp gc_cs_rel_next
+    .u8 0x90
+gc_cs_rel_drop:
+    or qword [r12 + RR_FLAGS], 1
+    .u8 0x90
+gc_cs_rel_next:
+    add r12, RR_ENTRY_SIZE
+    jmp gc_cs_rel_loop
+    .u8 0x90
+gc_cs_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+
+    .u8 0x90
+    .export gc_run
+gc_run: // 根标记、传播与各输入段压紧
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rdi, R_GCQ
+    call nb_init
+    mov qword [R_GC_HEAD], 0
+    // keep 模式根
+    mov r12, [R_KEEPS + NB_BASE]
+    mov r13, [R_KEEPS + NB_END]
+    .u8 0x90
+gc_keep_loop:
+    cmp r12, r13
+    jae gc_keep_done
+    mov qword [R_TMP0], 0
+    mov r14, [R_SYMS + NB_BASE]
+    mov r15, [R_SYMS + NB_END]
+    xor rbx, rbx
+    .u8 0x90
+gc_keep_sym_loop:
+    cmp r14, r15
+    jae gc_keep_pat_done
+    cmp qword [r14 + RS_ISEC], 0
+    je gc_keep_sym_next
+    mov rdi, [r12 + RP_PTR]
+    mov rsi, [r12 + RP_LEN]
+    mov rdx, [r14 + RS_NAME_PTR]
+    mov rcx, [r14 + RS_NAME_LEN]
+    call pat_match
+    test rax, rax
+    je gc_keep_sym_next
+    add qword [R_TMP0], 1
+    mov rdi, [r14 + RS_ISEC]
+    call isec_ptr
+    mov rcx, [rax + RI_OUT]
+    test rcx, rcx
+    jle gc_keep_sym_next
+    mov rdi, rbx
+    call gc_mark_sym
+    .u8 0x90
+gc_keep_sym_next:
+    add rbx, 1
+    add r14, RS_ENTRY_SIZE
+    jmp gc_keep_sym_loop
+    .u8 0x90
+gc_keep_pat_done:
+    cmp qword [R_TMP0], 0
+    je ndie
+    add r12, RP_ENTRY_SIZE
+    jmp gc_keep_loop
+    .u8 0x90
+gc_keep_done:
+    // entry 符号
+    cmp qword [R_ENTRY_SET], 0
+    je gc_entry_done
+    mov rdi, [R_ENTRY_NAME]
+    mov rsi, [R_ENTRY_LEN]
+    call find_global_sym
+    test rax, rax
+    js ndie
+    mov [R_ENTRY_SYM], rax
+    cmp qword [R_MODE], 1
+    jne gc_entry_done
+    mov rdi, rax
+    call gc_mark_sym
+    .u8 0x90
+gc_entry_done:
+    // 未被符号区间覆盖的重定位成为根
+    mov r12, [R_RELOCS + NB_BASE]
+    mov r13, [R_RELOCS + NB_END]
+    .u8 0x90
+gc_gap_loop:
+    cmp r12, r13
+    jae gc_gap_done
+    mov rax, [r12 + RR_ISEC]
+    test rax, rax
+    je gc_gap_next
+    mov [R_TMP1], rax
+    mov rdi, rax
+    call isec_ptr
+    mov rcx, [rax + RI_OUT]
+    test rcx, rcx
+    jle gc_gap_next
+    mov qword [R_TMP2], 0
+    mov r14, [R_SYMS + NB_BASE]
+    mov r15, [R_SYMS + NB_END]
+    xor rbx, rbx
+    .u8 0x90
+gc_cov_loop:
+    cmp r14, r15
+    jae gc_cov_done
+    mov rax, [R_TMP1]
+    cmp [r14 + RS_ISEC], rax
+    jne gc_cov_next
+    mov rcx, [r14 + RS_SIZE]
+    test rcx, rcx
+    je gc_cov_next
+    mov rax, [r12 + RR_OFF]
+    mov rdx, [r14 + RS_VALUE]
+    cmp rax, rdx
+    jb gc_cov_next
+    add rdx, rcx
+    cmp rax, rdx
+    jae gc_cov_next
+    mov qword [R_TMP2], 1
+    jmp gc_cov_done
+    .u8 0x90
+gc_cov_next:
+    add rbx, 1
+    add r14, RS_ENTRY_SIZE
+    jmp gc_cov_loop
+    .u8 0x90
+gc_cov_done:
+    cmp qword [R_TMP2], 0
+    jne gc_gap_next
+    mov rdi, [r12 + RR_SYM]
+    call sym_ptr
+    cmp qword [rax + RS_ISEC], 0
+    je gc_gap_next
+    mov rdi, [r12 + RR_SYM]
+    call gc_mark_sym
+    .u8 0x90
+gc_gap_next:
+    add r12, RR_ENTRY_SIZE
+    jmp gc_gap_loop
+    .u8 0x90
+gc_gap_done:
+    // BFS 传播
+    .u8 0x90
+gc_bfs_loop:
+    mov rax, [R_GC_HEAD]
+    mov rcx, [R_GCQ + NB_END]
+    sub rcx, [R_GCQ + NB_BASE]
+    cmp rax, rcx
+    jae gc_bfs_done
+    mov rdx, [R_GCQ + NB_BASE]
+    add rdx, rax
+    mov rdi, [rdx]
+    add rax, 8
+    mov [R_GC_HEAD], rax
+    call sym_ptr
+    mov rbx, rax
+    mov rax, [rbx + RS_ISEC]
+    test rax, rax
+    je gc_bfs_loop
+    mov [R_TMP1], rax
+    mov rdi, rax
+    call isec_ptr
+    mov rbp, rax
+    mov rcx, [rbp + RI_OUT]
+    test rcx, rcx
+    jle gc_bfs_loop
+    mov r14, [rbx + RS_VALUE]
+    mov r15, [rbx + RS_SIZE]
+    test r15, r15
+    je gc_bfs_loop
+    mov r12, r14
+    add r12, r15
+    jc ndie
+    mov r13, [R_RELOCS + NB_BASE]
+    mov rbx, [R_RELOCS + NB_END]
+    .u8 0x90
+gc_bfs_rel_loop:
+    cmp r13, rbx
+    jae gc_bfs_rel_done
+    mov rax, [R_TMP1]
+    cmp [r13 + RR_ISEC], rax
+    jne gc_bfs_rel_next
+    mov rax, [r13 + RR_OFF]
+    cmp rax, r14
+    jb gc_bfs_rel_next
+    cmp rax, r12
+    jae gc_bfs_rel_next
+    mov rdi, [r13 + RR_SYM]
+    call sym_ptr
+    cmp qword [rax + RS_ISEC], 0
+    je gc_bfs_rel_next
+    mov rdi, [r13 + RR_SYM]
+    call gc_mark_sym
+    .u8 0x90
+gc_bfs_rel_next:
+    add r13, RR_ENTRY_SIZE
+    jmp gc_bfs_rel_loop
+    .u8 0x90
+gc_bfs_rel_done:
+    mov qword [R_TMP2], 0
+    cmp qword [rbp + RI_TYPE], 1
+    jne gc_bfs_term_done
+    mov rdx, [rbp + RI_ORIGDATA]
+    test rdx, rdx
+    je gc_bfs_term_done
+    cmp r12, r14
+    jbe gc_bfs_term_done
+    mov rax, r12
+    sub rax, 1
+    add rax, rdx
+    movzx ecx, byte [rax]
+    cmp cl, 0xc3
+    jne gc_bfs_term_done
+    mov qword [R_TMP2], 1
+    jmp gc_bfs_term_done
+gc_bfs_term_done:
+    cmp qword [R_TMP2], 0
+    jne gc_bfs_loop
+    mov r13, [R_SYMS + NB_BASE]
+    mov rbx, [R_SYMS + NB_END]
+    xor r15, r15
+    .u8 0x90
+gc_bfs_next_loop:
+    cmp r13, rbx
+    jae gc_bfs_loop
+    mov rax, [R_TMP1]
+    cmp [r13 + RS_ISEC], rax
+    jne gc_bfs_next_next
+    cmp qword [r13 + RS_SIZE], 0
+    jbe gc_bfs_next_next
+    cmp [r13 + RS_VALUE], r12
+    jne gc_bfs_next_next
+    mov rdi, r15
+    call gc_mark_sym
+    .u8 0x90
+gc_bfs_next_next:
+    add r15, 1
+    add r13, RS_ENTRY_SIZE
+    jmp gc_bfs_next_loop
+    .u8 0x90
+gc_bfs_done:
+    call in_sec_count
+    mov r14, rax
+    mov r15, 1
+    .u8 0x90
+gc_comp_loop:
+    cmp r15, r14
+    ja gc_comp_done
+    mov rdi, r15
+    call gc_compact_section
+    add r15, 1
+    jmp gc_comp_loop
+    .u8 0x90
+gc_comp_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret

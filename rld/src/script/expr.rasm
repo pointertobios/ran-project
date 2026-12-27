@@ -1,0 +1,450 @@
+    .section code
+// rld 链接脚本表达式与词法辅助：空白/词法扫描、常量查找与 64 位表达式求值
+    .include "../defs.rasmh"
+    .include "std/mem/compare.rasmh"
+
+    .extern name_eq, ndie
+    .u8 0x90
+    .export skip_ws_r
+skip_ws_r: // rdi=ptr, rsi=end -> rax=跳过空白后的指针
+    mov rax, rdi
+    .u8 0x90
+swr_loop:
+    cmp rax, rsi
+    jae swr_done
+    movzx rcx, byte [rax]
+    cmp cl, 0x20
+    je swr_adv
+    cmp cl, 0x09
+    je swr_adv
+    cmp cl, 0x0d
+    je swr_adv
+    jmp swr_done
+    .u8 0x90
+swr_adv:
+    add rax, 1
+    jmp swr_loop
+    .u8 0x90
+swr_done:
+    ret
+
+    .u8 0x90
+    .export next_word_r
+next_word_r: // rdi=ptr, rsi=end -> rax=词指针, rdx=长度, rcx=新位置
+    push rbx
+    mov rbx, rdi
+    call skip_ws_r
+    cmp rax, rsi
+    jae nwr_none
+    mov rbx, rax
+    mov r8, rax
+    .u8 0x90
+nwr_scan:
+    cmp rax, rsi
+    jae nwr_end
+    movzx r9, byte [rax]
+    cmp r9b, 0x20
+    je nwr_end
+    cmp r9b, 0x09
+    je nwr_end
+    cmp r9b, 0x0d
+    je nwr_end
+    add rax, 1
+    jmp nwr_scan
+    .u8 0x90
+nwr_end:
+    mov rdx, rax
+    sub rdx, r8
+    mov rcx, rax
+    mov rax, r8
+    pop rbx
+    ret
+    .u8 0x90
+nwr_none:
+    xor eax, eax
+    xor edx, edx
+    mov rcx, rsi
+    pop rbx
+    ret
+
+    .u8 0x90
+find_const: // rdi=名称, rsi=长度 -> rax=值；未找到 ndie
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, [R_CONSTS + NB_BASE]
+    mov r15, [R_CONSTS + NB_END]
+    .u8 0x90
+fc_loop:
+    cmp r14, r15
+    jae fc_none
+    mov rdi, [r14 + RC_PTR]
+    mov rsi, [r14 + RC_LEN]
+    mov rdx, r12
+    mov rcx, r13
+    call name_eq
+    test rax, rax
+    jne fc_found
+    add r14, RC_ENTRY_SIZE
+    jmp fc_loop
+    .u8 0x90
+fc_found:
+    mov rax, [r14 + RC_VALUE]
+    jmp fc_done
+    .u8 0x90
+fc_none:
+    jmp ndie
+    .u8 0x90
+fc_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+    .u8 0x90
+sev_skip:
+    mov rdi, [R_EV_PTR]
+    mov rsi, [R_EV_END]
+    call skip_ws_r
+    mov [R_EV_PTR], rax
+    ret
+
+    .u8 0x90
+sev_expr: // 加减表达式 -> rax
+    push rbx
+    push r12
+    push r13
+    call sev_term
+    mov r12, rax
+    .u8 0x90
+sevx_loop:
+    call sev_skip
+    mov rbx, [R_EV_PTR]
+    cmp rbx, [R_EV_END]
+    jae sevx_done
+    movzx r13d, byte [rbx]
+    cmp r13b, 0x2b
+    je sevx_plus
+    cmp r13b, 0x2d
+    je sevx_minus
+    jmp sevx_done
+    .u8 0x90
+sevx_plus:
+    add rbx, 1
+    mov [R_EV_PTR], rbx
+    call sev_term
+    add r12, rax
+    jmp sevx_loop
+    .u8 0x90
+sevx_minus:
+    add rbx, 1
+    mov [R_EV_PTR], rbx
+    call sev_term
+    sub r12, rax
+    jmp sevx_loop
+    .u8 0x90
+sevx_done:
+    mov rax, r12
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .u8 0x90
+sev_term: // 乘除表达式 -> rax
+    push rbx
+    push r12
+    push r13
+    push r14
+    call sev_factor
+    mov r12, rax
+    .u8 0x90
+sevt_loop:
+    call sev_skip
+    mov rbx, [R_EV_PTR]
+    cmp rbx, [R_EV_END]
+    jae sevt_done
+    movzx r13d, byte [rbx]
+    cmp r13b, 0x2a
+    je sevt_mul
+    cmp r13b, 0x2f
+    je sevt_div
+    jmp sevt_done
+    .u8 0x90
+sevt_mul:
+    add rbx, 1
+    mov [R_EV_PTR], rbx
+    call sev_factor
+    mov rcx, rax
+    mov rax, r12
+    mul rcx
+    mov r12, rax
+    jmp sevt_loop
+    .u8 0x90
+sevt_div:
+    add rbx, 1
+    mov [R_EV_PTR], rbx
+    call sev_factor
+    test rax, rax
+    je ndie
+    mov rcx, rax
+    mov rax, r12
+    xor edx, edx
+    div rcx
+    mov r12, rax
+    jmp sevt_loop
+    .u8 0x90
+sevt_done:
+    mov rax, r12
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .u8 0x90
+sev_factor: // 因子 -> rax
+    push rbx
+    push rbp
+    push r12
+    push r13
+    call sev_skip
+    mov rbx, [R_EV_PTR]
+    cmp rbx, [R_EV_END]
+    jae ndie
+    movzx eax, byte [rbx]
+    cmp al, 0x2b
+    je sevf_plus
+    cmp al, 0x2d
+    je sevf_minus
+    cmp al, 0x28
+    je sevf_paren
+    cmp al, 0x30
+    jb sevf_ident
+    cmp al, 0x39
+    ja sevf_ident
+    jmp sevf_num
+    .u8 0x90
+sevf_plus:
+    add rbx, 1
+    mov [R_EV_PTR], rbx
+    call sev_factor
+    jmp sevf_done
+    .u8 0x90
+sevf_minus:
+    add rbx, 1
+    mov [R_EV_PTR], rbx
+    call sev_factor
+    neg rax
+    jmp sevf_done
+    .u8 0x90
+sevf_paren:
+    add rbx, 1
+    mov [R_EV_PTR], rbx
+    call sev_expr
+    mov r12, rax
+    call sev_skip
+    mov rbx, [R_EV_PTR]
+    cmp rbx, [R_EV_END]
+    jae ndie
+    cmp byte [rbx], 0x29
+    jne ndie
+    add rbx, 1
+    mov [R_EV_PTR], rbx
+    mov rax, r12
+    jmp sevf_done
+    .u8 0x90
+sevf_num:
+    xor r12d, r12d
+    movzx eax, byte [rbx]
+    cmp al, 0x30
+    jne sevf_dec
+    lea rcx, [rbx + 1]
+    cmp rcx, [R_EV_END]
+    jae sevf_dec
+    movzx edx, byte [rcx]
+    cmp dl, 0x78
+    je sevf_hex
+    cmp dl, 0x58
+    je sevf_hex
+    .u8 0x90
+sevfd_short:
+    .u8 0x90
+sevf_dec:
+    mov rax, rbx
+    .u8 0x90
+sevf_dec_loop:
+    cmp rax, [R_EV_END]
+    jae sevf_dec_done
+    movzx rcx, byte [rax]
+    cmp cl, 0x30
+    jb sevf_dec_done
+    cmp cl, 0x39
+    ja sevf_dec_done
+    sub rcx, 0x30
+    mov r13, rcx
+    mov rcx, 10
+    imul r12, rcx
+    add r12, r13
+    add rax, 1
+    jmp sevf_dec_loop
+    .u8 0x90
+sevf_dec_done:
+    mov [R_EV_PTR], rax
+    mov rax, r12
+    jmp sevf_done
+    .u8 0x90
+sevf_hex:
+    add rbx, 2
+    xor r12d, r12d
+    .u8 0x90
+sevf_hex_loop:
+    cmp rbx, [R_EV_END]
+    jae sevf_hex_done
+    movzx rcx, byte [rbx]
+    cmp cl, 0x30
+    jb ndie
+    cmp cl, 0x39
+    jbe sevf_hex_d
+    cmp cl, 0x41
+    jb ndie
+    cmp cl, 0x46
+    jbe sevf_hex_u
+    cmp cl, 0x61
+    jb ndie
+    cmp cl, 0x66
+    ja ndie
+    sub rcx, 0x57
+    jmp sevf_hex_add
+    .u8 0x90
+sevf_hex_u:
+    sub rcx, 0x37
+    jmp sevf_hex_add
+    .u8 0x90
+sevf_hex_d:
+    sub rcx, 0x30
+    .u8 0x90
+sevf_hex_add:
+    shl r12, 4
+    add r12, rcx
+    add rbx, 1
+    jmp sevf_hex_loop
+    .u8 0x90
+sevf_hex_done:
+    mov rax, rbx
+    mov [R_EV_PTR], rbx
+    mov rax, r12
+    jmp sevf_done
+    .u8 0x90
+sevf_ident:
+    mov r12, rbx
+    add rbx, 1
+    .u8 0x90
+sevf_id_loop:
+    cmp rbx, [R_EV_END]
+    jae sevf_id_done
+    movzx rcx, byte [rbx]
+    cmp cl, 0x30
+    jb sevf_id_chk
+    cmp cl, 0x39
+    jbe sevf_id_adv
+    .u8 0x90
+sevf_id_chk:
+    cmp cl, 0x41
+    jb sevf_id_low
+    cmp cl, 0x5a
+    jbe sevf_id_adv
+    .u8 0x90
+sevf_id_low:
+    cmp cl, 0x61
+    jb sevf_id_us
+    cmp cl, 0x7a
+    jbe sevf_id_adv
+    .u8 0x90
+sevf_id_us:
+    cmp cl, 0x5f
+    je sevf_id_adv
+    cmp cl, 0x2e
+    jne sevf_id_done
+    .u8 0x90
+sevf_id_adv:
+    add rbx, 1
+    jmp sevf_id_loop
+    .u8 0x90
+sevf_id_done:
+    mov [R_EV_PTR], rbx
+    mov rdi, r12
+    mov rsi, rbx
+    sub rsi, r12
+    mov [R_TMP0], rsi
+    cmp qword [R_EV_VARS], 0
+    je sevf_id_const
+    lea rdx, [rel str_memoff]
+    mov rcx, 10
+    mov rdi, r12
+    mov rsi, [R_TMP0]
+    call name_eq
+    test rax, rax
+    jne sevf_var_mem
+    lea rdx, [rel str_fileoff]
+    mov rcx, 11
+    mov rdi, r12
+    mov rsi, [R_TMP0]
+    call name_eq
+    test rax, rax
+    jne sevf_var_file
+    .u8 0x90
+sevf_id_const:
+    mov rdi, r12
+    mov rsi, [R_TMP0]
+    call find_const
+    jmp sevf_done
+    .u8 0x90
+sevf_var_mem:
+    mov rax, [R_EV_MEM]
+    jmp sevf_done
+    .u8 0x90
+sevf_var_file:
+    mov rax, [R_EV_FILE]
+    .u8 0x90
+sevf_done:
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+    .section rodata
+    .u8 0x90
+str_memoff:
+    .str "mem_offset"
+    .u8 0x90
+str_fileoff:
+    .str "file_offset"
+
+    .section code
+    .u8 0x90
+    .export sev_eval_range
+sev_eval_range: // rdi=ptr, rsi=end, rdx=mem, rcx=file, r8=vars -> rax
+    mov [R_EV_PTR], rdi
+    mov [R_EV_END], rsi
+    mov [R_EV_MEM], rdx
+    mov [R_EV_FILE], rcx
+    mov [R_EV_VARS], r8
+    call sev_skip
+    call sev_expr
+    mov [R_TMP1], rax
+    call sev_skip
+    mov rcx, [R_EV_PTR]
+    cmp rcx, [R_EV_END]
+    jne ndie
+    mov rax, [R_TMP1]
+    ret

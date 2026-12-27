@@ -1,0 +1,1706 @@
+    .section code
+// rasm 目标生成：ELF64 ET_REL 段表、符号表、重定位节与节头写出
+    .include "../defs.rasmh"
+    .include "std/mem/compare.rasmh"
+    .include "std/mem/copy.rasmh"
+    .include "std/mem/allocate.rasmh"
+    .include "std/mem/fill.rasmh"
+    .include "elf/elf.rasmh"
+
+    .extern die, lex_init, tok_advance, expr_mul_pair, expr_div_pair, dyn_init, dyn_reserve, sec_flush, validate_patch
+    .extern sx_expr_parse, scalar_to_s64
+
+
+// ==== ELF64 ET_REL 目标生成 ====
+elf_buf_alloc: // rdi=描述符, rsi=字节数 -> rax=起始指针并推进 end
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    call dyn_reserve
+    mov rcx, r12
+    add rcx, rax
+    mov [rbx + BUF_END], rcx
+    pop r12
+    pop rbx
+    ret
+
+elf_buf_zero: // rdi=描述符, rsi=字节数 -> rax=起始指针
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    test r12, r12
+    je ebz_empty
+    mov rdi, rbx
+    mov rsi, r12
+    call elf_buf_alloc
+    mov rdi, rax
+    mov [ELF_TMP15], rax
+    mov rsi, r12
+    xor edx, edx
+    call std.mem.fill
+    mov rax, [ELF_TMP15]
+    pop r12
+    pop rbx
+    ret
+ebz_empty:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+
+elf_buf_append: // rdi=描述符, rsi=源指针, rdx=长度
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    test r13, r13
+    je eba_done
+    mov rdi, rbx
+    mov rsi, r13
+    call elf_buf_alloc
+    mov rdi, rax
+    mov rsi, r12
+    mov rdx, r13
+    call std.mem.copy
+eba_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+elf_buf_align: // rdi=描述符, rsi=对齐（正 2 的幂）
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    test r12, r12
+    je ebal_done
+    mov rax, [rbx + BUF_END]
+    sub rax, [rbx + BUF_BASE]
+    xor rdx, rdx
+    div r12
+    test rdx, rdx
+    je ebal_done
+    mov r13, r12
+    sub r13, rdx
+    mov rdi, rbx
+    mov rsi, r13
+    call elf_buf_zero
+ebal_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+elf_append_str: // rdi=描述符, rsi=字符串指针, rdx=长度 -> rax=追加前偏移（含 NUL 结尾）
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, [rbx + BUF_END]
+    sub r14, [rbx + BUF_BASE]
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call elf_buf_append
+    mov rdi, rbx
+    mov rsi, 1
+    call elf_buf_zero
+    mov rax, r14
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+elf_sec_entry_ptr: // rdi=段索引（从 1 开始） -> rax=段表项指针
+    mov rax, rdi
+    dec rax
+    shl rax, 6
+    add rax, [SEC_DESC + BUF_BASE]
+    ret
+
+elf_map_ptr: // rdi=段索引 -> rax=映射项指针
+    mov rax, rdi
+    mov rcx, rax
+    shl rax, 5
+    shl rcx, 6
+    add rax, rcx
+    add rax, [SECMAP_DESC + BUF_BASE]
+    ret
+
+elf_find_defined: // rdi=名字, rsi=长度 -> rax=已定义符号项指针或 0
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, [SYM_DESC + BUF_BASE]
+    mov r15, [SYM_DESC + BUF_END]
+efd_loop:
+    cmp r14, r15
+    jae efd_none
+    movzx rbp, byte [r14]
+    cmp rbp, r13
+    jne efd_next
+    lea rdi, [r14 + 1]
+    mov rsi, r12
+    mov rdx, r13
+    call std.mem.compare
+    test rax, rax
+    je efd_found
+efd_next:
+    lea r14, [r14 + rbp + 0x12]
+    jmp efd_loop
+efd_found:
+    mov rax, r14
+    jmp efd_done
+efd_none:
+    xor eax, eax
+efd_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_find_export: // rdi=名字, rsi=长度 -> rax=EXPTAB 项指针或 0
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, [EXPTAB_DESC + BUF_BASE]
+    mov r15, [EXPTAB_DESC + BUF_END]
+efe_loop:
+    cmp r14, r15
+    jae efe_none
+    movzx rbp, byte [r14]
+    cmp rbp, r13
+    jne efe_next
+    lea rdi, [r14 + 2]
+    mov rsi, r12
+    mov rdx, r13
+    call std.mem.compare
+    test rax, rax
+    je efe_found
+efe_next:
+    lea r14, [r14 + rbp + 2]
+    jmp efe_loop
+efe_found:
+    mov rax, r14
+    jmp efe_done
+efe_none:
+    xor eax, eax
+efe_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_sym_is_global: // rdi=名字, rsi=长度 -> rax=1 表示全局导出定义
+    push rbx
+    push rbp
+    mov rbp, rdi
+    mov rbx, rsi
+    call elf_find_export
+    test rax, rax
+    je esg_no
+    movzx eax, byte [rax + 1]
+    test eax, 0x2
+    jne esg_no
+    mov eax, 1
+    pop rbp
+    pop rbx
+    ret
+esg_no:
+    xor eax, eax
+    pop rbp
+    pop rbx
+    ret
+
+elf_verify_exports: // 校验所有非 extern 的 .export 名称均有定义
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    mov r12, [EXPTAB_DESC + BUF_BASE]
+    mov r13, [EXPTAB_DESC + BUF_END]
+eve_loop:
+    cmp r12, r13
+    jae eve_done
+    movzx r14, byte [r12]
+    movzx eax, byte [r12 + 1]
+    test eax, 0x2
+    jne eve_next
+    lea rdi, [r12 + 2]
+    mov rsi, r14
+    call elf_find_defined
+    test rax, rax
+    je die
+eve_next:
+    lea r12, [r12 + r14 + 2]
+    jmp eve_loop
+eve_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_find_extern: // rdi=名字, rsi=长度 -> rax=EXTERN 项指针或 0
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, [EXTERN_DESC + BUF_BASE]
+    mov r15, [EXTERN_DESC + BUF_END]
+efx_loop:
+    cmp r14, r15
+    jae efx_none
+    cmp r13, [r14 + 8]
+    jne efx_next
+    mov rdi, [r14]
+    mov rsi, r12
+    mov rdx, r13
+    call std.mem.compare
+    test rax, rax
+    je efx_found
+efx_next:
+    add r14, 0x10
+    jmp efx_loop
+efx_found:
+    mov rax, r14
+    jmp efx_done
+efx_none:
+    xor eax, eax
+efx_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_add_extern: // rdi=名字, rsi=长度 -> rax=EXTERN 项指针
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13, rsi
+    call elf_find_extern
+    test rax, rax
+    jne eae_done
+    mov rdi, EXTERN_DESC
+    mov rsi, 0x10
+    call dyn_reserve
+    mov rbx, rax
+    lea rcx, [rbx + 0x10]
+    mov [EXTERN_DESC + BUF_END], rcx
+    mov [rbx], r12
+    mov [rbx + 8], r13
+    mov rax, rbx
+eae_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+elf_list_append: // rdi=描述符, rsi=8 字节值
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov rsi, 8
+    call elf_buf_alloc
+    mov [rax], r12
+    pop r12
+    pop rbx
+    ret
+
+elf_section_emitted: // rdi=段索引 -> rax=1 表示该段写入对象
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    call elf_sec_entry_ptr
+    mov r13, [rax + SE_END]
+    sub r13, [rax + SE_BASE]
+    test r13, r13
+    jne ese_yes
+    mov r14, [SYM_DESC + BUF_BASE]
+    mov r15, [SYM_DESC + BUF_END]
+ese_loop:
+    cmp r14, r15
+    jae ese_no
+    movzx rbp, byte [r14]
+    mov rax, rbp
+    add rax, 1
+    add rax, r14
+    mov rcx, [rax]
+    cmp rcx, r12
+    je ese_yes
+    lea r14, [r14 + rbp + 0x12]
+    jmp ese_loop
+ese_yes:
+    mov eax, 1
+    jmp ese_done
+ese_no:
+    xor eax, eax
+ese_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_init_map: // 建立段索引到 ELF 节索引的映射并统计输出节
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, [SEC_DESC + BUF_END]
+    sub r12, [SEC_DESC + BUF_BASE]
+    shr r12, 6
+    mov [E_NSEC], r12
+    mov rax, r12
+    inc rax
+    mov rcx, rax
+    shl rax, 5
+    shl rcx, 6
+    add rax, rcx
+    mov [ELF_TMP0], rax
+    mov rdi, rax
+    call std.mem.allocate
+    test rax, rax
+    je die
+    mov [SECMAP_DESC + BUF_BASE], rax
+    mov rcx, rax
+    add rcx, [ELF_TMP0]
+    mov [SECMAP_DESC + BUF_END], rcx
+    mov [SECMAP_DESC + BUF_CAP], rcx
+    mov rdi, rax
+    mov rsi, [ELF_TMP0]
+    xor edx, edx
+    call std.mem.fill
+    mov r13, 1
+    mov r14, 1
+eim_loop:
+    cmp r13, r12
+    ja eim_done
+    mov rdi, r13
+    call elf_section_emitted
+    test rax, rax
+    je eim_next
+    mov rdi, r13
+    call elf_map_ptr
+    mov [rax + MAP_SHNDX], r14
+    mov rdi, r13
+    call elf_sec_entry_ptr
+    mov rbx, [rax + SE_END]
+    sub rbx, [rax + SE_BASE]
+    mov rbp, [rax + SE_ALIGN]
+    test rbp, rbp
+    jne era_align_ok
+    mov ebp, 0x10
+    .u8 0x90
+era_align_ok:
+    mov rdi, r13
+    call elf_map_ptr
+    mov [rax + MAP_SIZE], rbx
+    mov [rax + MAP_ALIGN], rbp
+    inc r14
+eim_next:
+    inc r13
+    jmp eim_loop
+eim_done:
+    dec r14
+    mov [E_NDATA], r14
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_collect_symbols: // 按局部/全局收集全部已定义符号
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    mov rdi, DEFLOCAL_DESC
+    call dyn_init
+    mov rdi, DEFGLOBAL_DESC
+    call dyn_init
+    mov r12, [SYM_DESC + BUF_BASE]
+    mov r13, [SYM_DESC + BUF_END]
+ecs_loop:
+    cmp r12, r13
+    jae ecs_done
+    movzx r14, byte [r12]
+    lea rdi, [r12 + 1]
+    mov rsi, r14
+    call elf_sym_is_global
+    mov rdx, rax
+    mov rdi, DEFLOCAL_DESC
+    test rdx, rdx
+    je ecs_append
+    mov rdi, DEFGLOBAL_DESC
+ecs_append:
+    mov rsi, r12
+    call elf_list_append
+    lea r12, [r12 + r14 + 0x12]
+    jmp ecs_loop
+ecs_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_group_add: // rdi=kind, rsi=key, rdx=coef, rcx=offset, r8=sym_ptr -> rax=组项指针
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    mov rbx, r8
+    mov rbp, [GROUP_DESC + BUF_BASE]
+ega_loop:
+    cmp rbp, [GROUP_DESC + BUF_END]
+    jae ega_create
+    cmp r12, [rbp + 0x00]
+    jne ega_next
+    cmp r13, [rbp + 0x08]
+    jne ega_next
+    add [rbp + 0x10], r14
+    mov rax, r14
+    imul rax, r15
+    add [rbp + 0x18], rax
+    cmp qword [rbp + 0x20], 0
+    jne ega_ret
+    mov [rbp + 0x20], rbx
+    jmp ega_ret
+ega_next:
+    add rbp, 0x28
+    jmp ega_loop
+ega_create:
+    mov rdi, GROUP_DESC
+    mov rsi, 0x28
+    call dyn_reserve
+    mov rbp, rax
+    lea rcx, [rax + 0x28]
+    mov [GROUP_DESC + BUF_END], rcx
+    mov [rbp + 0x00], r12
+    mov [rbp + 0x08], r13
+    mov [rbp + 0x10], r14
+    mov rax, r14
+    imul rax, r15
+    mov [rbp + 0x18], rax
+    mov [rbp + 0x20], rbx
+ega_ret:
+    mov rax, rbp
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_kind_width: // rdi=修复类型 -> rax=宽度
+    cmp rdi, 0x0
+    je ekw_1
+    cmp rdi, 0x4
+    je ekw_1
+    cmp rdi, 0x8
+    je ekw_1
+    cmp rdi, 0xa
+    je ekw_1
+    cmp rdi, 0x1
+    je ekw_2
+    cmp rdi, 0x5
+    je ekw_2
+    cmp rdi, 0xc
+    je ekw_2
+    cmp rdi, 0x2
+    je ekw_4
+    cmp rdi, 0x6
+    je ekw_4
+    cmp rdi, 0x9
+    je ekw_4
+    cmp rdi, 0xb
+    je ekw_4
+    cmp rdi, 0xd
+    je ekw_2
+    mov eax, 8
+    ret
+ekw_1:
+    mov eax, 1
+    ret
+ekw_2:
+    mov eax, 2
+    ret
+ekw_4:
+    mov eax, 4
+    ret
+
+elf_reloc_type: // rdi=修复类型 -> rax=R_X86_64_*；不支持的符号修复报错
+    cmp rdi, 0x0
+    je ert_8
+    cmp rdi, 0x4
+    je ert_8
+    cmp rdi, 0x1
+    je ert_16
+    cmp rdi, 0x5
+    je ert_16
+    cmp rdi, 0xc
+    je ert_16
+    cmp rdi, 0x2
+    je ert_32
+    cmp rdi, 0x6
+    je ert_32
+    cmp rdi, 0x3
+    je ert_64
+    cmp rdi, 0x7
+    je ert_64
+    cmp rdi, 0x9
+    je ert_32s
+    cmp rdi, 0xa
+    je ert_pc8
+    cmp rdi, 0xb
+    je ert_pc32
+    cmp rdi, 0xd
+    je ert_pc16
+    jmp die
+ert_8:
+    mov eax, 14
+    ret
+ert_16:
+    mov eax, 12
+    ret
+ert_32:
+    mov eax, 10
+    ret
+ert_64:
+    mov eax, 1
+    ret
+ert_32s:
+    mov eax, 11
+    ret
+ert_pc8:
+    mov eax, 15
+    ret
+ert_pc32:
+    mov eax, 2
+    ret
+ert_pc16:
+    mov eax, 13
+    ret
+
+elf_patch_const: // rdi=段索引, rsi=段内偏移, rdx=修复类型, rcx=常量值
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    mov rdi, r14
+    call elf_kind_width
+    mov rbx, rax
+    mov rdi, r12
+    call elf_sec_entry_ptr
+    mov rbp, rax
+    mov rcx, [rbp + SE_END]
+    sub rcx, [rbp + SE_BASE]
+    mov rax, r13
+    add rax, rbx
+    cmp rax, rcx
+    ja die
+    mov rdx, r15
+    shr rdx, 0x3f
+    mov rdi, r15
+    mov rsi, r14
+    call validate_patch
+    mov rdi, [rbp + SE_BASE]
+    add rdi, r13
+    mov rax, r15
+    mov rcx, rbx
+epc_loop:
+    dec rcx
+    mov [rdi], al
+    inc rdi
+    shr rax, 8
+    test rcx, rcx
+    jne epc_loop
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_add_reloc: // rdi=段索引, rsi=偏移, rdx=sym_ptr, rcx=ELF 类型, r8=addend, r9=符号种类
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    mov rbx, r8
+    mov rbp, r9
+    mov rdi, RELOC_DESC
+    mov rsi, 0x30
+    call dyn_reserve
+    mov [rax + 0x00], r12
+    mov [rax + 0x08], r13
+    mov [rax + 0x10], r14
+    mov [rax + 0x18], r15
+    mov [rax + 0x20], rbx
+    mov [rax + 0x28], rbp
+    lea rcx, [rax + 0x30]
+    mov [RELOC_DESC + BUF_END], rcx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_process_fix: // rdi=修复项指针
+{
+    alias PF_FIX = rsp + 0x00
+    alias PF_CONST = rsp + 0x08
+    alias PF_KIND = rsp + 0x10
+    alias PF_EXTRA = rsp + 0x18
+    alias PF_SEC = rsp + 0x20
+    alias PF_TERM = rsp + 0x28
+    alias PF_TERMEND = rsp + 0x30
+    alias PF_TOTAL = rsp + 0x38
+    alias PF_WINKIND = rsp + 0x40
+    alias PF_WINKEY = rsp + 0x48
+    alias PF_WINSYM = rsp + 0x50
+    alias PF_WINCNT = rsp + 0x58
+    alias PF_TMP = rsp + 0x60
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x70
+    mov [PF_FIX], rdi
+    mov rax, [rdi + 0x28]
+    mov [PF_SEC], rax
+    mov rax, [rdi + 0x18]
+    mov [PF_KIND], rax
+    mov rax, [rdi + 0x20]
+    mov [PF_EXTRA], rax
+    mov rax, [rdi + 0x8]
+    add rax, [FIXEXPR_DESC + BUF_BASE]
+    mov rsi, [rdi + 0x10]
+    add rsi, rax
+    mov rdi, rax
+    call lex_init
+    call sx_expr_parse
+    call scalar_to_s64
+    mov [PF_CONST], rax
+    mov rax, [TERM_DESC + BUF_BASE]
+    mov [PF_TERM], rax
+    mov rax, [TERM_DESC + BUF_END]
+    mov [PF_TERMEND], rax
+    mov rax, [GROUP_DESC + BUF_BASE]
+    mov [GROUP_DESC + BUF_END], rax
+pf_term_loop:
+    mov r12, [PF_TERM]
+    cmp r12, [PF_TERMEND]
+    jae pf_terms_done
+    mov r13, [r12 + 0x00]
+    mov r14, [r12 + 0x08]
+    mov r15, [r12 + 0x10]
+    test r15, r15
+    je pf_term_next
+    mov rdi, r13
+    mov rsi, r14
+    call elf_find_defined
+    test rax, rax
+    je pf_extern_term
+    mov rbx, rax
+    movzx rcx, byte [rbx]
+    lea rbp, [rbx + rcx]
+    mov rdi, 0
+    mov rsi, [rbp + 1]
+    mov rdx, r15
+    mov rcx, [rbp + 9]
+    mov r8, rbx
+    call elf_group_add
+    jmp pf_term_next
+pf_extern_term:
+    mov rdi, r13
+    mov rsi, r14
+    call elf_find_export
+    test rax, rax
+    je die
+    movzx eax, byte [rax + 1]
+    test eax, 0x2
+    je die
+    mov rdi, r13
+    mov rsi, r14
+    call elf_add_extern
+    mov rbx, rax
+    mov rdi, 1
+    mov rsi, rbx
+    mov rdx, r15
+    xor ecx, ecx
+    mov r8, rbx
+    call elf_group_add
+pf_term_next:
+    add qword [PF_TERM], 0x18
+    jmp pf_term_loop
+pf_terms_done:
+    mov qword [PF_TOTAL], 0
+    mov qword [PF_WINCNT], 0
+    mov qword [PF_WINKIND], 0
+    mov qword [PF_WINKEY], 0
+    mov qword [PF_WINSYM], 0
+    mov r12, [GROUP_DESC + BUF_BASE]
+    mov r13, [GROUP_DESC + BUF_END]
+pf_grp_loop:
+    cmp r12, r13
+    jae pf_grp_done
+    mov rax, [r12 + 0x18]
+    add [PF_TOTAL], rax
+    mov rcx, [r12 + 0x10]
+    test rcx, rcx
+    je pf_grp_next
+    inc qword [PF_WINCNT]
+    cmp rcx, 1
+    jne die
+    mov rax, [r12 + 0x00]
+    mov [PF_WINKIND], rax
+    mov rax, [r12 + 0x08]
+    mov [PF_WINKEY], rax
+    mov rax, [r12 + 0x20]
+    mov [PF_WINSYM], rax
+pf_grp_next:
+    add r12, 0x28
+    jmp pf_grp_loop
+pf_grp_done:
+    mov rax, [PF_WINCNT]
+    test rax, rax
+    je pf_const_case
+    cmp rax, 1
+    jne die
+    mov rbx, [PF_CONST]
+    add rbx, [PF_TOTAL]
+    mov rax, [PF_WINKIND]
+    test rax, rax
+    jne pf_ext_addend
+    mov r12, [PF_WINSYM]
+    test r12, r12
+    je die
+    movzx rcx, byte [r12]
+    lea rax, [r12 + rcx]
+    sub rbx, [rax + 9]
+    mov r13, r12
+    jmp pf_addend_ready
+pf_ext_addend:
+    mov r13, [PF_WINKEY]
+    test r13, r13
+    je die
+pf_addend_ready:
+    mov rax, [PF_KIND]
+    cmp rax, 0xa
+    je pf_pcrel
+    cmp rax, 0xb
+    je pf_pcrel
+    cmp rax, 0xd
+    je pf_pcrel
+    jmp pf_kind_ok
+pf_pcrel:
+    sub rbx, [PF_EXTRA]
+pf_kind_ok:
+    mov rdi, [PF_KIND]
+    call elf_reloc_type
+    mov rbp, rax
+    mov rdi, [PF_KIND]
+    call elf_kind_width
+    mov r14, rax
+    mov rdi, [PF_SEC]
+    call elf_sec_entry_ptr
+    mov rcx, [rax + SE_END]
+    sub rcx, [rax + SE_BASE]
+    mov rdx, [PF_FIX]
+    mov rdx, [rdx]
+    add rdx, r14
+    cmp rdx, rcx
+    ja die
+    mov rdi, [PF_SEC]
+    mov rsi, [PF_FIX]
+    mov rsi, [rsi]
+    mov rdx, r13
+    mov rcx, rbp
+    mov r8, rbx
+    mov r9, [PF_WINKIND]
+    call elf_add_reloc
+    jmp pf_done
+pf_const_case:
+    mov rbx, [PF_CONST]
+    add rbx, [PF_TOTAL]
+    mov rax, [PF_KIND]
+    cmp rax, 0xa
+    je pf_c_pcrel
+    cmp rax, 0xb
+    je pf_c_pcrel
+    cmp rax, 0xd
+    je pf_c_pcrel
+    jmp pf_c_kind_ok
+pf_c_pcrel:
+    sub rbx, [PF_EXTRA]
+pf_c_kind_ok:
+    mov rdi, [PF_SEC]
+    mov rsi, [PF_FIX]
+    mov rsi, [rsi]
+    mov rdx, [PF_KIND]
+    mov rcx, rbx
+    call elf_patch_const
+pf_done:
+    add rsp, 0x70
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+}
+
+elf_symmap_add: // rdi=sym_ptr, rsi=索引
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, SYMMAP_DESC
+    mov rsi, 0x10
+    call dyn_reserve
+    mov [rax + 0x00], rbx
+    mov [rax + 0x08], r12
+    lea rcx, [rax + 0x10]
+    mov [SYMMAP_DESC + BUF_END], rcx
+    pop r12
+    pop rbx
+    ret
+
+elf_symmap_get: // rdi=sym_ptr -> rax=符号索引
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, [SYMMAP_DESC + BUF_BASE]
+esmg_loop:
+    cmp r12, [SYMMAP_DESC + BUF_END]
+    jae die
+    cmp rbx, [r12 + 0x00]
+    je esmg_found
+    add r12, 0x10
+    jmp esmg_loop
+esmg_found:
+    mov rax, [r12 + 0x08]
+    pop r12
+    pop rbx
+    ret
+
+elf_count_relocs: // 统计各段重定位数并分配 .rela 节索引
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, [RELOC_DESC + BUF_BASE]
+    mov r13, [RELOC_DESC + BUF_END]
+ecr_count_loop:
+    cmp r12, r13
+    jae ecr_count_done
+    mov rdi, [r12 + 0x00]
+    call elf_map_ptr
+    inc qword [rax + MAP_RELOC_COUNT]
+    add r12, 0x30
+    jmp ecr_count_loop
+ecr_count_done:
+    mov r14, [E_NDATA]
+    inc r14
+    mov r12, 1
+ecr_shndx_loop:
+    cmp r12, [E_NSEC]
+    ja ecr_shndx_done
+    mov rdi, r12
+    call elf_map_ptr
+    cmp qword [rax + MAP_RELOC_COUNT], 0
+    je ecr_shndx_next
+    mov [rax + MAP_RELA_SHNDX], r14
+    inc r14
+ecr_shndx_next:
+    inc r12
+    jmp ecr_shndx_loop
+ecr_shndx_done:
+    mov rax, r14
+    sub rax, [E_NDATA]
+    dec rax
+    mov [E_NRELA], rax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+elf_add_sym_entry: // rdi=name, rsi=len, rdx=bind(0/0x10), rcx=shndx, r8=value, r9=size
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    mov rbx, r8
+    mov rbp, r9
+    mov rdi, STRTAB_DESC
+    mov rsi, r12
+    mov rdx, r13
+    call elf_append_str
+    mov [ELF_TMP0], rax
+    mov rdi, SYMTAB_DESC
+    mov rsi, 24
+    call elf_buf_zero
+    mov rdi, rax
+    mov rsi, [ELF_TMP0]
+    mov rdx, r14
+    mov rcx, r15
+    mov r8, rbx
+    mov r9, rbp
+    call elf.records.write_sym
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_sym_get_size: // rdi=已定义符号项指针 -> rax=st_size
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x20
+    mov [rsp + 0x00], rdi
+    movzx rcx, byte [rdi]
+    lea rax, [rdi + rcx]
+    mov r13, [rax + 1]
+    mov r14, [rax + 9]
+    mov rdi, [rsp + 0x00]
+    call elf_symmap_get
+    mov [rsp + 0x08], rax
+    mov rdi, [rsp + 0x00]
+    mov rcx, [rsp + 0x08]
+    mov rbx, [SYM_DESC + BUF_BASE]
+    mov rbp, [SYM_DESC + BUF_END]
+esgs_alias_loop:
+    cmp rbx, rbp
+    jae esgs_alias_done
+    cmp rbx, [rsp + 0x00]
+    je esgs_alias_next
+    movzx r12, byte [rbx]
+    mov rax, rbx
+    add rax, r12
+    mov rdx, [rax + 1]
+    cmp rdx, r13
+    jne esgs_alias_next
+    mov rdx, [rax + 9]
+    cmp rdx, r14
+    jne esgs_alias_next
+    mov rdi, rbx
+    call elf_symmap_get
+    cmp rax, [rsp + 0x08]
+    jbe esgs_alias_next
+    xor eax, eax
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+esgs_alias_next:
+    movzx r12, byte [rbx]
+    add rbx, r12
+    add rbx, 0x12
+    jmp esgs_alias_loop
+esgs_alias_done:
+    mov qword [rsp + 0x10], -1
+    mov rbx, [SYM_DESC + BUF_BASE]
+esgs_next_loop:
+    cmp rbx, rbp
+    jae esgs_next_done
+    movzx r12, byte [rbx]
+    mov rax, rbx
+    add rax, r12
+    mov rdx, [rax + 1]
+    cmp rdx, r13
+    jne esgs_next_next
+    mov rdx, [rax + 9]
+    cmp rdx, r14
+    jbe esgs_next_next
+    mov rax, [rsp + 0x10]
+    cmp rax, -1
+    je esgs_take
+    cmp rdx, rax
+    jae esgs_next_next
+esgs_take:
+    mov [rsp + 0x10], rdx
+esgs_next_next:
+    movzx r12, byte [rbx]
+    add rbx, r12
+    add rbx, 0x12
+    jmp esgs_next_loop
+esgs_next_done:
+    mov rdi, r13
+    call elf_sec_entry_ptr
+    mov rcx, [rax + SE_END]
+    sub rcx, [rax + SE_BASE]
+    mov rax, [rsp + 0x10]
+    cmp rax, -1
+    jne esgs_have_next
+    mov rax, rcx
+esgs_have_next:
+    cmp rax, r14
+    jb die
+    cmp rax, rcx
+    ja die
+    sub rax, r14
+    add rsp, 0x20
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_build_symtab: // 生成 .symtab/.strtab 与符号索引映射
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rdi, STRTAB_DESC
+    call dyn_init
+    mov rdi, SYMTAB_DESC
+    call dyn_init
+    mov rdi, SYMMAP_DESC
+    call dyn_init
+    mov rdi, STRTAB_DESC
+    mov rsi, 1
+    call elf_buf_zero
+    mov rdi, SYMTAB_DESC
+    mov rsi, 24
+    call elf_buf_zero
+    mov qword [E_SYMCOUNT], 1
+    mov r12, [DEFLOCAL_DESC + BUF_BASE]
+    mov r13, [DEFLOCAL_DESC + BUF_END]
+ebs_loc_loop:
+    cmp r12, r13
+    jae ebs_loc_done
+    mov r14, [r12]
+    movzx r15, byte [r14]
+    lea rbp, [r14 + r15]
+    mov rbx, [rbp + 9]
+    mov rdi, [rbp + 1]
+    call elf_map_ptr
+    mov rcx, [rax + MAP_SHNDX]
+    mov rdi, r14
+    add rdi, 1
+    mov rsi, r15
+    mov rdx, 0x00
+    mov r8, rbx
+    xor r9d, r9d
+    call elf_add_sym_entry
+    mov rdi, r14
+    mov rsi, [E_SYMCOUNT]
+    call elf_symmap_add
+    inc qword [E_SYMCOUNT]
+    add r12, 8
+    jmp ebs_loc_loop
+ebs_loc_done:
+    mov rax, [E_SYMCOUNT]
+    mov [E_FIRSTGLOBAL], rax
+    mov r12, [DEFGLOBAL_DESC + BUF_BASE]
+    mov r13, [DEFGLOBAL_DESC + BUF_END]
+ebs_glob_loop:
+    cmp r12, r13
+    jae ebs_glob_done
+    mov r14, [r12]
+    movzx r15, byte [r14]
+    lea rbp, [r14 + r15]
+    mov rbx, [rbp + 9]
+    mov rdi, [rbp + 1]
+    call elf_map_ptr
+    mov rcx, [rax + MAP_SHNDX]
+    mov rdi, r14
+    add rdi, 1
+    mov rsi, r15
+    mov rdx, 0x10
+    mov r8, rbx
+    xor r9d, r9d
+    call elf_add_sym_entry
+    mov rdi, r14
+    mov rsi, [E_SYMCOUNT]
+    call elf_symmap_add
+    inc qword [E_SYMCOUNT]
+    add r12, 8
+    jmp ebs_glob_loop
+ebs_glob_done:
+    mov r12, [EXTERN_DESC + BUF_BASE]
+    mov r13, [EXTERN_DESC + BUF_END]
+ebs_ext_loop:
+    cmp r12, r13
+    jae ebs_ext_done
+    mov rdi, [r12]
+    mov rsi, [r12 + 8]
+    mov rdx, 0x10
+    xor ecx, ecx
+    xor r8d, r8d
+    xor r9d, r9d
+    call elf_add_sym_entry
+    mov rdi, r12
+    mov rsi, [E_SYMCOUNT]
+    call elf_symmap_add
+    inc qword [E_SYMCOUNT]
+    add r12, 0x10
+    jmp ebs_ext_loop
+ebs_ext_done:
+    mov rdi, [DEFLOCAL_DESC + BUF_BASE]
+    mov rsi, [DEFLOCAL_DESC + BUF_END]
+    call elf_fix_sizes_list
+    mov rdi, [DEFGLOBAL_DESC + BUF_BASE]
+    mov rsi, [DEFGLOBAL_DESC + BUF_END]
+    call elf_fix_sizes_list
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_fix_sizes_list: // rdi=指针列表基址, rsi=结尾
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    mov r13, rsi
+efsl_loop:
+    cmp r12, r13
+    jae efsl_done
+    mov r14, [r12]
+    mov rdi, r14
+    call elf_sym_get_size
+    mov rbx, rax
+    mov rdi, r14
+    call elf_symmap_get
+    mov rcx, 24
+    imul rax, rcx
+    add rax, [SYMTAB_DESC + BUF_BASE]
+    mov [rax + 0x10], rbx
+    add r12, 8
+    jmp efsl_loop
+efsl_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+elf_build_rela: // 按段归组生成 .rela 节内容
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rdi, RELA_DESC
+    call dyn_init
+    mov r12, 1
+ebr_sec_loop:
+    cmp r12, [E_NSEC]
+    ja ebr_done
+    mov rdi, r12
+    call elf_map_ptr
+    mov rbx, rax
+    cmp qword [rbx + MAP_RELOC_COUNT], 0
+    je ebr_next
+    mov rax, [RELA_DESC + BUF_END]
+    sub rax, [RELA_DESC + BUF_BASE]
+    mov [rbx + MAP_RELOC_BUF_OFF], rax
+    mov r13, [RELOC_DESC + BUF_BASE]
+    mov r14, [RELOC_DESC + BUF_END]
+ebr_rel_loop:
+    cmp r13, r14
+    jae ebr_next
+    cmp r12, [r13 + 0x00]
+    jne ebr_rel_next
+    mov rdi, RELA_DESC
+    mov rsi, 24
+    call elf_buf_alloc
+    mov rbp, rax
+    mov rdi, [r13 + 0x10]
+    call elf_symmap_get
+    mov rdi, rbp
+    mov rsi, [r13 + 0x08]
+    mov rdx, rax
+    mov rcx, [r13 + 0x18]
+    mov r8, [r13 + 0x20]
+    call elf.records.write_rela
+ebr_rel_next:
+    add r13, 0x30
+    jmp ebr_rel_loop
+ebr_next:
+    inc r12
+    jmp ebr_sec_loop
+ebr_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_build_shstrtab: // 生成 .shstrtab 并分配固定节索引/名称偏移
+    push rbx
+    push rbp
+    push r12
+    push r13
+    mov rdi, SHSTRTAB_DESC
+    call dyn_init
+    mov rdi, SHSTRTAB_DESC
+    mov rsi, 1
+    call elf_buf_zero
+    mov r12, 1
+ebsh_data_loop:
+    cmp r12, [E_NSEC]
+    ja ebsh_data_done
+    mov rdi, r12
+    call elf_map_ptr
+    cmp qword [rax + MAP_SHNDX], 0
+    je ebsh_data_next
+    mov rbx, rax
+    mov rdi, r12
+    call elf_sec_entry_ptr
+    mov rbp, rax
+    mov rdi, SHSTRTAB_DESC
+    mov rsi, [SECNAME_DESC + BUF_BASE]
+    add rsi, [rbp + SE_NAME_OFF]
+    mov rdx, [rbp + SE_NAME_LEN]
+    call elf_append_str
+    mov [rbx + MAP_NAMEOFF], rax
+ebsh_data_next:
+    inc r12
+    jmp ebsh_data_loop
+ebsh_data_done:
+    mov r12, 1
+ebsh_rela_loop:
+    cmp r12, [E_NSEC]
+    ja ebsh_rela_done
+    mov rdi, r12
+    call elf_map_ptr
+    cmp qword [rax + MAP_RELA_SHNDX], 0
+    je ebsh_rela_next
+    mov rbx, rax
+    mov rax, [SHSTRTAB_DESC + BUF_END]
+    sub rax, [SHSTRTAB_DESC + BUF_BASE]
+    mov rbp, rax
+    mov rdi, SHSTRTAB_DESC
+    lea rsi, [rel elf_name_rela]
+    mov rdx, 5
+    call elf_buf_append
+    mov rdi, r12
+    call elf_sec_entry_ptr
+    mov r13, rax
+    mov rdi, SHSTRTAB_DESC
+    mov rsi, [SECNAME_DESC + BUF_BASE]
+    add rsi, [r13 + SE_NAME_OFF]
+    mov rdx, [r13 + SE_NAME_LEN]
+    call elf_buf_append
+    mov rdi, SHSTRTAB_DESC
+    mov rsi, 1
+    call elf_buf_zero
+    mov [rbx + MAP_RELA_NAMEOFF], rbp
+ebsh_rela_next:
+    inc r12
+    jmp ebsh_rela_loop
+ebsh_rela_done:
+    mov rax, [E_NDATA]
+    add rax, [E_NRELA]
+    inc rax
+    mov [E_SYMTAB_SHNDX], rax
+    inc rax
+    mov [E_STRTAB_SHNDX], rax
+    inc rax
+    mov [E_SHSTRTAB_SHNDX], rax
+    mov rdi, SHSTRTAB_DESC
+    lea rsi, [rel elf_name_symtab]
+    mov rdx, 7
+    call elf_append_str
+    mov [E_SYMTAB_NAME], rax
+    mov rdi, SHSTRTAB_DESC
+    lea rsi, [rel elf_name_strtab]
+    mov rdx, 7
+    call elf_append_str
+    mov [E_STRTAB_NAME], rax
+    mov rdi, SHSTRTAB_DESC
+    lea rsi, [rel elf_name_shstrtab]
+    mov rdx, 9
+    call elf_append_str
+    mov [E_SHSTRTAB_NAME], rax
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+elf_write_file: // 组装最终 ELF64 ET_REL 文件到 OBJOUT_DESC
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rdi, OBJOUT_DESC
+    call dyn_init
+    mov rdi, OBJOUT_DESC
+    mov rsi, 64
+    call elf_buf_zero
+    mov r12, 1
+ewf_data_loop:
+    cmp r12, [E_NSEC]
+    ja ewf_data_done
+    mov rdi, r12
+    call elf_map_ptr
+    cmp qword [rax + MAP_SHNDX], 0
+    je ewf_data_next
+    mov rbx, rax
+    mov rdi, OBJOUT_DESC
+    mov rsi, [rbx + MAP_ALIGN]
+    call elf_buf_align
+    mov rax, [OBJOUT_DESC + BUF_END]
+    sub rax, [OBJOUT_DESC + BUF_BASE]
+    mov [rbx + MAP_FILEOFF], rax
+    mov rdi, r12
+    call elf_sec_entry_ptr
+    mov rbp, rax
+    mov rdi, OBJOUT_DESC
+    mov rsi, [rbp + SE_BASE]
+    mov rdx, [rbp + SE_END]
+    sub rdx, rsi
+    call elf_buf_append
+ewf_data_next:
+    inc r12
+    jmp ewf_data_loop
+ewf_data_done:
+    mov r12, 1
+ewf_rela_loop:
+    cmp r12, [E_NSEC]
+    ja ewf_rela_done
+    mov rdi, r12
+    call elf_map_ptr
+    cmp qword [rax + MAP_RELA_SHNDX], 0
+    je ewf_rela_next
+    mov rbx, rax
+    mov rdi, OBJOUT_DESC
+    mov rsi, 8
+    call elf_buf_align
+    mov rax, [OBJOUT_DESC + BUF_END]
+    sub rax, [OBJOUT_DESC + BUF_BASE]
+    mov [rbx + MAP_RELA_FILEOFF], rax
+    mov rdx, [rbx + MAP_RELOC_COUNT]
+    mov rcx, 24
+    imul rdx, rcx
+    mov rsi, [RELA_DESC + BUF_BASE]
+    add rsi, [rbx + MAP_RELOC_BUF_OFF]
+    mov rdi, OBJOUT_DESC
+    call elf_buf_append
+ewf_rela_next:
+    inc r12
+    jmp ewf_rela_loop
+ewf_rela_done:
+    mov rdi, OBJOUT_DESC
+    mov rsi, 8
+    call elf_buf_align
+    mov rax, [OBJOUT_DESC + BUF_END]
+    sub rax, [OBJOUT_DESC + BUF_BASE]
+    mov [E_SYMTAB_OFF], rax
+    mov rdi, OBJOUT_DESC
+    mov rsi, [SYMTAB_DESC + BUF_BASE]
+    mov rdx, [SYMTAB_DESC + BUF_END]
+    sub rdx, rsi
+    call elf_buf_append
+    mov rax, [OBJOUT_DESC + BUF_END]
+    sub rax, [OBJOUT_DESC + BUF_BASE]
+    mov [E_STRTAB_OFF], rax
+    mov rdi, OBJOUT_DESC
+    mov rsi, [STRTAB_DESC + BUF_BASE]
+    mov rdx, [STRTAB_DESC + BUF_END]
+    sub rdx, rsi
+    call elf_buf_append
+    mov rax, [OBJOUT_DESC + BUF_END]
+    sub rax, [OBJOUT_DESC + BUF_BASE]
+    mov [E_SHSTRTAB_OFF], rax
+    mov rdi, OBJOUT_DESC
+    mov rsi, [SHSTRTAB_DESC + BUF_BASE]
+    mov rdx, [SHSTRTAB_DESC + BUF_END]
+    sub rdx, rsi
+    call elf_buf_append
+    mov rdi, OBJOUT_DESC
+    mov rsi, 8
+    call elf_buf_align
+    mov rax, [OBJOUT_DESC + BUF_END]
+    sub rax, [OBJOUT_DESC + BUF_BASE]
+    mov [E_SHDR_OFF], rax
+    mov rsi, [E_NDATA]
+    add rsi, [E_NRELA]
+    add rsi, 4
+    mov rcx, 64
+    imul rsi, rcx
+    mov rdi, OBJOUT_DESC
+    call elf_buf_zero
+    mov rax, [OBJOUT_DESC + BUF_END]
+    sub rax, [OBJOUT_DESC + BUF_BASE]
+    mov [E_TOTAL_SIZE], rax
+// ELF 头
+    mov rbx, [OBJOUT_DESC + BUF_BASE]
+    mov rdi, rbx
+    mov rsi, [E_SHDR_OFF]
+    mov rdx, [E_NDATA]
+    add rdx, [E_NRELA]
+    add rdx, 4
+    call elf.ehdr.write_rel
+    mov r14, [E_SHDR_OFF]
+    add r14, rbx
+// 输出段节头
+    mov r12, 1
+ewf_sh_data_loop:
+    cmp r12, [E_NSEC]
+    ja ewf_sh_data_done
+    mov rdi, r12
+    call elf_map_ptr
+    cmp qword [rax + MAP_SHNDX], 0
+    je ewf_sh_data_next
+    mov rbx, rax
+    mov rcx, [rbx + MAP_SHNDX]
+    mov r13, rcx
+    shl r13, 6
+    add r13, r14
+    mov rax, [rbx + MAP_NAMEOFF]
+    mov dword [r13 + 0x00], eax
+    mov dword [r13 + 0x04], 1
+    mov rax, [rbx + MAP_FILEOFF]
+    mov [r13 + 0x18], rax
+    mov rax, [rbx + MAP_SIZE]
+    mov [r13 + 0x20], rax
+    mov rax, [rbx + MAP_ALIGN]
+    mov [r13 + 0x30], rax
+ewf_sh_data_next:
+    inc r12
+    jmp ewf_sh_data_loop
+ewf_sh_data_done:
+    mov r12, 1
+ewf_sh_rela_loop:
+    cmp r12, [E_NSEC]
+    ja ewf_sh_rela_done
+    mov rdi, r12
+    call elf_map_ptr
+    cmp qword [rax + MAP_RELA_SHNDX], 0
+    je ewf_sh_rela_next
+    mov rbx, rax
+    mov rcx, [rbx + MAP_RELA_SHNDX]
+    mov r13, rcx
+    shl r13, 6
+    add r13, r14
+    mov rax, [rbx + MAP_RELA_NAMEOFF]
+    mov dword [r13 + 0x00], eax
+    mov dword [r13 + 0x04], 4
+    mov rax, [rbx + MAP_RELA_FILEOFF]
+    mov [r13 + 0x18], rax
+    mov rax, [rbx + MAP_RELOC_COUNT]
+    mov rcx, 24
+    imul rax, rcx
+    mov [r13 + 0x20], rax
+    mov rax, [E_SYMTAB_SHNDX]
+    mov dword [r13 + 0x28], eax
+    mov rax, [rbx + MAP_SHNDX]
+    mov dword [r13 + 0x2c], eax
+    mov qword [r13 + 0x30], 8
+    mov qword [r13 + 0x38], 24
+ewf_sh_rela_next:
+    inc r12
+    jmp ewf_sh_rela_loop
+ewf_sh_rela_done:
+// .symtab 节头
+    mov rcx, [E_SYMTAB_SHNDX]
+    mov r13, rcx
+    shl r13, 6
+    add r13, r14
+    mov rax, [E_SYMTAB_NAME]
+    mov dword [r13 + 0x00], eax
+    mov dword [r13 + 0x04], 2
+    mov rax, [E_SYMTAB_OFF]
+    mov [r13 + 0x18], rax
+    mov rax, [E_SYMCOUNT]
+    mov rcx, 24
+    imul rax, rcx
+    mov [r13 + 0x20], rax
+    mov rax, [E_STRTAB_SHNDX]
+    mov dword [r13 + 0x28], eax
+    mov rax, [E_FIRSTGLOBAL]
+    mov dword [r13 + 0x2c], eax
+    mov qword [r13 + 0x30], 8
+    mov qword [r13 + 0x38], 24
+// .strtab 节头
+    mov rcx, [E_STRTAB_SHNDX]
+    mov r13, rcx
+    shl r13, 6
+    add r13, r14
+    mov rax, [E_STRTAB_NAME]
+    mov dword [r13 + 0x00], eax
+    mov dword [r13 + 0x04], 3
+    mov rax, [E_STRTAB_OFF]
+    mov [r13 + 0x18], rax
+    mov rax, [STRTAB_DESC + BUF_END]
+    sub rax, [STRTAB_DESC + BUF_BASE]
+    mov [r13 + 0x20], rax
+    mov qword [r13 + 0x30], 1
+// .shstrtab 节头
+    mov rcx, [E_SHSTRTAB_SHNDX]
+    mov r13, rcx
+    shl r13, 6
+    add r13, r14
+    mov rax, [E_SHSTRTAB_NAME]
+    mov dword [r13 + 0x00], eax
+    mov dword [r13 + 0x04], 3
+    mov rax, [E_SHSTRTAB_OFF]
+    mov [r13 + 0x18], rax
+    mov rax, [SHSTRTAB_DESC + BUF_END]
+    sub rax, [SHSTRTAB_DESC + BUF_BASE]
+    mov [r13 + 0x20], rax
+    mov qword [r13 + 0x30], 1
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+    .export build_elf
+build_elf: // 第二趟：将全部命名段生成 ELF64 ET_REL
+    push rbx
+    push r12
+    push r13
+    call sec_flush
+    mov rdi, EXTERN_DESC
+    call dyn_init
+    mov rdi, RELOC_DESC
+    call dyn_init
+    mov rdi, GROUP_DESC
+    call dyn_init
+    mov rdi, RELA_DESC
+    call dyn_init
+    call elf_init_map
+    call elf_verify_exports
+    call elf_collect_symbols
+    mov r12, [FIX_DESC + BUF_BASE]
+    mov r13, [FIX_DESC + BUF_END]
+be_fix_loop:
+    cmp r12, r13
+    jae be_fix_done
+    mov rdi, r12
+    call elf_process_fix
+    add r12, 0x30
+    jmp be_fix_loop
+be_fix_done:
+    call elf_count_relocs
+    call elf_build_symtab
+    call elf_build_rela
+    call elf_build_shstrtab
+    call elf_write_file
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .section rodata
+elf_name_rela:
+    .str ".rela"
+elf_name_symtab:
+    .str ".symtab"
+elf_name_strtab:
+    .str ".strtab"
+elf_name_shstrtab:
+    .str ".shstrtab"

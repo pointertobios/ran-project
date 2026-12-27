@@ -1,3 +1,4 @@
+    .section code
 // std.core.buf：平台无关动态字节缓冲区
     .include "../../include/std/core/defs.rasmh"
     .include "../../include/std/core/allocator.rasmh"

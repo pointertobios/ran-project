@@ -1,3 +1,4 @@
+    .section code
 sem_type_attach_to_expr: // rdi=AST 表达式节点, rsi=类型描述 -> rax=挂接的 Type 节点索引或 0
 {
     alias SATE_NODE = rsp

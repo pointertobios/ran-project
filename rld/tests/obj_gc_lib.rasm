@@ -1,11 +1,11 @@
-// 测试对象：包含被引用的 used 与未被引用的 unused
-    .export used
-    .export unused
-
-used:
+    .section code
+    .export func
+    .export func_alias
+func:
+func_alias:
     mov eax, 42
     ret
-
+    .export unused
 unused:
-    mov eax, 7
+    mov eax, 99
     ret

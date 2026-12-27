@@ -481,20 +481,30 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
 
 `match` 表达式按枚举实际大小读取被匹配值并与各变体序号比较，按分支顺序跳转执行并把分支结果复制到结果槽，`_` 作为默认分支。
 
-## Linux 启动对象
+## Linux 启动对象与 `init_table`
 
 `src/linux_startup.rasm` 汇编为 `build/ranlang/ranc/src/linux_startup.obj`，安装为 `.install/linux_startup.obj`。
 `_start` 读取 Linux 初始栈上的 `argc` 与 `argv`，为每个以 NUL 结尾的参数计算字节长度并构造 ranlang 的 `str`
-描述符数组（每个描述符为 `usize len` 与 `*u8 ptr`），以 `(argc, 描述符数组指针)` 调用导出的 `main`，最后用
-`main` 的返回值执行 Linux `exit` 系统调用。
+描述符数组（每个描述符为 `usize len` 与 `*u8 ptr`）。启动代码显式位于 `.section code`，在调用 `main` 前
+遍历加载型只读 `init_table` 段：通过 `.extern __init_table_start, __init_table_end` 取得段起止地址，按 8 字节
+一项读取函数地址，遇 0 停止，否则调用该 `fn();` 函数后前进 8 字节继续；随后以 `(argc, 描述符数组指针)`
+调用导出的 `main`，最后用 `main` 的返回值执行 Linux `exit` 系统调用。
 启动对象同时导出 `ranlang.panic(ptr, len)`，目前由 `rasm` 实现：把给定字节写入标准错误并以状态 1 退出；后端生成的
 运行时越界检查直接调用该符号。
 
-将 `ranc` 生成的汇编链接为 Linux ELF 时需要同时链接该启动对象：
+`ranc` 为每个需要运行的全局初始化生成位于 `code` 输入段的 `fn();` 函数，并在 `init_table` 输入段按确定顺序
+输出 `.u64 <初始化函数符号>` 条目（由标准 `R_X86_64_64` 重定位回填最终地址）；生成的汇编显式写
+`.section code`/`.section init_table`，且 `init_table` 输入段不写结束 0。多个对象的 `init_table` 输入段由链接
+脚本的同一输出块按输入顺序拼接，`trailer 8 0` 在所有条目之后追加唯一的 8 字节 0 结束项；
+`start_symbol __init_table_start` 与 `end_symbol __init_table_end` 导出段边界。没有初始化函数时可执行文件的
+`init_table` 仍包含单个 0。
+
+将 `ranc` 生成的汇编链接为 Linux ELF 时必须提供显式链接脚本（包含项目约定的 `code`/`rodata`/`data`/`reserve`
+输出块与上述 `init_table` 输出块）；ranlang 程序统一使用语言提供的默认链接脚本 `.install/ranlang.rld`，并同时链接该启动对象；例如：
 
 ```sh
 ./.install/rasm prog.rasm prog.obj
-./.install/rld elf prog ./.install/linux_startup.obj prog.obj
+./.install/rld elf --script ./.install/ranlang.rld prog ./.install/linux_startup.obj prog.obj
 ```
 
 ## 模块划分
@@ -502,7 +512,7 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
 - `src/ranc.rasm`：入口、命令行参数（含 `--verbose-ast` 与 `-o`）、文件读取、输出写入与 libran/后端调用流程。
 - `src/output.rasm`：输出缓冲、缩进、错误诊断格式化与退出。
 - `src/print.rasm`：AST 打印。
-- `src/codegen.rasm`：后端入口 `generate_program`、全局符号收集与数据/字符串输出、字面量编码与全局常量求值。
+- `src/codegen.rasm`：后端入口 `generate_program`、全局符号收集与数据/字符串输出、字面量编码、全局常量求值与 `init_table` 初始化项生成。
 - `src/cg_*.rasmh`：后端共享状态、汇编文本输出、类型布局、栈槽/符号表、表达式、运算符、语句、函数与调用约定代码生成辅助。
 - `src/linux_startup.rasm`：Linux ELF 启动代码，生成并安装 `linux_startup.obj`。
 
@@ -518,6 +528,7 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
 - `libran` 产物为 `build/ranlang/libran/libran.ranlib`，安装为 `.install/libran.ranlib`。
 - `ranc` 产物为 `build/ranlang/ranc/ranc`，安装为 `.install/ranc`。
 - `linux_startup` 产物为 `build/ranlang/ranc/src/linux_startup.obj`，安装为 `.install/linux_startup.obj`。
+- ranlang 默认链接脚本源文件为 `ranlang/ranlang.rld`，构建产物为 `build/ranlang/ranlang.rld`，安装为 `.install/ranlang.rld`；`ranc`、`texted`、ranlang 测试程序与其它 ranlang 可执行文件统一使用它。
 - 测试用例与期望输出位于 `tests/`。
 - `tests/run.sh` 除比对 AST 期望输出外，还对全部正例运行后端生成 `rasm` 并用 `.install/rasm` 汇编验证，并检查 `-o` 与 `--output` 输出一致且非 verbose 运行时标准输出为空。
 

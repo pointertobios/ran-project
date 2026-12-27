@@ -1,3 +1,4 @@
+    .section code
 expr_skip_trivia: // 跳过当前表达式位置的空白与注释
     mov rdi, [EXPR_CHILD]
     call parse_skip_trivia

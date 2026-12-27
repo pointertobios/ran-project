@@ -1,0 +1,23 @@
+    .section data
+val:
+    .u64 5
+    .section rodata
+roval:
+    .u64 7
+    .section reserve
+buf:
+    .u8 res(16)
+    .section code
+    .export _start
+_start:
+    lea r10, [rel val]
+    mov rax, [r10]
+    lea r10, [rel roval]
+    add rax, [r10]
+    lea r10, [rel buf]
+    mov r11, 30
+    mov qword [r10], r11
+    add rax, [r10]
+    mov edi, eax
+    mov eax, 60
+    syscall

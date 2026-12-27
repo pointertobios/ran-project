@@ -1,3 +1,4 @@
+    .section code
 // std.core.parse：平台无关整数解析与转换
     .include "../../include/std/core/defs.rasmh"
     .include "../../include/std/core/mem.rasmh"

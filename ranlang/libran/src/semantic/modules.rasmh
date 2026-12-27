@@ -1,3 +1,4 @@
+    .section code
 // libran 模块系统：模块树、use 解析、可见性与 RST 重写
 md_entry_alloc: // rdi=buf 描述符, rsi=条目大小 -> rax=零初始化条目地址
 {
@@ -3645,6 +3646,7 @@ resolve_modules: // rdi=RST 根节点
     ret
 }
 
+    .section rodata
 md_msg_invalid_visibility:
     .str "invalid visibility path"
 md_msg_invalid_visibility_end:
@@ -3660,6 +3662,7 @@ md_msg_ambiguous_import_end:
 md_msg_import_conflict:
     .str "import conflicts with existing name"
 md_msg_import_conflict_end:
+    .section code
 md_seg_is_kw: // rdi=ptr, rsi=len, rdx=kw ptr, rcx=kw len -> eax=1/0
 {
     cmp rsi, rcx
@@ -3681,10 +3684,12 @@ md_sk_no:
     ret
 }
 
+    .section rodata
 md_kw_self:
     .str "self"
 md_kw_super:
     .str "super"
 md_sep_str:
     .str "::"
+    .section code
 

@@ -1,0 +1,6 @@
+    .section code
+    .export _start
+_start:
+    .u8 0x90, 0xc3
+    .section dbg
+    .u8 0xaa, 0xbb

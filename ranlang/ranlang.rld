@@ -1,0 +1,59 @@
+# ranlang 程序默认链接脚本：ranc 生成的程序、texted 等 ranlang 可执行文件统一使用
+const BASE 0x400000
+entry _start
+keep _start
+
+output code {
+    load
+    perm rx
+    type progbits
+    align 0x1000
+    vaddr BASE + mem_offset
+    input code
+    input code.*
+}
+
+output init_table {
+    load
+    perm r
+    type progbits
+    align 0x1000
+    vaddr BASE + mem_offset
+    start_symbol __init_table_start
+    end_symbol __init_table_end
+    input init_table
+    trailer 8 0
+}
+
+output rodata {
+    load
+    perm r
+    type progbits
+    align 16
+    vaddr BASE + mem_offset
+    optional
+    input rodata
+    input rodata.*
+}
+
+output data {
+    load
+    perm rw
+    type progbits
+    align 0x1000
+    vaddr BASE + mem_offset
+    optional
+    input data
+    input data.*
+}
+
+output reserve {
+    load
+    perm rw
+    type nobits
+    align 0x1000
+    vaddr 0x580000
+    optional
+    input reserve
+    input reserve.*
+}

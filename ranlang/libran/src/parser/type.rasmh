@@ -1,3 +1,4 @@
+    .section code
 type_new_node: // rdi=1-based token 索引或 0（() 单元类型 / 元组） -> rax=Type 节点索引
 {
     push rbx

@@ -1,0 +1,5 @@
+    .section code
+    .align 32
+    .export _start
+_start:
+    .u8 0xc3

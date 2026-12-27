@@ -7,3 +7,6 @@ RASM = $(INSTALL_DIR)/rasm
 RLD = $(INSTALL_DIR)/rld
 RMAKE = $(INSTALL_DIR)/rmake
 STD_INCLUDE_DIR = $(RMAKE_PROJECT_DIR)/std/include
+ELF_INCLUDE_DIR = $(RMAKE_PROJECT_DIR)/elf-ran/include
+ELF_RAN = $(BUILD_DIR)/elf-ran/libelf_ran.ranlib
+RANLANG_RLD = $(BUILD_DIR)/ranlang/ranlang.rld

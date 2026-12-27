@@ -1,0 +1,38 @@
+    .section code
+// rld raw 输出：按输出段顺序写出原始镜像
+    .include "../defs.rasmh"
+    .include "std/io/file.rasmh"
+
+    .extern fill_output_content, nb_init, nb_zero, resolve_relocs_new, ndie, std.io.file.write_file
+    .u8 0x90
+    .export output_raw
+output_raw: // 生成 raw 镜像并写出
+    push rbx
+    push r12
+    mov rdi, R_OUTBUF
+    call nb_init
+    mov rsi, [R_FILECUR]
+    test rsi, rsi
+    jne short oraw_alloc
+    mov rsi, 1
+    .u8 0x90
+oraw_alloc:
+    mov rdi, R_OUTBUF
+    call nb_zero
+    mov r12, [R_OUTBUF + NB_BASE]
+    mov rdi, r12
+    xor esi, esi
+    call fill_output_content
+    mov rdi, r12
+    xor esi, esi
+    call resolve_relocs_new
+    mov rdi, [R_OUTPATH]
+    mov rsi, [R_OUTLEN]
+    mov rdx, r12
+    mov rcx, [R_FILECUR]
+    call std.io.file.write_file
+    test rax, rax
+    js ndie
+    pop r12
+    pop rbx
+    ret

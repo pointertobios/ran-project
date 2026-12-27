@@ -2,6 +2,7 @@
     .include "../../libran/src/defs.rasmh"
     .include "std/io/stdio.rasmh"
 
+    .section code
     .extern tok1_ptr, ast_ptr, ast_enum_ord_get
     .extern out_init, out_append, out_static, out_byte, out_indent, out_dec, die_simple
 
@@ -770,6 +771,7 @@ pe_done:
     ret
 }
 
+    .section rodata
 prmsg_write_fail:
     .str "cannot write output"
 prmsg_write_fail_end:

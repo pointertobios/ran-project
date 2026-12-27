@@ -3,6 +3,7 @@
     .include "std/buf.rasmh"
     .include "std/io/file.rasmh"
 
+    .section code
     .extern tok1_ptr, tt_ptr, ast_ptr
     .extern ast_new_node, ast_append_child
     .extern ast_enum_ord_set, ast_enum_ord_get

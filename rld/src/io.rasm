@@ -1,9 +1,9 @@
+    .section code
 // rld 模块：基于 std.io.file 的对象文件读取封装
-    .include "defs.rasmh"
     .include "std/io/file.rasmh"
     .include "std/buf.rasmh"
 
-    .extern die
+    .extern std.process.exit
 
     .export read_file
 read_file: // rdi=path, rsi=path_len -> rax=file_ptr, rdx=size
@@ -21,9 +21,12 @@ read_file: // rdi=path, rsi=path_len -> rax=file_ptr, rdx=size
     lea rdx, [RF_BUF]
     call std.io.file.read_all_buf
     test rax, rax
-    js die
+    js rf_fail
     mov rdx, rax
     mov rax, [RF_BUF + STD_BUF_OFF_PTR]
     add rsp, 0x10 + STD_BUF_SIZE
     ret
 }
+rf_fail:
+    mov edi, 0x1
+    jmp std.process.exit

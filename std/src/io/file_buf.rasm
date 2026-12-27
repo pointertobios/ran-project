@@ -1,3 +1,4 @@
+    .section code
 // std.io.file 的 std.buf 动态读取接口
     .include "../../include/std/core/defs.rasmh"
     .extern std.io.file.open_read, std.io.file.read_fd, std.io.file.close

@@ -1,7 +1,9 @@
 // Linux ELF 启动代码：把初始栈上的 argc/argv 转成 ranlang 的 (usize, *str) 并调用 main，再用返回值退出进程
 
     .extern main
+    .extern __init_table_start, __init_table_end
 
+    .section code
     .export _start
 _start:
 {
@@ -37,6 +39,21 @@ _start_len_done:
     inc r8
     jmp _start_arg_loop
 _start_arg_done:
+    lea r13, [rel __init_table_start]
+    lea r14, [rel __init_table_end]
+_start_init_loop:
+    cmp r13, r14
+    jae _start_init_done
+    mov rax, [r13]
+    test rax, rax
+    je _start_init_done
+    lea r15, [rel _start_init_after]
+    push r15
+    jmp rax
+_start_init_after:
+    add r13, 8
+    jmp _start_init_loop
+_start_init_done:
     mov rdi, [r12]
     mov rsi, rsp
     call main

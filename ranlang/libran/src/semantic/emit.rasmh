@@ -1,3 +1,4 @@
+    .section code
 sem_copy_decl_attrs: // rdi=rst 节点索引, rsi=ast 节点索引
 {
     alias SCD_RST = rsp

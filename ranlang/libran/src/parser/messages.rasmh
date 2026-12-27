@@ -1,3 +1,4 @@
+    .section rodata
 pmsg_unterminated_comment:
     .str "unterminated block comment"
 pmsg_unterminated_comment_end:
@@ -163,3 +164,4 @@ pmsg_expected_match_pattern_end:
 pmsg_expected_match_arrow:
     .str "expected '=>' in match arm"
 pmsg_expected_match_arrow_end:
+    .section code

@@ -1,4 +1,5 @@
 // ranc 后端通用代码生成辅助
+    .section code
 
 cg_scalar_info: // rdi=类型节点 -> rax=大小, rdx=有符号(0/1)
     push rbx
@@ -187,6 +188,7 @@ cg_concat_emit_load_off: // rdi=regid, rsi=off -> 从槽加载 qword
     xor ecx, ecx
     jmp cg_emit_load_reg_off
 
+    .section rodata
 cg_lea:
     .str "    lea "
 cg_lea_end:
@@ -353,6 +355,7 @@ cg_newline:
     .str "\n"
 cg_newline_end:
 
+    .section code
 cg_find_child_kind: // rdi=节点索引, rsi=子节点种类 -> rax=子节点索引或 0
 {
     alias FCK_NODE = rsp
@@ -450,6 +453,8 @@ cg_unknown_name:
     lea rsi, [rel cg_msg_unknown_end]
     jmp die_simple
 
+    .section rodata
 cg_msg_unknown:
     .str "codegen: unknown name"
 cg_msg_unknown_end:
+    .section code

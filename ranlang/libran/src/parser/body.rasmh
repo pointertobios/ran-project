@@ -1,3 +1,4 @@
+    .section code
 parse_body: // rdi=花括号组索引, rsi=Body AST 节点
     jmp parse_body_contents
 

@@ -1,7 +1,6 @@
-// 测试对象 A：入口 _start 调用外部 func，并以返回值退出
+    .section code
     .export _start
     .extern func
-
 _start:
     call func
     mov edi, eax

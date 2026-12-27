@@ -1,4 +1,5 @@
 // ranc 后端函数与调用代码生成
+    .section code
 
 cg_arg_reg_id: // rdi=序号 0..5 -> rax=寄存器编号
     cmp rdi, 0
@@ -496,10 +497,12 @@ cg_ec_fail:
     jmp cg_unknown_name
 }
 
+    .section rodata
 cg_call_jmp_rax:
     .str "    jmp rax\n"
 cg_call_jmp_rax_end:
 
+    .section code
 cg_emit_function: // rdi=AN_FUNC 节点 -> 生成函数汇编
 {
     alias FN_NODE = rsp
@@ -833,6 +836,8 @@ cg_fn_patch:
 cg_emit_nested_function: // rdi=嵌套函数节点（占位：暂不生成代码）
     ret
 
+    .section rodata
 cg_fn_sub_rsp:
     .str "    sub rsp, "
 cg_fn_sub_rsp_end:
+    .section code

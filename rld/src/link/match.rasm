@@ -1,0 +1,171 @@
+    .section code
+// rld 段匹配：discard 排除、输入段认领与输出段匹配校验
+    .include "../defs.rasmh"
+    .include "std/mem/compare.rasmh"
+
+    .extern ndie, in_sec_count, isec_ptr, nb_init, out_count_r, out_ptr, outin_append, pat_match
+    .u8 0x90
+    .export link_match
+link_match: // 丢弃、匹配输入段到输出段并检查覆盖
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rdi, R_OUTIN
+    call nb_init
+    call in_sec_count
+    mov [R_TMP1], rax
+    // discard 规则
+    mov r12, [R_DISCARDS + NB_BASE]
+    mov r13, [R_DISCARDS + NB_END]
+    .u8 0x90
+lm_disc_loop:
+    cmp r12, r13
+    jae lm_disc_done
+    mov qword [R_TMP0], 0
+    mov qword [R_TMP2], 1
+    .u8 0x90
+lm_disc_in:
+    mov rax, [R_TMP2]
+    cmp rax, [R_TMP1]
+    ja lm_disc_next
+    mov rdi, rax
+    call isec_ptr
+    mov rbx, rax
+    mov rdi, [r12 + RP_PTR]
+    mov rsi, [r12 + RP_LEN]
+    mov rdx, [rbx + RI_NAME_PTR]
+    mov rcx, [rbx + RI_NAME_LEN]
+    call pat_match
+    test rax, rax
+    je lm_disc_in_next
+    add qword [R_TMP0], 1
+    mov rax, -1
+    mov rcx, [rbx + RI_OUT]
+    test rcx, rcx
+    jne lm_disc_in_next
+    mov [rbx + RI_OUT], rax
+    .u8 0x90
+lm_disc_in_next:
+    add qword [R_TMP2], 1
+    jmp lm_disc_in
+    .u8 0x90
+lm_disc_next:
+    cmp qword [R_TMP0], 0
+    je ndie
+    add r12, RP_ENTRY_SIZE
+    jmp lm_disc_loop
+    .u8 0x90
+lm_disc_done:
+    // 按输出段 -> 规则 -> 输入顺序匹配
+    call out_count_r
+    mov [R_TMP6], rax
+    mov qword [R_TMP0], 1
+    .u8 0x90
+lm_out_loop:
+    mov rax, [R_TMP0]
+    cmp rax, [R_TMP6]
+    ja lm_out_done
+    mov r12, [R_OUTPATS + NB_BASE]
+    mov r13, [R_OUTPATS + NB_END]
+    .u8 0x90
+lm_pat_loop:
+    cmp r12, r13
+    jae lm_out_next
+    mov rax, [R_TMP0]
+    cmp [r12 + OP_OUT], rax
+    jne lm_pat_next
+    mov rbx, [r12 + OP_PTR]
+    mov rbp, [r12 + OP_LEN]
+    mov qword [R_TMP2], 1
+    .u8 0x90
+lm_in_loop:
+    mov rax, [R_TMP2]
+    cmp rax, [R_TMP1]
+    ja lm_pat_next
+    mov rdi, rax
+    call isec_ptr
+    mov [R_TMP5], rax
+    cmp qword [rax + RI_OUT], 0
+    jne lm_in_next
+    mov rdi, rbx
+    mov rsi, rbp
+    mov rdx, [rax + RI_NAME_PTR]
+    mov rcx, [rax + RI_NAME_LEN]
+    call pat_match
+    test rax, rax
+    je lm_in_next
+    mov rax, [R_TMP5]
+    mov rcx, [R_TMP0]
+    mov [rax + RI_OUT], rcx
+    mov rdi, rcx
+    call out_ptr
+    add qword [rax + OS_MATCHED], 1
+    mov rdi, [R_TMP0]
+    mov rsi, [R_TMP2]
+    call outin_append
+    .u8 0x90
+lm_in_next:
+    add qword [R_TMP2], 1
+    jmp lm_in_loop
+    .u8 0x90
+lm_pat_next:
+    add r12, OP_ENTRY_SIZE
+    jmp lm_pat_loop
+    .u8 0x90
+lm_out_next:
+    add qword [R_TMP0], 1
+    jmp lm_out_loop
+    .u8 0x90
+lm_out_done:
+    // 未匹配输入段报错
+    mov qword [R_TMP2], 1
+    .u8 0x90
+lm_unmatched_loop:
+    mov rax, [R_TMP2]
+    cmp rax, [R_TMP1]
+    ja lm_unmatched_done
+    mov rdi, rax
+    call isec_ptr
+    cmp qword [rax + RI_OUT], 0
+    je ndie
+    add qword [R_TMP2], 1
+    jmp lm_unmatched_loop
+    .u8 0x90
+lm_unmatched_done:
+    // 输出段是否为空
+    mov qword [R_TMP0], 1
+    .u8 0x90
+lm_emit_loop:
+    mov rax, [R_TMP0]
+    cmp rax, [R_TMP6]
+    ja lm_emit_done
+    mov rdi, rax
+    call out_ptr
+    mov rbx, rax
+    cmp qword [rbx + OS_MATCHED], 0
+    jne lm_emit_yes
+    cmp qword [rbx + OS_TRAILER_SET], 0
+    jne lm_emit_yes
+    cmp qword [rbx + OS_OPTIONAL], 0
+    je ndie
+    mov qword [rbx + OS_EMITTED], 0
+    jmp lm_emit_next
+    .u8 0x90
+lm_emit_yes:
+    mov qword [rbx + OS_EMITTED], 1
+    .u8 0x90
+lm_emit_next:
+    add qword [R_TMP0], 1
+    jmp lm_emit_loop
+    .u8 0x90
+lm_emit_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret

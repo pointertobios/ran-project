@@ -13,8 +13,9 @@ ranlang 编写，源码位于 `texted.ran`，不再保留汇编实现；它通�
 - 输入行缓冲、数字格式化缓冲与文档缓冲区通过 `std.mem`（及 `std.buf`）分配并释放，不使用固定内存地址。
 - 文件读写、行处理、数值解析与文本裁剪通过 `extern` 声明直接调用 `std.io`、`std.text`、`std.parse` 标准库符号。
 - 构建时由 `ranc` 把 `texted.ran` 编译为 `build/texted/texted.rasm`，再由 `rasm` 汇编为
-  `build/texted/texted.obj`，最后与 `build/ranlang/ranc/src/linux_startup.obj` 及 `build/std/std.ranlib`
-  一起由 `rld elf` 链接成 `build/texted/texted`，`install` 目标复制为 `.install/texted`。
+  `build/texted/texted.obj`，最后使用 ranlang 提供的默认链接脚本 `build/ranlang/ranlang.rld`（安装为
+  `.install/ranlang.rld`），与 `build/ranlang/ranc/src/linux_startup.obj` 及 `build/std/std.ranlib` 一起
+  由 `rld elf --script <script>` 链接成 `build/texted/texted`，`install` 目标复制为 `.install/texted`。
 
 ## 使用
 

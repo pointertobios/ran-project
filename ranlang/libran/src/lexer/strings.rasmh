@@ -1,3 +1,4 @@
+    .section code
 lex_scan_hash:
     xor r15d, r15d
 lex_scan_hash_count:

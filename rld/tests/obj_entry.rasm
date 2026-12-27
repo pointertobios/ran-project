@@ -1,7 +1,7 @@
-// 测试对象：自定义入口 my_entry，返回 5
-    .export my_entry
-
-my_entry:
-    mov edi, 5
-    mov eax, 60
-    syscall
+    .section code
+    .export _start
+_start:
+    .u8 0xc3
+    .export entry_sym
+entry_sym:
+    .u8 0x90, 0x90, 0xc3

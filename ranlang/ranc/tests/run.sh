@@ -5,6 +5,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 RANC="$ROOT/.install/ranc"
 RASM="$ROOT/.install/rasm"
 RLD="$ROOT/.install/rld"
+RANLANG_RLD="$ROOT/.install/ranlang.rld"
 TESTS="$ROOT/ranlang/ranc/tests"
 TMP="$ROOT/build/ranlang/ranc/tests-tmp-$$"
 mkdir -p "$TMP"
@@ -21,7 +22,7 @@ for name in $POSITIVES; do
     "$RANC" -o "$TMP/$name.rasm" "$TESTS/$name.ran"
     "$RASM" "$TMP/$name.rasm" "$TMP/$name.obj"
 done
-"$RLD" elf "$TMP/calling_conv.bin" "$ROOT/.install/linux_startup.obj" "$TMP/calling_conv.obj"
+"$RLD" elf --script "$RANLANG_RLD" "$TMP/calling_conv.bin" "$ROOT/.install/linux_startup.obj" "$TMP/calling_conv.obj"
 if "$TMP/calling_conv.bin"; then rc=0; else rc=$?; fi
 if [ "$rc" -ne 6 ]; then
     echo "FAIL: linux_startup run returned $rc" >&2
@@ -30,7 +31,7 @@ fi
 
 "$RANC" -o "$TMP/filemods.rasm" "$TESTS/filemods.ran"
 "$RASM" "$TMP/filemods.rasm" "$TMP/filemods.obj"
-"$RLD" elf "$TMP/filemods.bin" "$ROOT/.install/linux_startup.obj" "$TMP/filemods.obj"
+"$RLD" elf --script "$RANLANG_RLD" "$TMP/filemods.bin" "$ROOT/.install/linux_startup.obj" "$TMP/filemods.obj"
 if "$TMP/filemods.bin"; then rc=0; else rc=$?; fi
 if [ "$rc" -ne 10 ]; then
     echo "FAIL: file modules run returned $rc" >&2
@@ -39,7 +40,7 @@ fi
 
 "$RANC" -o "$TMP/enum.rasm" "$TESTS/enum.ran"
 "$RASM" "$TMP/enum.rasm" "$TMP/enum.obj"
-"$RLD" elf "$TMP/enum.bin" "$ROOT/.install/linux_startup.obj" "$TMP/enum.obj"
+"$RLD" elf --script "$RANLANG_RLD" "$TMP/enum.bin" "$ROOT/.install/linux_startup.obj" "$TMP/enum.obj"
 if "$TMP/enum.bin"; then rc=0; else rc=$?; fi
 if [ "$rc" -ne 0 ]; then
     echo "FAIL: enum run returned $rc" >&2
@@ -47,7 +48,7 @@ if [ "$rc" -ne 0 ]; then
 fi
 "$RANC" -o "$TMP/match.rasm" "$TESTS/match.ran"
 "$RASM" "$TMP/match.rasm" "$TMP/match.obj"
-"$RLD" elf "$TMP/match.bin" "$ROOT/.install/linux_startup.obj" "$TMP/match.obj"
+"$RLD" elf --script "$RANLANG_RLD" "$TMP/match.bin" "$ROOT/.install/linux_startup.obj" "$TMP/match.obj"
 if "$TMP/match.bin"; then rc=0; else rc=$?; fi
 if [ "$rc" -ne 17 ]; then
     echo "FAIL: match run returned $rc" >&2
@@ -56,7 +57,7 @@ fi
 
 "$RANC" -o "$TMP/array_bounds.rasm" "$TESTS/array_bounds.ran"
 "$RASM" "$TMP/array_bounds.rasm" "$TMP/array_bounds.obj"
-"$RLD" elf "$TMP/array_bounds.bin" "$ROOT/.install/linux_startup.obj" "$TMP/array_bounds.obj"
+"$RLD" elf --script "$RANLANG_RLD" "$TMP/array_bounds.bin" "$ROOT/.install/linux_startup.obj" "$TMP/array_bounds.obj"
 if "$TMP/array_bounds.bin"; then rc=0; else rc=$?; fi
 if [ "$rc" -ne 30 ]; then
     echo "FAIL: array bounds run returned $rc" >&2
@@ -65,7 +66,7 @@ fi
 
 "$RANC" -o "$TMP/array_panic.rasm" "$TESTS/array_panic.ran"
 "$RASM" "$TMP/array_panic.rasm" "$TMP/array_panic.obj"
-"$RLD" elf "$TMP/array_panic.bin" "$ROOT/.install/linux_startup.obj" "$TMP/array_panic.obj"
+"$RLD" elf --script "$RANLANG_RLD" "$TMP/array_panic.bin" "$ROOT/.install/linux_startup.obj" "$TMP/array_panic.obj"
 if "$TMP/array_panic.bin" > "$TMP/array_panic.out" 2> "$TMP/array_panic.err"; then rc=0; else rc=$?; fi
 if [ "$rc" -ne 1 ]; then
     echo "FAIL: array panic run returned $rc" >&2
@@ -75,7 +76,7 @@ cmp "$TMP/array_panic.err" "$TESTS/array_panic.err"
 
 "$RANC" -o "$TMP/str_copy.rasm" "$TESTS/str_copy.ran"
 "$RASM" "$TMP/str_copy.rasm" "$TMP/str_copy.obj"
-"$RLD" elf "$TMP/str_copy.bin" "$ROOT/.install/linux_startup.obj" "$TMP/str_copy.obj"
+"$RLD" elf --script "$RANLANG_RLD" "$TMP/str_copy.bin" "$ROOT/.install/linux_startup.obj" "$TMP/str_copy.obj"
 if "$TMP/str_copy.bin"; then rc=0; else rc=$?; fi
 if [ "$rc" -ne 42 ]; then
     echo "FAIL: str copy run returned $rc" >&2

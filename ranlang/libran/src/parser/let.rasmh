@@ -1,3 +1,4 @@
+    .section code
 parse_let_decl: // rdi=父 AST, rsi=let 关键字 tt 节点, rdx=作用域结束 token -> rax=声明之后 tt 节点
 {
     alias LL_PARENT = rsp

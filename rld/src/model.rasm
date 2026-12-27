@@ -1,0 +1,90 @@
+    .section code
+// rld 内部表访问器：对象表、输入段表、符号表、输出段表与匹配记录
+    .include "defs.rasmh"
+    .include "std/mem/allocate.rasmh"
+
+    .extern nb_alloc
+    .u8 0x90
+    .export obj_ptr
+obj_ptr: // rdi=对象索引 -> rax=对象表项
+    mov rax, rdi
+    mov rcx, rax
+    shl rax, 5
+    shl rcx, 6
+    add rax, rcx
+    add rax, [R_OBJS + NB_BASE]
+    ret
+
+    .u8 0x90
+    .export isec_ptr
+isec_ptr: // rdi=全局输入段索引+1 -> rax=输入段表项
+    mov rax, rdi
+    sub rax, 1
+    mov rcx, rax
+    shl rax, 6
+    shl rcx, 5
+    add rax, rcx
+    mov rcx, rdi
+    sub rcx, 1
+    shl rcx, 4
+    add rax, rcx
+    add rax, [R_IN_SECS + NB_BASE]
+    ret
+
+    .u8 0x90
+    .export sym_ptr
+sym_ptr: // rdi=全局符号索引（0 起） -> rax=符号项
+    mov rax, rdi
+    mov rcx, rax
+    shl rax, 6
+    shl rcx, 4
+    add rax, rcx
+    mov rcx, rdi
+    shl rcx, 3
+    add rax, rcx
+    add rax, [R_SYMS + NB_BASE]
+    ret
+
+
+    .u8 0x90
+    .export out_ptr
+out_ptr: // rdi=输出段编号（从 1 开始） -> rax=输出段项
+    mov rax, rdi
+    sub rax, 1
+    mov rcx, rax
+    shl rax, 8
+    add rax, [R_OUTS + NB_BASE]
+    ret
+
+    .u8 0x90
+    .export in_sec_count
+in_sec_count: // -> rax=输入段数量
+    mov rax, [R_IN_SECS + NB_END]
+    sub rax, [R_IN_SECS + NB_BASE]
+    mov rcx, 0x70
+    xor edx, edx
+    div rcx
+    ret
+    .u8 0x90
+    .export out_count_r
+out_count_r: // -> rax=输出段数量
+    mov rax, [R_OUTS + NB_END]
+    sub rax, [R_OUTS + NB_BASE]
+    shr rax, 8
+    ret
+
+    .u8 0x90
+    .export outin_append
+outin_append: // rdi=输出编号, rsi=输入段编号
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, R_OUTIN
+    mov rsi, OI_ENTRY_SIZE
+    call nb_alloc
+    mov [rax + OI_OUT], rbx
+    mov [rax + OI_ISEC], r12
+    pop r12
+    pop rbx
+    ret

@@ -1,0 +1,35 @@
+const BASE 0x400000
+entry _start
+keep _start
+output code {
+    load
+    perm rx
+    type progbits
+    align 0x1000
+    vaddr BASE + mem_offset
+    input code
+}
+output rodata {
+    load
+    perm r
+    type progbits
+    align 0x1000
+    vaddr BASE + mem_offset
+    input rodata
+}
+output data {
+    load
+    perm rw
+    type progbits
+    align 0x1000
+    vaddr BASE + mem_offset
+    input data
+}
+output reserve {
+    load
+    perm rw
+    type nobits
+    align 0x1000
+    vaddr 0x40f000
+    input reserve
+}

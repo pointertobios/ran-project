@@ -6,6 +6,7 @@
     .include "std/process.rasmh"
     .include "std/text.rasmh"
 
+    .section code
     .extern lex_source, build_token_tree, parse_program, analyze_program, print_ast, generate_program
     .extern die_simple, report_error
 
@@ -160,6 +161,7 @@ write_error:
     lea rsi, [rel write_msg_end]
     call die_simple
 
+    .section rodata
 usage_msg:
     .str "usage: ranc [--verbose-ast] -o/--output <path> <file>"
 usage_msg_end:
@@ -175,3 +177,5 @@ out_opt:
     .str "-o"
 output_opt:
     .str "--output"
+    .section reserve
+    .u8 res(0x5a0000)

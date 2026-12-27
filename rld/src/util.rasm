@@ -1,22 +1,318 @@
-// rld 模块：范围检查辅助
+    .section code
+// rld 通用工具：动态缓冲区、错误输出、字符串比较/通配匹配、对齐与命令行辅助
     .include "defs.rasmh"
+    .include "std/io/file.rasmh"
+    .include "std/io/stdio.rasmh"
+    .include "std/process.rasmh"
+    .include "std/text.rasmh"
+    .include "std/mem/compare.rasmh"
+    .include "std/mem/copy.rasmh"
+    .include "std/mem/fill.rasmh"
+    .include "std/mem/allocate.rasmh"
+    .include "std/parse.rasmh"
 
-    .extern die
-
-    .export check_range
-check_range: // rdi=off, rsi=len, rdx=total；越界调用 die
-    cmp rdi, rdx
-    ja die
-    mov rax, rdx
-    sub rax, rdi
-    cmp rsi, rax
-    ja die
+    .extern std.io.write_stderr, std.process.exit
+// ==== 动态缓冲区 ====
+    .u8 0x90
+    .export nb_init
+nb_init: // rdi=描述符
+    mov qword [rdi + NB_END], 0
+    mov qword [rdi + NB_CAP], 0
+    mov qword [rdi + NB_BASE], 0
     ret
 
-    .export reloc_next
-reloc_next: // rdi=当前重定位项指针 -> rax=下一重定位项指针
-    mov eax, [rdi + 0xc]
-    shl rax, 4
-    add rax, rdi
-    add rax, RELOC_HDR
+    .u8 0x90
+nb_grow: // rdi=描述符, rsi=需要追加字节数
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, [r12 + NB_BASE]
+    xor r15, r15
+    test r14, r14
+    je nbg_used_ok
+    mov r15, [r12 + NB_END]
+    sub r15, r14
+    .u8 0x90
+nbg_used_ok:
+    mov rbx, r15
+    add rbx, r13
+    jc ndie
+    xor rbp, rbp
+    test r14, r14
+    je nbg_cap_ok
+    mov rbp, [r12 + NB_CAP]
+    sub rbp, r14
+    .u8 0x90
+nbg_cap_ok:
+    cmp rbp, rbx
+    jae nbg_done
+    mov rbp, 0x1000
+    .u8 0x90
+nbg_loop:
+    cmp rbp, rbx
+    jae nbg_alloc
+    add rbp, rbp
+    jc ndie
+    jmp nbg_loop
+    .u8 0x90
+nbg_alloc:
+    mov r13, rbp
+    mov rdi, rbp
+    call std.mem.allocate
+    test rax, rax
+    je ndie
+    mov rbp, rax
+    test r15, r15
+    je nbg_nocopy
+    mov rdi, rbp
+    mov rsi, r14
+    mov rdx, r15
+    call std.mem.copy
+    .u8 0x90
+nbg_nocopy:
+    mov [r12 + NB_BASE], rbp
+    lea rax, [rbp + r15]
+    mov [r12 + NB_END], rax
+    lea rax, [rbp + r13]
+    mov [r12 + NB_CAP], rax
+    .u8 0x90
+nbg_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+    .u8 0x90
+    .export nb_alloc
+nb_alloc: // rdi=描述符, rsi=字节数 -> rax=指针
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, rbx
+    mov rsi, r12
+    call nb_grow
+    mov r13, [rbx + NB_END]
+    mov rax, r13
+    add rax, r12
+    mov [rbx + NB_END], rax
+    mov rax, r13
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .u8 0x90
+    .export nb_zero
+nb_zero: // rdi=描述符, rsi=字节数 -> rax=指针
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, rbx
+    mov rsi, r12
+    call nb_alloc
+    mov rbx, rax
+    mov rdi, rax
+    mov rsi, r12
+    xor edx, edx
+    call std.mem.fill
+    mov rax, rbx
+    pop r12
+    pop rbx
+    ret
+
+    .u8 0x90
+    .export nb_append
+nb_append: // rdi=描述符, rsi=源, rdx=长度
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    test r13, r13
+    je nba_done
+    mov rdi, rbx
+    mov rsi, r13
+    call nb_alloc
+    mov rdi, rax
+    mov rsi, r12
+    mov rdx, r13
+    call std.mem.copy
+    .u8 0x90
+nba_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+    .u8 0x90
+    .export ndie
+ndie: // 输出错误并退出 1
+    lea rdi, [rel rld_errmsg]
+    mov esi, 0xb
+    call std.io.write_stderr
+    mov edi, 0x1
+    jmp std.process.exit
+
+    .section rodata
+    .u8 0x90
+rld_errmsg:
+    .str "rld: error\n"
+
+    .section code
+    .u8 0x90
+    .export str_nul_len
+str_nul_len: // rdi=ptr, rsi=max -> rax=长度（不含 NUL）
+    push rbx
+    mov rbx, rdi
+    mov rcx, rsi
+    .u8 0x90
+sl_loop:
+    test rcx, rcx
+    je ndie
+    cmp byte [rbx], 0
+    je sl_found
+    add rbx, 1
+    sub rcx, 1
+    jmp sl_loop
+    .u8 0x90
+sl_found:
+    mov rax, rbx
+    sub rax, rdi
+    pop rbx
+    ret
+
+    .u8 0x90
+    .export name_eq
+name_eq: // rdi=ptr1,rsi=len1,rdx=ptr2,rcx=len2 -> rax=1 相等
+    cmp rsi, rcx
+    jne ne_no
+    test rsi, rsi
+    je ne_yes
+    mov rcx, rsi
+    mov rsi, rdx
+    mov rdx, rcx
+    call std.mem.compare
+    test rax, rax
+    je ne_yes
+    .u8 0x90
+ne_no:
+    xor eax, eax
+    ret
+    .u8 0x90
+ne_yes:
+    mov eax, 1
+    ret
+
+    .u8 0x90
+    .export pat_match
+pat_match: // rdi=模式指针,rsi=模式长度,rdx=名称指针,rcx=名称长度 -> rax=1 匹配
+    push rbx
+    push rbp
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13, rsi
+    mov rbx, rdx
+    mov rbp, rcx
+    cmp r13, 1
+    jne pm_not_star
+    cmp byte [r12], 0x2a
+    jne pm_not_star
+    mov eax, 1
+    jmp pm_done
+    .u8 0x90
+pm_not_star:
+    test r13, r13
+    je pm_no
+    mov rax, r13
+    sub rax, 1
+    cmp byte [r12 + rax], 0x2a
+    jne pm_exact
+    mov r13, rax
+    cmp rbp, r13
+    jb pm_no
+    mov rdi, r12
+    mov rsi, rbx
+    mov rdx, r13
+    call std.mem.compare
+    test rax, rax
+    je pm_yes
+    jmp pm_no
+    .u8 0x90
+pm_exact:
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, rbx
+    mov rcx, rbp
+    call name_eq
+    test rax, rax
+    jne pm_yes
+    .u8 0x90
+pm_no:
+    xor eax, eax
+    jmp pm_done
+    .u8 0x90
+pm_yes:
+    mov eax, 1
+    .u8 0x90
+pm_done:
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+    .u8 0x90
+    .export align_up_value
+align_up_value: // rdi=值, rsi=2 的幂对齐 -> rax
+    mov rax, rsi
+    sub rax, 1
+    mov rcx, rax
+    mov rax, rdi
+    add rax, rcx
+    not rcx
+    and rax, rcx
+    ret
+    .u8 0x90
+    .export arg_len_r
+arg_len_r: // rdi=C 串 -> rax=长度
+    xor eax, eax
+    .u8 0x90
+alr_loop:
+    cmp rax, 0x20000
+    jae ndie
+    cmp byte [rdi + rax], 0
+    je alr_done
+    add rax, 1
+    jmp alr_loop
+    .u8 0x90
+alr_done:
+    ret
+
+    .u8 0x90
+    .export objpath_append
+objpath_append: // rdi=路径指针, rsi=长度
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, R_OBJPATHS
+    mov rsi, 0x10
+    call nb_alloc
+    mov [rax + 0x00], rbx
+    mov [rax + 0x08], r12
+    add qword [R_OBJCOUNT], 1
+    pop r12
+    pop rbx
     ret

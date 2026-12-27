@@ -17,11 +17,14 @@ install: texted
 clean:
     rm -rf $(BUILD_DIR)/texted
 
-$(BUILD_DIR)/texted/texted: $(TEXTED_OBJ) $(STARTUP_OBJ) $(BUILD_DIR)/std/std.ranlib
+$(BUILD_DIR)/texted/texted: $(TEXTED_OBJ) $(STARTUP_OBJ) $(RANLANG_RLD) $(BUILD_DIR)/std/std.ranlib
     @mkdir -p $(BUILD_DIR)/texted
-    $(RLD) elf $@ $(STARTUP_OBJ) $(TEXTED_OBJ) $(BUILD_DIR)/std/std.ranlib
+    $(RLD) elf --script $(RANLANG_RLD) $@ $(STARTUP_OBJ) $(TEXTED_OBJ) $(BUILD_DIR)/std/std.ranlib
 
 $(TEXTED_OBJ): texted.ran $(RANC)
     @mkdir -p $(BUILD_DIR)/texted
     $(RANC) -o $(TEXTED_RASM) $<
     $(RASM) --include-dir $(STD_INCLUDE_DIR) $(TEXTED_RASM) $@
+$(RANLANG_RLD): ../ranlang/ranlang.rld
+    @mkdir -p $(BUILD_DIR)/ranlang
+    cp ../ranlang/ranlang.rld $@

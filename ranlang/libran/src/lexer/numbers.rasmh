@@ -1,3 +1,4 @@
+    .section code
 lex_scan_number:
     cmp byte [r12], 0x30
     jne lex_scan_num_dec

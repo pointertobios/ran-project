@@ -2,6 +2,7 @@
     .include "../defs.rasmh"
     .include "std/buf.rasmh"
 
+    .section code
     .extern fatal_oom
 
     .export tok_ptr0
@@ -203,5 +204,6 @@ ast_enum_ord_get: // rdi=节点索引 -> rax=低64, rdx=高64
     mov rax, [rax + ORD_LO]
     ret
 
+    .section rodata
 zero_node:
     .u64 0, 0, 0, 0, 0, 0, 0, 0

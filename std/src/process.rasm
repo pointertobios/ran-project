@@ -1,3 +1,4 @@
+    .section code
 // std.process：跨平台进程接口
     .include "../include/std/core/defs.rasmh"
     .include "process.linux.rasmh"

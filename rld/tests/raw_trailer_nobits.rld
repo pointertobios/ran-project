@@ -1,0 +1,10 @@
+keep _start
+output code {
+    load
+    perm rw
+    type nobits
+    align 16
+    vaddr 0
+    input code
+    trailer 8 0
+}

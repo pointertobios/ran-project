@@ -2,6 +2,7 @@
     .include "../defs.rasmh"
     .include "std/buf.rasmh"
 
+    .section code
     .extern ast_ptr, ast_new_node, ast_append_child, tok1_ptr
     .extern die_tok, fatal_oom
     .extern ast_enum_ord_get, ast_enum_ord_set
@@ -563,6 +564,7 @@ scmn_fail:
     call die_tok
 }
 
+    .section rodata
 sem_b_char:
     .str "char"
 sem_b_str:

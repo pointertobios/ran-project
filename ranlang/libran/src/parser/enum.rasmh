@@ -1,3 +1,4 @@
+    .section code
 enum_parse_literal: // rdi=字面量文本, rsi=长度 -> rax=低64, rdx=高64, rcx=状态(0=非法,1=有效,2=越界)
 {
     alias EPL_PTR = rsp

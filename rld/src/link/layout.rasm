@@ -1,0 +1,370 @@
+    .section code
+// rld 输出段布局：大小/对齐/偏移/VMA 计算、重叠与页对齐检查及符号地址回填
+    .include "../defs.rasmh"
+    .include "std/io/stdio.rasmh"
+    .include "std/mem/compare.rasmh"
+
+    .extern align_up_value, find_global_sym, isec_ptr, name_eq, out_count_r, out_ptr, sev_eval_range, sym_ptr, ndie, std.io.write_stderr
+    .u8 0x90
+print_warning:
+    lea rdi, [rel warn_msg]
+    mov esi, 46
+    call std.io.write_stderr
+    ret
+
+    .u8 0x90
+    .export layout_run
+layout_run: // 计算输出段大小、对齐、偏移、VMA 与符号地址
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    call out_count_r
+    mov [R_TMP6], rax
+    mov qword [R_TMP0], 1
+    .u8 0x90
+ly_size_out_loop:
+    mov rax, [R_TMP0]
+    cmp rax, [R_TMP6]
+    ja ly_size_done
+    mov rdi, rax
+    call out_ptr
+    mov [R_TMP7], rax
+    cmp qword [rax + OS_EMITTED], 0
+    je ly_size_next
+    mov qword [R_TMP8], 0
+    mov qword [R_TMP9], 1
+    mov r12, [R_OUTIN + NB_BASE]
+    mov r13, [R_OUTIN + NB_END]
+    .u8 0x90
+ly_in_loop:
+    cmp r12, r13
+    jae ly_in_done
+    mov rax, [R_TMP0]
+    cmp [r12 + OI_OUT], rax
+    jne ly_in_next
+    mov rdi, [r12 + OI_ISEC]
+    call isec_ptr
+    mov rbx, rax
+    mov rsi, [rbx + RI_ALIGN]
+    mov rdi, [R_TMP8]
+    call align_up_value
+    mov [rbx + RI_PAD], rax
+    mov rcx, [rbx + RI_SIZE]
+    add rax, rcx
+    mov [R_TMP8], rax
+    mov rcx, [rbx + RI_ALIGN]
+    cmp rcx, [R_TMP9]
+    jbe ly_align_ok
+    mov [R_TMP9], rcx
+    .u8 0x90
+ly_align_ok:
+    mov rax, [R_TMP7]
+    cmp qword [rax + OS_TYPE], 8
+    jne ly_in_next
+    cmp qword [rbx + RI_TYPE], 1
+    jne ly_in_next
+    mov r14, [rbx + RI_DATA]
+    mov r15, [rbx + RI_SIZE]
+    .u8 0x90
+ly_zero_loop:
+    test r15, r15
+    je ly_in_next
+    cmp byte [r14], 0
+    jne ndie
+    add r14, 1
+    sub r15, 1
+    jmp ly_zero_loop
+    .u8 0x90
+ly_in_next:
+    add r12, 0x10
+    jmp ly_in_loop
+    .u8 0x90
+ly_in_done:
+    mov rax, [R_TMP7]
+    cmp qword [rax + OS_TRAILER_SET], 0
+    je ly_no_trailer
+    mov rcx, [rax + OS_TRAILER_SIZE]
+    add [R_TMP8], rcx
+    .u8 0x90
+ly_no_trailer:
+    mov rcx, [rax + OS_ALIGN]
+    mov rdx, [R_TMP9]
+    cmp rdx, rcx
+    jbe ly_align_keep
+    cmp qword [rax + OS_ALIGN_SET], 0
+    je ly_align_set_max
+    call print_warning
+    mov rax, [R_TMP7]
+    mov rdx, [R_TMP9]
+    .u8 0x90
+ly_align_set_max:
+    mov rcx, rdx
+    .u8 0x90
+ly_align_keep:
+    mov [rax + OS_ALIGN], rcx
+    mov rcx, [R_TMP8]
+    mov [rax + OS_SIZE], rcx
+    .u8 0x90
+ly_size_next:
+    add qword [R_TMP0], 1
+    jmp ly_size_out_loop
+    .u8 0x90
+ly_size_done:
+    mov qword [R_MEMCUR], 0
+    mov qword [R_FILECUR], 0
+    mov r15, 1
+    .u8 0x90
+ly_off_loop:
+    mov rax, r15
+    cmp rax, [R_TMP6]
+    ja ly_off_done
+    mov rdi, rax
+    call out_ptr
+    mov rbx, rax
+    cmp qword [rbx + OS_EMITTED], 0
+    je ly_off_next
+    mov rsi, [rbx + OS_ALIGN]
+    mov rdi, [R_MEMCUR]
+    call align_up_value
+    mov [R_TMP8], rax
+    mov rsi, [rbx + OS_ALIGN]
+    mov rdi, [R_FILECUR]
+    call align_up_value
+    mov [R_TMP9], rax
+    cmp qword [rbx + OS_LOAD], 1
+    jne ly_off_noload
+    mov rax, [R_TMP8]
+    mov [rbx + OS_MEM_OFF], rax
+    mov rcx, [rbx + OS_SIZE]
+    add rax, rcx
+    mov [R_MEMCUR], rax
+    cmp qword [rbx + OS_TYPE], 1
+    je ly_off_progbits
+    cmp qword [R_MODE], 0
+    jne ly_off_elf_nobits
+    mov rax, [R_TMP9]
+    mov [rbx + OS_FILE_OFF], rax
+    mov rcx, [rbx + OS_SIZE]
+    add rax, rcx
+    mov [R_FILECUR], rax
+    jmp ly_off_vaddr
+    .u8 0x90
+ly_off_elf_nobits:
+    mov rax, [R_FILECUR]
+    mov [rbx + OS_FILE_OFF], rax
+    jmp ly_off_vaddr
+    .u8 0x90
+ly_off_progbits:
+    mov rax, [R_TMP9]
+    mov [rbx + OS_FILE_OFF], rax
+    mov rcx, [rbx + OS_SIZE]
+    add rax, rcx
+    mov [R_FILECUR], rax
+    jmp ly_off_vaddr
+    .u8 0x90
+ly_off_noload:
+    mov qword [rbx + OS_MEM_OFF], 0
+    mov qword [rbx + OS_VADDR], 0
+    cmp qword [R_MODE], 1
+    jne ly_off_next
+    mov rax, [R_TMP9]
+    mov [rbx + OS_FILE_OFF], rax
+    mov rcx, [rbx + OS_SIZE]
+    add rax, rcx
+    mov [R_FILECUR], rax
+    jmp ly_off_next
+    .u8 0x90
+ly_off_vaddr:
+    mov rdi, [rbx + OS_VADDR_PTR]
+    mov rsi, rdi
+    add rsi, [rbx + OS_VADDR_LEN]
+    mov rdx, [rbx + OS_MEM_OFF]
+    mov rcx, [rbx + OS_FILE_OFF]
+    mov r8d, 1
+    call sev_eval_range
+    mov [rbx + OS_VADDR], rax
+    cmp qword [R_MODE], 1
+    jne ly_vaddr_done
+    mov rcx, [rbx + OS_FILE_OFF]
+    mov rdx, rax
+    sub rdx, rcx
+    and rdx, 0xfff
+    add rcx, rdx
+    mov [rbx + OS_FILE_OFF], rcx
+    cmp qword [rbx + OS_TYPE], 1
+    jne ly_vaddr_cur_nobits
+    add rcx, [rbx + OS_SIZE]
+    mov [R_FILECUR], rcx
+    jmp ly_vaddr_done
+    .u8 0x90
+ly_vaddr_cur_nobits:
+    mov [R_FILECUR], rcx
+    .u8 0x90
+ly_vaddr_done:
+    .u8 0x90
+ly_off_next:
+    add r15, 1
+    jmp ly_off_loop
+    .u8 0x90
+ly_off_done:
+    // 检查加载输出段 VMA 不重叠
+    mov qword [R_TMP0], 1
+    .u8 0x90
+ly_ov_a:
+    mov rax, [R_TMP0]
+    cmp rax, [R_TMP6]
+    ja ly_ov_done
+    mov rdi, rax
+    call out_ptr
+    mov [R_TMP7], rax
+    cmp qword [rax + OS_EMITTED], 0
+    je ly_ov_a_next
+    cmp qword [rax + OS_LOAD], 1
+    jne ly_ov_a_next
+    mov rcx, [rax + OS_VADDR]
+    mov rdx, [rax + OS_SIZE]
+    add rcx, rdx
+    mov [R_TMP8], rcx
+    mov qword [R_TMP1], 1
+    .u8 0x90
+ly_ov_b:
+    mov rax, [R_TMP1]
+    cmp rax, [R_TMP6]
+    ja ly_ov_a_next
+    mov rdx, [R_TMP0]
+    cmp rax, rdx
+    je ly_ov_b_next
+    mov rdi, rax
+    call out_ptr
+    cmp qword [rax + OS_EMITTED], 0
+    cmp qword [rax + OS_SIZE], 0
+    je ly_ov_b_next
+    je ly_ov_b_next
+    cmp qword [rax + OS_LOAD], 1
+    jne ly_ov_b_next
+    mov rcx, [rax + OS_VADDR]
+    mov rdx, [rax + OS_SIZE]
+    add rdx, rcx
+    mov r8, [R_TMP7]
+    mov r9, [r8 + OS_VADDR]
+    cmp r9, rdx
+    jae ly_ov_b_next
+    cmp rcx, [R_TMP8]
+    jae ly_ov_b_next
+    jmp ndie
+    .u8 0x90
+ly_ov_b_next:
+    add qword [R_TMP1], 1
+    jmp ly_ov_b
+    .u8 0x90
+ly_ov_a_next:
+    add qword [R_TMP0], 1
+    jmp ly_ov_a
+    .u8 0x90
+ly_ov_done:
+    // 链接期符号值与冲突检查
+    mov r12, [R_LINKSYMS + NB_BASE]
+    mov r13, [R_LINKSYMS + NB_END]
+    .u8 0x90
+ly_ls_loop:
+    cmp r12, r13
+    jae ly_ls_done
+    mov rdi, [r12 + LS_PTR]
+    mov rsi, [r12 + LS_LEN]
+    call find_global_sym
+    test rax, rax
+    jns ndie
+    mov r14, [R_LINKSYMS + NB_BASE]
+    .u8 0x90
+ly_ls_dup:
+    cmp r14, r12
+    jae ly_ls_dup_done
+    mov rdi, [r14 + LS_PTR]
+    mov rsi, [r14 + LS_LEN]
+    mov rdx, [r12 + LS_PTR]
+    mov rcx, [r12 + LS_LEN]
+    call name_eq
+    test rax, rax
+    jne ndie
+    add r14, LS_ENTRY_SIZE
+    jmp ly_ls_dup
+    .u8 0x90
+ly_ls_dup_done:
+    mov rdi, [r12 + LS_OUT]
+    call out_ptr
+    mov rcx, [rax + OS_VADDR]
+    cmp qword [r12 + LS_KIND], 1
+    jne ly_ls_val
+    add rcx, [rax + OS_SIZE]
+    .u8 0x90
+ly_ls_val:
+    mov [r12 + LS_VALUE], rcx
+    add r12, LS_ENTRY_SIZE
+    jmp ly_ls_loop
+    .u8 0x90
+ly_ls_done:
+    // 符号最终地址
+    mov r12, [R_SYMS + NB_BASE]
+    mov r13, [R_SYMS + NB_END]
+    xor r14, r14
+    .u8 0x90
+ly_sym_loop:
+    cmp r12, r13
+    jae ly_sym_done
+    cmp qword [r12 + RS_ISEC], 0
+    je ly_sym_next
+    mov rdi, [r12 + RS_ISEC]
+    call isec_ptr
+    mov rcx, [rax + RI_OUT]
+    test rcx, rcx
+    jle ly_sym_zero
+    mov rdi, rcx
+    call out_ptr
+    mov rdx, [rax + OS_VADDR]
+    mov r8, [rax + OS_SIZE]
+    mov rdi, [r12 + RS_ISEC]
+    call isec_ptr
+    add rdx, [rax + RI_PAD]
+    add rdx, [r12 + RS_VALUE]
+    mov [r12 + RS_ADDR], rdx
+    jmp ly_sym_next
+    .u8 0x90
+ly_sym_zero:
+    mov qword [r12 + RS_ADDR], 0
+    .u8 0x90
+ly_sym_next:
+    add r14, 1
+    add r12, RS_ENTRY_SIZE
+    jmp ly_sym_loop
+    .u8 0x90
+ly_sym_done:
+    // elf 入口必须是活动的已定义全局符号
+    cmp qword [R_MODE], 1
+    jne ly_done
+    mov rdi, [R_ENTRY_SYM]
+    call sym_ptr
+    cmp qword [rax + RS_ISEC], 0
+    je ndie
+    mov rdi, [rax + RS_ISEC]
+    call isec_ptr
+    mov rcx, [rax + RI_OUT]
+    test rcx, rcx
+    jle ndie
+    .u8 0x90
+ly_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+    .section rodata
+    .u8 0x90
+warn_msg:
+    .str "rld: warning: output section alignment raised\n"
+

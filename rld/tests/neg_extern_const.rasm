@@ -1,3 +1,0 @@
-// 错误用例：未定义的 .extern 符号不能参与常量求值
-    .extern ext
-    .align ext

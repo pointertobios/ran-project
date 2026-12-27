@@ -1,0 +1,10 @@
+keep _start
+discard nosuch
+output code {
+    load
+    perm rx
+    type progbits
+    align 16
+    vaddr 0
+    input code
+}

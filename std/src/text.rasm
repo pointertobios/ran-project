@@ -1,3 +1,4 @@
+    .section code
 // std.text：std.core.text 的跨平台包装
     .include "../include/std/core/text.rasmh"
 

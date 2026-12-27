@@ -1,3 +1,4 @@
+    .section code
 sem_type_unwrap_alias: // rdi=类型描述节点 -> rax=解别名后的描述节点（不处理 mut 标志）
 {
     mov rax, rdi

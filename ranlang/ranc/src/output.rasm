@@ -5,6 +5,7 @@
     .include "std/process.rasmh"
     .include "std/core/parse.rasmh"
 
+    .section code
     .export out_init
 out_init: // 初始化语法树输出缓冲
     mov rdi, OUT_BUF
@@ -186,6 +187,7 @@ report_error_simple:
     mov rsi, [ERR_MSG_LEN]
     jmp die_simple
 
+    .section rodata
 out_two_spaces:
     .str "  "
 out_two_spaces_end:

@@ -1,0 +1,3 @@
+    .section bin
+_start:
+    .u8 0xc3

@@ -13,16 +13,18 @@ ranc: $(BUILD_DIR)/ranlang/ranc/ranc $(RANC_STARTUP)
 ranc-install: ranc libran-install
     cp $(BUILD_DIR)/ranlang/ranc/ranc $(INSTALL_DIR)/ranc
     cp $(RANC_STARTUP) $(INSTALL_DIR)/linux_startup.obj
+    cp $(RANLANG_RLD) $(INSTALL_DIR)/ranlang.rld
 
 ranc-test: ranc-install
     sh tests/run.sh
 
 ranc-clean:
     rm -rf $(BUILD_DIR)/ranlang/ranc
+    rm -f $(RANLANG_RLD)
 
-$(BUILD_DIR)/ranlang/ranc/ranc: $(RANC_OBJS) $(BUILD_DIR)/ranlang/libran/libran.ranlib $(BUILD_DIR)/std/std.ranlib
+$(BUILD_DIR)/ranlang/ranc/ranc: $(RANC_OBJS) $(RANLANG_RLD) $(BUILD_DIR)/ranlang/libran/libran.ranlib $(BUILD_DIR)/std/std.ranlib
     @mkdir -p $(BUILD_DIR)/ranlang/ranc
-    $(RLD) elf $@ $^
+    $(RLD) elf --script $(RANLANG_RLD) $@ $(RANC_OBJS) $(BUILD_DIR)/ranlang/libran/libran.ranlib $(BUILD_DIR)/std/std.ranlib
 
 $(BUILD_DIR)/ranlang/ranc/src/%.obj: src/%.rasm ../libran/src/defs.rasmh
     @mkdir -p $(BUILD_DIR)/ranlang/ranc/src
@@ -31,3 +33,7 @@ $(BUILD_DIR)/ranlang/ranc/src/%.obj: src/%.rasm ../libran/src/defs.rasmh
 $(BUILD_DIR)/ranlang/ranc/src/codegen.obj: src/codegen.rasm ../libran/src/defs.rasmh $(RANC_CG_HDRS)
     @mkdir -p $(BUILD_DIR)/ranlang/ranc/src
     $(RASM) --include-dir $(STD_INCLUDE_DIR) $< $@
+
+$(RANLANG_RLD): ../ranlang.rld
+    @mkdir -p $(BUILD_DIR)/ranlang
+    cp ../ranlang.rld $@

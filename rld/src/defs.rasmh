@@ -1,72 +1,218 @@
-// rld 共享定义：内存布局、对象表字段、ROBJ 常量、重定位类型与 ELF 映射大小
+// rld 共享定义：运行时状态区、对象/输入段/符号/重定位/输出段/脚本结构布局与模式常量
+alias NB_END = 0x0
+alias NB_CAP = 0x8
+alias NB_BASE = 0x10
 
-// ==== 内存与运行时状态 ====
-alias STATE = 0x40f000
-alias S_ARGC = 0x40f000
-alias S_ARGV = 0x40f008
-alias S_MODE = 0x40f010          // 1 = ELF64，0 = raw，2 = ranlib
-alias S_OUTPATH = 0x40f018
-alias S_OBJCOUNT = 0x40f020
-alias S_LINKBASE = 0x40f028
-alias S_CURSOR = 0x40f030
-alias S_OUTSIZE = 0x40f038
-alias S_OUTBUF = 0x40f040       // 动态输出缓冲区指针
-alias S_ENTRY_SET = 0x40f048
-alias S_ENTRY_PTR = 0x40f050
-alias S_ENTRY_LEN = 0x40f058
-alias S_ENTRY_ADDR = 0x40f060
-alias S_OUTPATH_LEN = 0x40f068   // 输出路径长度
-alias S_TMP0 = 0x40f070
-alias S_TMP1 = 0x40f078
-alias S_TMP2 = 0x40f080
-alias S_TMP3 = 0x40f088
-alias S_TMP4 = 0x40f090
-alias S_TMP5 = 0x40f098
-alias S_TMP6 = 0x40f0a0
-alias S_TMP7 = 0x40f0a8
-alias S_TMP8 = 0x40f0b0
-alias S_TMP9 = 0x40f0b8
-alias S_GC_HEAD = 0x40f0c0
-alias S_GC_TAIL = 0x40f0c8
-alias S_IMGSTART = 0x40f0d0
-alias S_SEGCOUNT = 0x40f0d8
-alias OBJPATHS_BUF = 0x40f0e0  // std.buf：对象路径表（项 16 字节：path_ptr, path_len）
-alias OBJTAB_BUF = 0x40f0f8    // std.buf：对象表（项 0x80 字节）
-alias GCQ_BUF = 0x40f110       // std.buf：GC 队列（项 16 字节：对象表项指针, 导出项指针）
+// ==== 状态区 ====
+alias R_MODE = 0x500000
+alias R_ARGC = 0x500008
+alias R_ARGV = 0x500010
+alias R_OUTPATH = 0x500018
+alias R_OUTLEN = 0x500020
+alias R_SCRIPTPATH = 0x500028
+alias R_SCRIPTLEN = 0x500030
+alias R_SCRIPTPTR = 0x500038
+alias R_SCRIPTSIZE = 0x500040
+alias R_OBJCOUNT = 0x500048
+alias R_SCRIPT_SET = 0x500050
+alias R_ENTRY_NAME = 0x500058
+alias R_ENTRY_LEN = 0x500060
+alias R_ENTRY_SET = 0x500068
+alias R_ENTRY_SYM = 0x500070
+alias R_GC_HEAD = 0x500078
+alias R_GC_TAIL = 0x500080
+alias R_MMAP = 0x500088
+alias R_FMAP = 0x500090
+alias R_MEMCUR = 0x500098
+alias R_FILECUR = 0x5000a0
+alias R_LOADCNT = 0x5000a8
 
-alias OB_ENTRY_SIZE = 0x80
-alias OBF_FILEPTR = 0x00
-alias OBF_FILESIZE = 0x08
-alias OBF_IMAGEPTR = 0x10
-alias OBF_IMAGESIZE = 0x18
-alias OBF_RELOCEND = 0x20
-alias OBF_ADDR = 0x28
-alias OBF_EXPORTS = 0x30
-alias OBF_EXPORTN = 0x38
-alias OBF_RELOCS = 0x40
-alias OBF_RELOCN = 0x48
-alias OBF_STRPTR = 0x50
-alias OBF_STR_SIZE = 0x58
-alias OBF_PLACE = 0x60
-alias OBF_CSIZE = 0x68
-alias OBF_SEGS = 0x70
-alias OBF_SEGN = 0x78
+alias R_OBJPATHS = 0x500100
+alias R_OBJS = 0x500118
+alias R_IN_SECS = 0x500130
+alias R_SYMS = 0x500148
+alias R_RELOCS = 0x500160
+alias R_OUTS = 0x500178
+alias R_OUTPATS = 0x500190
+alias R_KEEPS = 0x5001a8
+alias R_DISCARDS = 0x5001c0
+alias R_CONSTS = 0x5001d8
+alias R_LINKSYMS = 0x5001f0
+alias R_SORT = 0x500208
+alias R_CHUNKS = 0x500220
+alias R_GCQ = 0x500238
+alias R_OUTBUF = 0x500250
+alias R_STRTAB = 0x500268
+alias R_SHSTRTAB = 0x500280
+alias R_SYMTAB = 0x500298
+alias R_RELABUF = 0x5002b0
+alias R_SECHEAD = 0x5002c8
+alias R_OUTIN = 0x5003a0
+alias OI_OUT = 0x00
+alias OI_ISEC = 0x08
+alias OI_ENTRY_SIZE = 0x10
+alias R_TMP0 = 0x5002e0
+alias R_TMP1 = 0x5002e8
+alias R_TMP2 = 0x5002f0
+alias R_TMP3 = 0x5002f8
+alias R_TMP4 = 0x500300
+alias R_TMP5 = 0x500308
+alias R_TMP6 = 0x500310
+alias R_TMP7 = 0x500318
+alias R_TMP8 = 0x500320
+alias R_TMP9 = 0x500328
+alias R_TMP10 = 0x500330
+alias R_TMP11 = 0x500338
+alias R_TMP12 = 0x500340
+alias R_TMP13 = 0x500348
+alias R_TMP14 = 0x500350
+alias R_TMP15 = 0x500358
+alias R_TMP16 = 0x500360
+alias R_TMP17 = 0x500368
+alias R_TMP18 = 0x500370
+alias R_TMP19 = 0x500378
+alias R_TMP20 = 0x500380
+alias R_TMP21 = 0x500388
+alias R_TMP22 = 0x500390
+alias R_TMP23 = 0x500398
 
-// ==== ROBJ 常量 ====
-alias ROBJ_MAGIC = 0x4a424f52
-alias ROBJ_HDRSIZE = 0x38
-alias ROBJ_VERSION = 0x4
-alias RELOC_HDR = 0x18
-alias EXPORT_SIZE = 0x20
-alias SEG_SIZE = 0x10
+// 脚本解析状态
+alias R_LINE_PTR = 0x500400
+alias R_LINE_END = 0x500408
+alias R_LINE_POS = 0x500410
+alias R_CUR_OUT = 0x500418
+alias R_SCRIPT_IN_OUT = 0x500420
+alias R_EV_PTR = 0x500428
+alias R_EV_END = 0x500430
+alias R_EV_MEM = 0x500438
+alias R_EV_FILE = 0x500440
+alias R_EV_VARS = 0x500448
 
-// ==== 重定位类型 ====
-alias R_ABS8 = 0
-alias R_ABS16 = 1
-alias R_ABS32 = 2
-alias R_ABS64 = 3
-alias R_S32 = 4
-alias R_PC8 = 5
-alias R_PC32 = 6
-alias R_PC16 = 7
-alias ELF_MEMSZ = 0x720000  // ELF 固定映射大小（覆盖到 0xb20000 工作区）
+// 对象表项
+alias RO_FILE = 0x00
+alias RO_SIZE = 0x08
+alias RO_SECMAP = 0x10
+alias RO_SHNUM = 0x18
+alias RO_SYM_BASE = 0x20
+alias RO_SYMCOUNT = 0x28
+alias RO_STRTAB = 0x30
+alias RO_STRSIZE = 0x38
+alias RO_SHSTR = 0x40
+alias RO_SHSIZE = 0x48
+alias RO_SHDR = 0x50
+alias RO_SHSTRNDX = 0x58
+alias RO_ENTRY_SIZE = 0x60
+
+// 输入段表项（全局）
+alias RI_OBJ = 0x00
+alias RI_SHNDX = 0x08
+alias RI_TYPE = 0x10
+alias RI_ALIGN = 0x18
+alias RI_SIZE = 0x20
+alias RI_ORIGSIZE = 0x28
+alias RI_DATA = 0x30
+alias RI_ORIGDATA = 0x38
+alias RI_NAME_PTR = 0x40
+alias RI_NAME_LEN = 0x48
+alias RI_OUT = 0x50
+alias RI_FLAGS = 0x58
+alias RI_PAD = 0x60
+alias RI_ENTRY_SIZE = 0x70
+
+// 符号表项
+alias RS_OBJ = 0x00
+alias RS_ISEC = 0x08
+alias RS_NAME_PTR = 0x10
+alias RS_NAME_LEN = 0x18
+alias RS_VALUE = 0x20
+alias RS_SIZE = 0x28
+alias RS_BIND = 0x30
+alias RS_ELFIDX = 0x38
+alias RS_ADDR = 0x40
+alias RS_KEEP = 0x48
+alias RS_ORIGVAL = 0x50
+alias RS_ENTRY_SIZE = 0x58
+
+// 重定位表项
+alias RR_ISEC = 0x00
+alias RR_OFF = 0x08
+alias RR_SYM = 0x10
+alias RR_TYPE = 0x18
+alias RR_ADDEND = 0x20
+alias RR_FLAGS = 0x28
+alias RR_ENTRY_SIZE = 0x40
+
+// 输出段表项
+alias OS_NAME_PTR = 0x00
+alias OS_NAME_LEN = 0x08
+alias OS_LOAD = 0x10
+alias OS_LOAD_SET = 0x18
+alias OS_PERM = 0x20
+alias OS_PERM_SET = 0x28
+alias OS_TYPE = 0x30
+alias OS_TYPE_SET = 0x38
+alias OS_ALIGN = 0x40
+alias OS_ALIGN_SET = 0x48
+alias OS_VADDR_PTR = 0x50
+alias OS_VADDR_LEN = 0x58
+alias OS_START_PTR = 0x60
+alias OS_START_LEN = 0x68
+alias OS_END_PTR = 0x70
+alias OS_END_LEN = 0x78
+alias OS_OPTIONAL = 0x80
+alias OS_TRAILER_SET = 0x88
+alias OS_TRAILER_SIZE = 0x90
+alias OS_TRAILER_VALUE = 0x98
+alias OS_SIZE = 0xa0
+alias OS_MEM_OFF = 0xa8
+alias OS_FILE_OFF = 0xb0
+alias OS_VADDR = 0xb8
+alias OS_SHNDX = 0xc0
+alias OS_MATCHED = 0xc8
+alias OS_EMITTED = 0xd0
+alias OS_HAS_INPUT = 0xd8
+alias OS_ENTRY_SIZE = 0x100
+
+// 输出输入模式项
+alias OP_OUT = 0x00
+alias OP_PTR = 0x08
+alias OP_LEN = 0x10
+alias OP_ENTRY_SIZE = 0x18
+
+// keep/discard/常量/链接符号
+alias RP_PTR = 0x00
+alias RP_LEN = 0x08
+alias RP_ENTRY_SIZE = 0x10
+alias RC_PTR = 0x00
+alias RC_LEN = 0x08
+alias RC_VALUE = 0x10
+alias RC_ENTRY_SIZE = 0x18
+alias LS_PTR = 0x00
+alias LS_LEN = 0x08
+alias LS_VALUE = 0x10
+alias LS_OUT = 0x18
+alias LS_KIND = 0x20
+alias LS_ENTRY_SIZE = 0x28
+
+// GC 块映射
+alias GC_OLD = 0x00
+alias GC_OLDSIZE = 0x08
+alias GC_NEW = 0x10
+alias GC_ENTRY_SIZE = 0x18
+alias R_RNOUT = 0x500460
+alias R_RNSYM = 0x500468
+alias R_RNFIRSTG = 0x500470
+alias R_RNNRELA = 0x500478
+alias R_RNTOTAL = 0x500480
+alias R_RNSHTBL_OFF = 0x500488
+alias R_RNCUR = 0x500490
+alias R_RNSYMNAME = 0x500498
+alias R_RNSTRNAME = 0x5004a0
+alias R_RNSHSTRNAME = 0x5004a8
+alias R_RNSYM_FOFF = 0x5004b0
+alias R_RNSTR_FOFF = 0x5004b8
+alias R_RNSHSTR_OFF = 0x5004c0
+alias R_RNSYM_SIZE = 0x5004c8
+alias R_RNSTR_SIZE = 0x5004d0
+alias R_RNSHSTR_SIZE = 0x5004d8
+alias R_RNSECCNT = 0x5004e0

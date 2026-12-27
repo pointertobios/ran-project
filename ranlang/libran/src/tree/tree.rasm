@@ -2,6 +2,7 @@
     .include "../defs.rasmh"
     .include "std/buf.rasmh"
 
+    .section code
     .extern tok_ptr0, tt_ptr, tt_new_node, tt_append_child, tt_push, tt_pop, tt_top
     .extern die_tok, die_tt, libran_error_simple
 
@@ -211,6 +212,7 @@ build_tt_done:
     ret
 }
 
+    .section rodata
 msg_unmatched_close:
     .str "unmatched closing delimiter"
 msg_unmatched_close_end:

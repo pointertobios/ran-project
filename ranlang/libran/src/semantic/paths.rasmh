@@ -1,3 +1,4 @@
+    .section code
 sem_node_name: // rdi=节点索引 -> rax=名称指针, rdx=名称长度, rcx=首个 token 索引
 {
     push rbx

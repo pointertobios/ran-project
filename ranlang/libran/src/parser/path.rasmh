@@ -1,3 +1,4 @@
+    .section code
 path_put_bytes: // rdi=src, rsi=len -> 追加到路径 arena
 {
     mov rax, [PATH_ARENA_NEXT]
@@ -362,6 +363,7 @@ parse_path: // rdi=当前 tt, rsi=fallback token, rdx=目标 AST 节点, rcx=保
     ret
 }
 
+    .section rodata
 path_sep_str:
     .str "::"
 
@@ -370,3 +372,4 @@ path_kw_super:
 
 path_kw_self:
     .str "self"
+    .section code

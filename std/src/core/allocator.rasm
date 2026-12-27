@@ -1,3 +1,4 @@
+    .section code
 // std.core.allocator：平台无关的固定块空闲链表分配器，操作外部提供的分配器结构
     .include "../../include/std/core/defs.rasmh"
 

@@ -1,3 +1,4 @@
+    .section code
 // ranc 后端共享定义
 
 alias CG_VAR_BUF = 0x582000
@@ -32,6 +33,7 @@ alias CG_ARGS_TOP = 0x582510
 alias CG_ARGS_BASE = 0x583000
 alias CG_SAVE_STACK_CLEAN = 0x5824f8
 alias CG_SAVE_LOOP_DEPTH = 0x582500
+alias CG_INIT_BUF = 0x582518
 
 // 局部作用域条目
 alias CV_NAME_PTR = 0x0

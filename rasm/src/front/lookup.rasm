@@ -1,0 +1,129 @@
+    .section code
+// rasm 前端：token 缓冲、寄存器/指令表查找与前缀词识别
+    .include "../defs.rasmh"
+    .include "std/mem/compare.rasmh"
+    .include "std/mem/copy.rasmh"
+
+    .extern die, dyn_reserve, lookup_reg
+tokbuf_copy: // rdi=src, rsi=len -> 复制到动态 token 缓冲并设置 TOKLEN
+{
+    alias TB_SRC = rsp
+    alias TB_LEN = rsp + 0x8
+    sub rsp, 0x10
+    mov [TB_SRC], rdi
+    mov [TB_LEN], rsi
+    mov [0x610038], rsi
+    mov rdi, TOK_DESC
+    mov rax, [rdi + BUF_BASE]
+    mov [rdi + BUF_END], rax
+    mov rsi, [TB_LEN]
+    call dyn_reserve
+    mov rdi, rax
+    mov rsi, [TB_SRC]
+    mov rdx, [TB_LEN]
+    mov r8, rax
+    add r8, rdx
+    mov [TOK_DESC + BUF_END], r8
+    call std.mem.copy
+    add rsp, 0x10
+    ret
+}
+slot_reg_lookup: // 查 token 槽对应寄存器（TOK_DESC/TOKLEN）
+    cmp qword [rdi], 0x2
+    jne short srl_no
+    mov rcx, [rdi + 0x10]
+    mov rdx, [rdi + 0x18]
+    sub rdx, rcx
+    test rdx, rdx
+    je short srl_no
+    cmp rdx, 0xff
+    ja short srl_no
+    mov rdi, rcx
+    mov rsi, rdx
+    call tokbuf_copy
+    call lookup_reg
+    ret
+srl_no:
+    xor rax, rax
+    ret
+    .export cur_reg_lookup
+cur_reg_lookup: // 查当前 token 是否为寄存器
+    mov rdi, 0x610300
+    jmp short slot_reg_lookup
+    .export next_reg_lookup
+next_reg_lookup: // 查下一个 token 是否为寄存器
+    mov rdi, 0x610320
+    jmp short slot_reg_lookup
+slot_to_tokbuf: // 把 WORD token 复制到 TOK_DESC/TOKLEN
+    cmp qword [rdi], 0x2
+    jne die
+    mov rcx, [rdi + 0x10]
+    mov rdx, [rdi + 0x18]
+    sub rdx, rcx
+    test rdx, rdx
+    je die
+    cmp rdx, 0xff
+    ja die
+    mov rdi, rcx
+    mov rsi, rdx
+    call tokbuf_copy
+    ret
+    .export tok_to_tokbuf
+tok_to_tokbuf: // 把当前 token 转为 TOK_DESC/TOKLEN
+    mov rdi, 0x610300
+    jmp short slot_to_tokbuf
+    .export lookup_cur_table
+lookup_cur_table: // 用当前 WORD token 线性查找 32 字节项表
+    cmp qword [0x610300], 0x2
+    jne short lct_fail
+    mov rax, [0x610310]
+    mov [0x610078], rax
+    mov rdx, [0x610318]
+    sub rdx, rax
+    mov [0x610080], rdx
+// 每项 32 字节：{name_ptr, name_len, value, param}
+    mov r8, rdi
+lct_loop:
+    mov rax, [r8 + 0x8]
+    test rax, rax
+    je short lct_fail
+    cmp rax, [0x610080]
+    jne short lct_next
+    mov rdi, [0x610078]
+    mov rsi, r8
+    mov rdx, rax
+    call std.mem.compare
+    test rax, rax
+    je short lct_found
+lct_next:
+    add r8, 0x20
+    jmp short lct_loop
+lct_found:
+    mov rax, r8
+    ret
+lct_fail:
+    xor rax, rax
+    ret
+    .export cur_prefix_value
+cur_prefix_value: // 查带空白后继的前缀词并返回 param
+    call lookup_cur_table
+    test rax, rax
+    je short cpv_none
+    mov rcx, [0x610318]
+    cmp rcx, [0x610348]
+    jae short cpv_none
+    movzx rdx, byte [rcx]
+    cmp rdx, 0x20
+    je short cpv_ok
+    cmp rdx, 0x9
+    je short cpv_ok
+    cmp rdx, 0xd
+    je short cpv_ok
+    jmp short cpv_none
+// 命中前缀词且其后是空白，返回表中 param 字段
+cpv_ok:
+    mov rax, [rax + 0x18]
+    ret
+cpv_none:
+    xor rax, rax
+    ret

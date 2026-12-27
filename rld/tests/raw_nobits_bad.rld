@@ -1,0 +1,8 @@
+output badres {
+    load
+    perm rw
+    type nobits
+    align 16
+    vaddr 0
+    input badres
+}

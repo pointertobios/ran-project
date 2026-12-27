@@ -1,0 +1,7 @@
+    .section code
+    .export init_b
+init_b:
+    .u8 0xc3
+    .section init_table
+    .align 8
+    .u64 init_b

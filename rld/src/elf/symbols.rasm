@@ -1,0 +1,98 @@
+    .section code
+// rld 符号解析：全局定义查找与未定义引用重绑定
+    .include "../defs.rasmh"
+    .include "std/mem/compare.rasmh"
+
+    .extern name_eq, sym_ptr
+    .u8 0x90
+    .export find_global_sym
+find_global_sym: // rdi=名, rsi=长度 -> rax=符号索引，唯一全局定义；否则 -1
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, [R_SYMS + NB_BASE]
+    mov r15, [R_SYMS + NB_END]
+    mov rax, -1
+    mov [R_TMP10], rax
+    mov qword [R_TMP11], 0
+    xor rbx, rbx
+    .u8 0x90
+fgs_loop:
+    cmp r14, r15
+    jae fgs_done
+    cmp qword [r14 + RS_ISEC], 0
+    je fgs_next
+    cmp qword [r14 + RS_BIND], 1
+    jne fgs_next
+    mov rdi, [r14 + RS_NAME_PTR]
+    mov rsi, [r14 + RS_NAME_LEN]
+    mov rdx, r12
+    mov rcx, r13
+    call name_eq
+    test rax, rax
+    je fgs_next
+    mov [R_TMP10], rbx
+    add qword [R_TMP11], 1
+    .u8 0x90
+fgs_next:
+    add rbx, 1
+    add r14, RS_ENTRY_SIZE
+    jmp fgs_loop
+    .u8 0x90
+fgs_done:
+    cmp qword [R_TMP11], 1
+    jne short fgs_none
+    mov rax, [R_TMP10]
+    jmp fgs_ret
+    .u8 0x90
+fgs_none:
+    mov rax, -1
+    .u8 0x90
+fgs_ret:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+    .u8 0x90
+    .export resolve_undef_refs
+resolve_undef_refs:
+    push rbx
+    push r12
+    push r13
+    mov r12, [R_RELOCS + NB_BASE]
+    mov r13, [R_RELOCS + NB_END]
+    .u8 0x90
+rur_loop:
+    cmp r12, r13
+    jae rur_done
+    mov rdi, [r12 + RR_SYM]
+    call sym_ptr
+    mov rbx, rax
+    cmp qword [rbx + RS_ISEC], 0
+    jne rur_next
+    cmp qword [rbx + RS_BIND], 1
+    jne rur_next
+    mov rdi, [rbx + RS_NAME_PTR]
+    mov rsi, [rbx + RS_NAME_LEN]
+    call find_global_sym
+    test rax, rax
+    js rur_next
+    mov [r12 + RR_SYM], rax
+    .u8 0x90
+rur_next:
+    add r12, RR_ENTRY_SIZE
+    jmp rur_loop
+    .u8 0x90
+rur_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret

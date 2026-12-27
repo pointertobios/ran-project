@@ -29,6 +29,8 @@
 - `build/src/`：`rasm` 输出的各模块目标文件。
 - `build/disk.img`、`build/grub.cfg`、`build/OVMF_VARS.4m.fd`：QEMU/OVMF 验证环境产物。
 - `Makefile`：内核镜像构建与 QEMU 验证规则。
+- 注意：段模型与显式链接脚本迁移暂不包含 `metaverse`；新版 `rld raw` 不再提供默认链接脚本、默认段属性或默认
+  地址，该内核构建不在本轮迁移范围内。
 
 ## 模块头文件约定
 

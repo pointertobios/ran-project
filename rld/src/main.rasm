@@ -1,0 +1,226 @@
+    .section code
+// rld 主程序：入口、命令行解析与 elf/raw/ranlib 流程调度
+    .include "defs.rasmh"
+    .include "std/process.rasmh"
+
+    .extern arg_len_r, gc_run, layout_run, link_match, name_eq, nb_init, nb_zero, objpath_append
+    .extern output_elf, output_raw, parse_elf_object, ranlib_write, resolve_undef_refs, sc_parse
+    .extern read_file, ndie, std.process.exit
+
+    .export _start
+_start:
+    jmp link_main
+
+    .export link_main
+link_main:
+    mov rbx, rsp
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rax, [rbx]
+    mov [R_ARGC], rax
+    mov [R_ARGV], rbx
+    cmp rax, 3
+    jb ndie
+    mov r14, [rbx + 0x10]
+    mov rdi, r14
+    call arg_len_r
+    mov r15, rax
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rel mode_elf]
+    mov ecx, 3
+    call name_eq
+    test rax, rax
+    je short lm_chk_raw
+    mov qword [R_MODE], 1
+    jmp lm_mode_ok
+    .u8 0x90
+lm_chk_raw:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rel mode_raw]
+    mov ecx, 3
+    call name_eq
+    test rax, rax
+    je short lm_chk_ranlib
+    mov qword [R_MODE], 0
+    jmp lm_mode_ok
+    .u8 0x90
+lm_chk_ranlib:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rel mode_ranlib]
+    mov ecx, 6
+    call name_eq
+    test rax, rax
+    je ndie
+    mov qword [R_MODE], 2
+    .u8 0x90
+lm_mode_ok:
+    mov qword [R_OUTPATH], 0
+    mov qword [R_OUTLEN], 0
+    mov qword [R_SCRIPTPATH], 0
+    mov qword [R_SCRIPTLEN], 0
+    mov qword [R_SCRIPT_SET], 0
+    mov qword [R_OBJCOUNT], 0
+    mov qword [R_ENTRY_SET], 0
+    mov rdi, R_OBJPATHS
+    call nb_init
+    mov rdi, R_IN_SECS
+    call nb_init
+    mov rdi, R_SYMS
+    call nb_init
+    mov rdi, R_RELOCS
+    call nb_init
+    mov rdi, R_OBJS
+    call nb_init
+    mov r12, 2
+    mov r13, [R_ARGC]
+    .u8 0x90
+lm_arg_loop:
+    cmp r12, r13
+    jae lm_arg_done
+    mov rax, r12
+    shl rax, 3
+    add rax, rbx
+    mov rbp, [rax + 8]
+    mov rdi, rbp
+    call arg_len_r
+    mov [R_TMP0], rax
+    cmp qword [R_MODE], 2
+    je lm_arg_ranlib
+    mov rdi, rbp
+    mov rsi, [R_TMP0]
+    lea rdx, [rel opt_script]
+    mov ecx, 8
+    call name_eq
+    test rax, rax
+    je lm_arg_regular
+    cmp qword [R_SCRIPT_SET], 0
+    jne ndie
+    add r12, 1
+    cmp r12, r13
+    jae ndie
+    mov rax, r12
+    shl rax, 3
+    add rax, rbx
+    mov rax, [rax + 8]
+    mov [R_SCRIPTPATH], rax
+    mov rdi, rax
+    call arg_len_r
+    mov [R_SCRIPTLEN], rax
+    mov qword [R_SCRIPT_SET], 1
+    add r12, 1
+    jmp lm_arg_loop
+    .u8 0x90
+lm_arg_ranlib:
+    cmp byte [rbp], 0x2d
+    je ndie
+    jmp lm_arg_regular
+    .u8 0x90
+lm_arg_regular:
+    cmp byte [rbp], 0x2d
+    je ndie
+    cmp qword [R_OUTPATH], 0
+    jne lm_arg_obj
+    mov [R_OUTPATH], rbp
+    mov rax, [R_TMP0]
+    mov [R_OUTLEN], rax
+    add r12, 1
+    jmp lm_arg_loop
+    .u8 0x90
+lm_arg_obj:
+    mov rdi, rbp
+    mov rsi, [R_TMP0]
+    call objpath_append
+    add r12, 1
+    jmp lm_arg_loop
+    .u8 0x90
+lm_arg_done:
+    cmp qword [R_OUTPATH], 0
+    je ndie
+    cmp qword [R_OBJCOUNT], 0
+    je ndie
+    cmp qword [R_MODE], 2
+    je lm_read_objs
+    cmp qword [R_SCRIPT_SET], 0
+    je ndie
+    mov rdi, [R_SCRIPTPATH]
+    mov rsi, [R_SCRIPTLEN]
+    call read_file
+    mov [R_SCRIPTPTR], rax
+    mov [R_SCRIPTSIZE], rdx
+    call sc_parse
+    .u8 0x90
+lm_read_objs:
+    mov rdi, R_OBJS
+    mov rsi, [R_OBJCOUNT]
+    mov rcx, RO_ENTRY_SIZE
+    imul rsi, rcx
+    call nb_zero
+    mov qword [R_TMP0], 0
+    .u8 0x90
+lm_obj_loop:
+    mov r12, [R_TMP0]
+    cmp r12, [R_OBJCOUNT]
+    jae lm_obj_done
+    mov rax, r12
+    shl rax, 4
+    add rax, [R_OBJPATHS + NB_BASE]
+    mov rdi, [rax + 0x00]
+    mov rsi, [rax + 0x08]
+    call read_file
+    mov rdi, r12
+    mov rsi, rax
+    call parse_elf_object
+    add qword [R_TMP0], 1
+    jmp lm_obj_loop
+    .u8 0x90
+lm_obj_done:
+    cmp qword [R_MODE], 2
+    jne lm_pre_link
+    call ranlib_write
+    xor edi, edi
+    jmp std.process.exit
+    .u8 0x90
+lm_pre_link:
+    call resolve_undef_refs
+    .u8 0x90
+lm_link_mode:
+    call link_match
+    call gc_run
+    call layout_run
+    cmp qword [R_MODE], 0
+    jne lm_out_elf
+    call output_raw
+    jmp lm_write_done
+    .u8 0x90
+lm_out_elf:
+    call output_elf
+    .u8 0x90
+lm_write_done:
+    xor edi, edi
+    jmp std.process.exit
+
+    .section rodata
+    .u8 0x90
+mode_elf:
+    .str "elf"
+    .u8 0x90
+mode_raw:
+    .str "raw"
+    .u8 0x90
+mode_ranlib:
+    .str "ranlib"
+    .u8 0x90
+opt_script:
+    .str "--script"
+
+
+
+    .section reserve
+    .u8 res(0x1000)

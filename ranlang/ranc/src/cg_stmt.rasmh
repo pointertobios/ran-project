@@ -1,4 +1,5 @@
 // ranc 后端语句与块代码生成
+    .section code
 
 cg_emit_block_items: // rdi=AN_SCOPE/AN_BODY 节点, rsi=结果类型, rdx=结果槽 -> rax=是否有末尾表达式
 {

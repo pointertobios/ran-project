@@ -1,0 +1,29 @@
+keep init_a
+keep bounds
+output code {
+    load
+    perm rx
+    type progbits
+    align 16
+    vaddr 0x400000
+    input code
+}
+output init_table {
+    load
+    perm r
+    type progbits
+    align 8
+    vaddr 0x500000
+    start_symbol __s
+    end_symbol __e
+    input init_table
+    trailer 8 0
+}
+output data {
+    load
+    perm rw
+    type progbits
+    align 8
+    vaddr 0x600000
+    input data
+}

@@ -1,0 +1,331 @@
+    .section code
+// rasm 前端：编译期常量表达式、符号引用与修复表达式文本记录
+    .include "../defs.rasmh"
+    .include "std/mem/copy.rasmh"
+
+    .extern die, dyn_reserve, tok_advance, tok_to_tokbuf, lookup_symbol, next_reg_lookup
+    .export fixexpr_append_range
+fixexpr_append_range: // 把表达式源文本追加到修复表达式区 -> rax=起始偏移, rdx=长度
+{
+    alias FAR_SRC = rsp
+    alias FAR_LEN = rsp + 0x8
+    mov rcx, rsi
+    sub rcx, rdi
+    test rcx, rcx
+    je short far_empty
+    sub rsp, 0x10
+    mov [FAR_SRC], rdi
+    mov [FAR_LEN], rcx
+    mov rdi, FIXEXPR_DESC
+    mov rsi, rcx
+    call dyn_reserve
+    mov r8, rax
+    mov rdi, r8
+    mov rsi, [FAR_SRC]
+    mov rdx, [FAR_LEN]
+    mov r9, r8
+    add r9, rdx
+    mov [FIXEXPR_DESC + BUF_END], r9
+    call std.mem.copy
+    mov rax, r8
+    sub rax, [FIXEXPR_DESC + BUF_BASE]
+    mov rdx, [FAR_LEN]
+    add rsp, 0x10
+    ret
+far_empty:
+    mov rax, [FIXEXPR_DESC + BUF_END]
+    sub rax, [FIXEXPR_DESC + BUF_BASE]
+    xor edx, edx
+    ret
+}
+    .export fixexpr_append_char
+fixexpr_append_char: // 向修复表达式区追加一个字符（dil）
+{
+    alias FAC_CHAR = rsp
+    sub rsp, 0x8
+    mov [FAC_CHAR], rdi
+    mov rdi, FIXEXPR_DESC
+    mov rsi, 0x1
+    call dyn_reserve
+    mov rdi, [FAC_CHAR]
+    mov [rax], dil
+    inc rax
+    mov [FIXEXPR_DESC + BUF_END], rax
+    add rsp, 0x8
+    ret
+}
+    .export expr_parse
+expr_parse: // 编译期表达式：加减（rax=低64位，rdx=符号位）
+{
+    alias EP_SAVE_RAX = rsp
+    alias EP_SAVE_RDX = rsp + 0x8
+    call expr_term
+ep_loop:
+    mov rcx, [0x610300]
+    cmp rcx, 0x8
+    je short ep_plus
+    cmp rcx, 0x9
+    je short ep_minus
+    ret
+ep_plus:
+    sub rsp, 0x10
+    mov [EP_SAVE_RAX], rax
+    mov [EP_SAVE_RDX], rdx
+    call next_reg_lookup
+    test rax, rax
+    jne ep_stop_pop
+    call tok_advance
+    call expr_term
+    mov rcx, rax
+    mov r8, rdx
+    mov rdx, [EP_SAVE_RDX]
+    mov rax, [EP_SAVE_RAX]
+    add rsp, 0x10
+    cmp qword [0x610098], 0x0
+    jne short ep_zero
+    mov r9, rdx
+    add rax, rcx
+    adc rdx, r8
+    and rdx, 0x1
+    cmp r9, r8
+    jne short ep_plus_ok
+    cmp rdx, r9
+    jne die
+ep_plus_ok:
+    jmp ep_loop
+ep_zero:
+    xor eax, eax
+    xor edx, edx
+    jmp ep_loop
+ep_minus:
+    sub rsp, 0x10
+    mov [EP_SAVE_RAX], rax
+    mov [EP_SAVE_RDX], rdx
+    call next_reg_lookup
+    test rax, rax
+    jne ep_stop_pop
+    call tok_advance
+    call expr_term
+    mov rcx, rax
+    mov r8, rdx
+    mov rdx, [EP_SAVE_RDX]
+    mov rax, [EP_SAVE_RAX]
+    add rsp, 0x10
+    cmp qword [0x610098], 0x0
+    jne short ep_zero
+    mov r9, rdx
+    sub rax, rcx
+    sbb rdx, r8
+    and rdx, 0x1
+    cmp r9, r8
+    je short ep_minus_ok
+    cmp rdx, r9
+    jne die
+ep_minus_ok:
+    jmp ep_loop
+ep_stop_pop:
+    mov rdx, [EP_SAVE_RDX]
+    mov rax, [EP_SAVE_RAX]
+    add rsp, 0x10
+    ret
+}
+// 编译期表达式：乘除，连续左结合
+    .export expr_term
+expr_term: // 编译期表达式：乘除
+{
+    alias ET_SAVE_RAX = rsp
+    alias ET_SAVE_RDX = rsp + 0x8
+    call expr_factor
+et_loop:
+    mov rcx, [0x610300]
+    cmp rcx, 0xa
+    je short et_mul
+    cmp rcx, 0xb
+    je short et_div
+    ret
+et_mul:
+    sub rsp, 0x10
+    mov [ET_SAVE_RAX], rax
+    mov [ET_SAVE_RDX], rdx
+    call tok_advance
+    call expr_factor
+    mov rcx, rax
+    mov r8, rdx
+    mov rdx, [ET_SAVE_RDX]
+    mov rax, [ET_SAVE_RAX]
+    add rsp, 0x10
+    cmp qword [0x610098], 0x0
+    jne short et_zero
+    call expr_mul_pair
+    jmp et_loop
+et_div:
+    sub rsp, 0x10
+    mov [ET_SAVE_RAX], rax
+    mov [ET_SAVE_RDX], rdx
+    call tok_advance
+    call expr_factor
+    mov rcx, rax
+    mov r8, rdx
+    mov rdx, [ET_SAVE_RDX]
+    mov rax, [ET_SAVE_RAX]
+    add rsp, 0x10
+    cmp qword [0x610098], 0x0
+    jne short et_zero
+    call expr_div_pair
+    jmp et_loop
+et_zero:
+    xor eax, eax
+    xor edx, edx
+    jmp et_loop
+}
+// 编译期表达式：因子（一元 +/-、括号、数字、符号）
+expr_factor: // 编译期表达式：因子/符号/括号
+{
+    alias EF_SAVE_RAX = rsp
+    alias EF_SAVE_RDX = rsp + 0x8
+    mov rax, [0x610300]
+    cmp rax, 0x8
+    je ef_plus
+    cmp rax, 0x9
+    je ef_minus
+    cmp rax, 0xc
+    je ef_paren
+    cmp rax, 0x3
+    je ef_num
+    cmp rax, 0x2
+    je ef_word
+    jmp die
+ef_plus:
+    call tok_advance
+    jmp short expr_factor
+ef_minus:
+    call tok_advance
+    call expr_factor
+    cmp qword [0x610098], 0x0
+    jne short ef_minus_sym
+    test rdx, rdx
+    jne short ef_minus_neg
+    neg rax
+    test rax, rax
+    jz short ef_minus_done
+    mov rdx, 0x1
+    ret
+ef_minus_neg:
+    test rax, rax
+    je die
+    neg rax
+    xor edx, edx
+ef_minus_done:
+    ret
+ef_minus_sym:
+    xor eax, eax
+    xor edx, edx
+    ret
+ef_paren:
+    call tok_advance
+    call expr_parse
+    sub rsp, 0x10
+    mov [EF_SAVE_RAX], rax
+    mov [EF_SAVE_RDX], rdx
+    cmp qword [0x610300], 0xd
+    jne die
+    call tok_advance
+    mov rdx, [EF_SAVE_RDX]
+    mov rax, [EF_SAVE_RAX]
+    add rsp, 0x10
+    ret
+ef_num:
+    mov rax, [0x610308]
+    mov [0x610058], rax
+    call tok_advance
+    mov rax, [0x610058]
+    xor edx, edx
+    ret
+ef_word:
+    cmp qword [0x6100a8], 0x0
+    jne short ef_word_resolve
+    mov qword [0x610098], 0x1
+    call tok_advance
+    xor eax, eax
+    xor edx, edx
+    ret
+// 第二趟按符号表解析 WORD；第一趟只标记 EXPR_SYM
+ef_word_resolve:
+    call tok_to_tokbuf
+    call lookup_symbol
+    mov [0x610058], rax
+    call tok_advance
+    mov rax, [0x610058]
+    xor edx, edx
+    ret
+}
+// 65 位有符号乘：(rax,rdx) * (rcx,r8)
+    .export expr_mul_pair
+expr_mul_pair:
+    mov r9, rdx
+    xor r9, r8
+    test rdx, rdx
+    je short emp_l_mag
+    test rax, rax
+    je die
+    neg rax
+emp_l_mag:
+    test r8, r8
+    je short emp_r_mag
+    test rcx, rcx
+    je die
+    neg rcx
+emp_r_mag:
+    mul rcx
+    test rdx, rdx
+    jne die
+    test rax, rax
+    jz short emp_zero
+    test r9, r9
+    jz short emp_pos
+    neg rax
+    mov rdx, 0x1
+    ret
+emp_zero:
+    xor eax, eax
+    xor edx, edx
+    ret
+emp_pos:
+    xor edx, edx
+    ret
+// 65 位有符号除：(rax,rdx) / (rcx,r8)
+    .export expr_div_pair
+expr_div_pair:
+    mov r9, rdx
+    xor r9, r8
+    test rdx, rdx
+    je short edp_l_mag
+    test rax, rax
+    je die
+    neg rax
+edp_l_mag:
+    test r8, r8
+    je short edp_r_mag
+    test rcx, rcx
+    je die
+    neg rcx
+edp_r_mag:
+    test rcx, rcx
+    je die
+    xor rdx, rdx
+    div rcx
+    test rax, rax
+    jz short edp_zero
+    test r9, r9
+    jz short edp_pos
+    neg rax
+    mov rdx, 0x1
+    ret
+edp_zero:
+    xor eax, eax
+    xor edx, edx
+    ret
+edp_pos:
+    xor edx, edx
+    ret
+

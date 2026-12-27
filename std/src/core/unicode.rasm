@@ -1,3 +1,4 @@
+    .section code
 // std.core.unicode：平台无关 Unicode 编码
     .include "../../include/std/core/defs.rasmh"
 

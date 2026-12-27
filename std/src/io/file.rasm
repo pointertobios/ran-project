@@ -1,3 +1,4 @@
+    .section code
 // std.io.file：跨平台文件读写接口；平台实现由本文件间接 include 与调用
     .include "../../include/std/core/defs.rasmh"
     .include "file.linux.rasmh"

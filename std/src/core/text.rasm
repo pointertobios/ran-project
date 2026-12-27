@@ -1,3 +1,4 @@
+    .section code
 // std.core.text：平台无关文本行操作
     .include "../../include/std/core/defs.rasmh"
 

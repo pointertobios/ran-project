@@ -1,4 +1,5 @@
 // ranc 后端汇编文本输出辅助
+    .section code
 
 cg_out_hex64: // rdi=数值 -> 输出 "0x" 与 16 位小写十六进制
 {
@@ -812,6 +813,7 @@ cg_emit_mov_reg_r11: // rdi=目标寄存器编号 -> mov reg, [r11]
 }
 
 
+    .section rodata
 cg_s_0x:
     .str "0x"
 cg_s_0x_end:
@@ -1030,3 +1032,4 @@ cg_s_push_rax_end:
 cg_s_pop:
     .str "    pop "
 cg_s_pop_end:
+    .section code

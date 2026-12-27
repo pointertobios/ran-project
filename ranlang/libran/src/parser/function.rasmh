@@ -1,3 +1,4 @@
+    .section code
 parse_calling_convention: // rdi=fn 关键字 tt 节点 -> rax=名称前 tt, rdx=约定编码, rcx=是否显式
 {
     push rbx

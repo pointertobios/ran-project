@@ -14,6 +14,7 @@
     .include "cg_stmt.rasmh"
     .include "cg_func.rasmh"
 
+    .section code
     .extern ast_ptr, tok1_ptr, ast_enum_ord_get
     .extern out_init, out_append, out_static, out_byte, out_dec, die_simple
     .extern std.io.write_stdout
@@ -39,11 +40,16 @@ generate_program: // rdi=AST 根节点 -> 生成完整汇编文本到 OUT_BUF
     lea rdi, [rel cg_panic_extern]
     lea rsi, [rel cg_panic_extern_end]
     call out_static
+    lea rdi, [rel cg_section_code]
+    lea rsi, [rel cg_section_code_end]
+    call out_static
     mov rdi, CG_VAR_BUF
     call std.buf.init
     mov rdi, CG_GLOB_BUF
     call std.buf.init
     mov rdi, CG_DATA_BUF
+    call std.buf.init
+    mov rdi, CG_INIT_BUF
     call std.buf.init
     mov qword [CG_SLOT_TOP], 0
     mov qword [CG_LABEL_SEQ], 0
@@ -168,6 +174,9 @@ cg_gp_decl_next:
     mov [GP_CUR], rcx
     jmp cg_gp_decl_loop
 cg_gp_decl_done:
+    lea rdi, [rel cg_section_code]
+    lea rsi, [rel cg_section_code_end]
+    call out_static
     // 第三遍：输出函数
     mov rdi, [GP_ROOT]
     call ast_ptr
@@ -197,6 +206,9 @@ cg_gp_func_next:
 cg_gp_func_done:
     call cg_emit_panic_data
     // 追加字符串数据区
+    lea rdi, [rel cg_section_rodata]
+    lea rsi, [rel cg_section_rodata_end]
+    call out_static
     mov rdi, CG_DATA_BUF
     mov rsi, [CG_DATA_BUF + RB_PTR]
     mov rdx, [CG_DATA_BUF + RB_LEN]
@@ -205,6 +217,10 @@ cg_gp_func_done:
     mov rdi, rsi
     mov rsi, rcx
     call out_append
+    lea rdi, [rel cg_section_init_table]
+    lea rsi, [rel cg_section_init_table_end]
+    call out_static
+    call cg_emit_init_table_entries
     xor eax, eax
     add rsp, 0x50
     pop r12
@@ -234,6 +250,9 @@ cg_emit_global_let: // rdi=AN_LET 节点
     jne cg_gl_align_ok
     mov qword [GL_ALIGN], 1
 cg_gl_align_ok:
+    lea rdi, [rel cg_section_data]
+    lea rsi, [rel cg_section_data_end]
+    call out_static
     lea rdi, [rel cg_align_dot]
     lea rsi, [rel cg_align_dot_end]
     call out_static
@@ -278,6 +297,13 @@ cg_gl_res:
     lea rdi, [rel cg_res_close]
     lea rsi, [rel cg_res_close_end]
     call out_static
+    cmp qword [GL_INIT], 0
+    je cg_gl_done
+    mov rdi, [GL_NODE]
+    mov rsi, [GL_INIT]
+    mov rdx, [GL_TYPE]
+    mov rcx, [GL_SIZE]
+    call cg_emit_global_init
 cg_gl_done:
     add rsp, 0x40
     ret
@@ -1266,6 +1292,156 @@ cg_sl_nl:
     ret
 }
 
+cg_init_record: // rdi=初始化函数序号 -> 追加到 CG_INIT_BUF
+{
+    alias IR_SEQ = rsp
+    sub rsp, 0x18
+    mov [IR_SEQ], rdi
+    mov rdi, CG_INIT_BUF
+    mov rsi, [CG_INIT_BUF + RB_LEN]
+    add rsi, 8
+    call std.buf.reserve
+    mov rax, [CG_INIT_BUF + RB_PTR]
+    add rax, [CG_INIT_BUF + RB_LEN]
+    mov rcx, [IR_SEQ]
+    mov [rax], rcx
+    add qword [CG_INIT_BUF + RB_LEN], 8
+    add rsp, 0x18
+    ret
+}
+
+cg_emit_init_table_entries:
+{
+    alias IT_PTR = rsp
+    alias IT_LEN = rsp + 0x8
+    alias IT_I = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov rax, [CG_INIT_BUF + RB_PTR]
+    mov [IT_PTR], rax
+    mov rax, [CG_INIT_BUF + RB_LEN]
+    mov [IT_LEN], rax
+    mov qword [IT_I], 0
+cg_it_loop:
+    mov rax, [IT_I]
+    cmp rax, [IT_LEN]
+    jae cg_it_done
+    lea rdi, [rel cg_init_entry_prefix]
+    lea rsi, [rel cg_init_entry_prefix_end]
+    call out_static
+    mov rax, [IT_PTR]
+    add rax, [IT_I]
+    mov rdi, [rax]
+    call out_dec
+    call cg_emit_nl
+    add qword [IT_I], 8
+    jmp cg_it_loop
+cg_it_done:
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+cg_emit_global_init: // rdi=AN_LET 节点, rsi=初始化表达式, rdx=类型节点, rcx=大小
+{
+    alias GI_NODE = rsp
+    alias GI_EXPR = rsp + 0x8
+    alias GI_TYPE = rsp + 0x10
+    alias GI_SIZE = rsp + 0x18
+    alias GI_SEQ = rsp + 0x20
+    alias GI_DST = rsp + 0x28
+    alias GI_NAME = rsp + 0x30
+    alias GI_NAMELEN = rsp + 0x38
+    alias GI_FRAME = rsp + 0x40
+    push rbx
+    push r12
+    sub rsp, 0x48
+    mov [GI_NODE], rdi
+    mov [GI_EXPR], rsi
+    mov [GI_TYPE], rdx
+    mov [GI_SIZE], rcx
+    mov qword [CG_SLOT_TOP], 0
+    mov qword [CG_VAR_BUF + RB_LEN], 0
+    mov qword [CG_LOOP_DEPTH], 0
+    mov qword [CG_CUR_CONV], 0
+    mov qword [CG_RET_SIZE], 0
+    mov qword [CG_RET_SLOT], 0
+    mov qword [CG_RET_TYPE], 0
+    mov rax, [CG_FUNC_SEQ]
+    mov [GI_SEQ], rax
+    inc qword [CG_FUNC_SEQ]
+    lea rdi, [rel cg_section_code]
+    lea rsi, [rel cg_section_code_end]
+    call out_static
+    lea rdi, [rel cg_init_label_prefix]
+    lea rsi, [rel cg_init_label_prefix_end]
+    call out_static
+    mov rdi, [GI_SEQ]
+    call out_dec
+    lea rdi, [rel cg_colon_nl]
+    lea rsi, [rel cg_colon_nl_end]
+    call out_static
+    lea rdi, [rel cg_push_rbp]
+    lea rsi, [rel cg_push_rbp_end]
+    call out_static
+    lea rdi, [rel cg_mov_rbp_rsp]
+    lea rsi, [rel cg_mov_rbp_rsp_end]
+    call out_static
+    lea rdi, [rel cg_fn_sub_rsp]
+    lea rsi, [rel cg_fn_sub_rsp_end]
+    call out_static
+    mov rax, [OUT_BUF + RB_LEN]
+    add rax, 2
+    mov [CG_PATCH_POS], rax
+    mov rdi, 0
+    call cg_out_hex64
+    call cg_emit_nl
+    mov rdi, [GI_SIZE]
+    call cg_slot_alloc
+    mov [GI_DST], rax
+    mov rdi, [GI_EXPR]
+    mov rsi, [GI_TYPE]
+    mov rdx, [GI_DST]
+    call cg_expr_into_slot
+    mov rdi, [GI_NODE]
+    call cg_node_name
+    mov [GI_NAME], rax
+    mov [GI_NAMELEN], rdx
+    mov rdi, 7
+    mov rsi, [GI_NAME]
+    mov rdx, [GI_NAMELEN]
+    call cg_emit_lea_reg_sym
+    mov rdi, [GI_DST]
+    call cg_emit_lea_r11_off
+    mov rdi, [GI_SIZE]
+    call cg_emit_copy_r11_r10
+    lea rdi, [rel cg_mov_rsp_rbp]
+    lea rsi, [rel cg_mov_rsp_rbp_end]
+    call out_static
+    lea rdi, [rel cg_pop_rbp]
+    lea rsi, [rel cg_pop_rbp_end]
+    call out_static
+    lea rdi, [rel cg_ret]
+    lea rsi, [rel cg_ret_end]
+    call out_static
+    mov rdi, [CG_SLOT_TOP]
+    mov rsi, 16
+    call cg_align_up
+    mov [GI_FRAME], rax
+    mov rdi, [CG_PATCH_POS]
+    mov rsi, [GI_FRAME]
+    call cg_patch_hex64
+    mov rdi, [GI_SEQ]
+    call cg_init_record
+    add rsp, 0x48
+    pop r12
+    pop rbx
+    ret
+}
+
+    .section rodata
 cg_data_Lstr:
     .str "Lstr"
 cg_data_Lstr_end:
@@ -1282,14 +1458,34 @@ cg_data_nl:
     .str "\n"
 cg_data_nl_end:
 
+    .section code
 cg_emit_panic_data:
     lea rdi, [rel cg_panic_data]
     lea rsi, [rel cg_panic_data_end]
     jmp cg_data_static
 
+    .section rodata
 cg_panic_extern:
     .str "    .extern ranlang.panic\n"
 cg_panic_extern_end:
 cg_panic_data:
     .str "Lstr0:\n    .u8 97, 114, 114, 97, 121, 32, 105, 110, 100, 101, 120, 32, 111, 117, 116, 32, 111, 102, 32, 114, 97, 110, 103, 101, 10\n"
 cg_panic_data_end:
+cg_section_code:
+    .str "    .section code\n"
+cg_section_code_end:
+cg_section_data:
+    .str "    .section data\n"
+cg_section_data_end:
+cg_section_rodata:
+    .str "    .section rodata\n"
+cg_section_rodata_end:
+cg_section_init_table:
+    .str "    .section init_table\n    .align 8\n"
+cg_section_init_table_end:
+cg_init_label_prefix:
+    .str "Lcginit"
+cg_init_label_prefix_end:
+cg_init_entry_prefix:
+    .str "    .u64 Lcginit"
+cg_init_entry_prefix_end:

@@ -1,3 +1,4 @@
+    .section code
 // std.mem.copy：std.core.mem.copy 的跨平台包装
     .include "../../include/std/core/mem.rasmh"
 

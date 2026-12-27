@@ -8,9 +8,10 @@ ran-project 是一个从零开始的自举式 x86-64 工具链项目。它不依
 
 ### 工具链
 
-- [`rasm/`](rasm/README.md)：两趟式 x86-64 汇编器，输出 `ROBJ` 目标文件。
-- [`rld/`](rld/README.md)：链接器，生成 ELF64、原始镜像或合并 `ROBJ` 库；格式见
-  [`rld/OBJECT_FORMAT.md`](rld/OBJECT_FORMAT.md)。
+- [`rasm/`](rasm/README.md)：两趟式 x86-64 汇编器，输出 ELF64 `ET_REL` 目标文件。
+- [`rld/`](rld/README.md)：ELF64 `ET_REL` 链接器，按显式链接脚本生成 ELF64 可执行文件或原始镜像，或用
+  `ranlib` 合并目标文件；格式见 [`rld/OBJECT_FORMAT.md`](rld/OBJECT_FORMAT.md)。
+- [`elf-ran/`](elf-ran/README.md)：ELF64 格式库，供 `rasm` 与 `rld` 链接共享 ELF 格式代码与常量。
 - [`texted/`](texted/README.md)：使用 ranlang 编写的行列号文本编辑器，用于通过自身工具链维护源码。
 - [`rmake/`](rmake/README.md)：轻量 Makefile 构建工具。
 - [`ranlang/`](ranlang/libran/README.md)：ranlang 语言项目。
@@ -25,9 +26,9 @@ ran-project 是一个从零开始的自举式 x86-64 工具链项目。它不依
 ### 构建系统
 
 - [`Makefile`](Makefile)：根目录 rmake 构建分发入口，声明 `std`、`rasm`、`rld`、`texted`、`rmake`、
-  `ranlang`、`metaverse` 子项目，并定义 `all`、`install`、`test`、`clean`。
+  `elf-ran`、`ranlang`、`metaverse` 子项目，并定义 `all`、`install`、`test`、`clean`。
 - [`Makefile.common`](Makefile.common)：公共构建变量，基于 `RMAKE_PROJECT_DIR` 定义 `BUILD_DIR`、
-  `INSTALL_DIR`、`RASM`、`RLD`、`RMAKE`、`STD_INCLUDE_DIR`。
+  `INSTALL_DIR`、`RASM`、`RLD`、`RMAKE`、`STD_INCLUDE_DIR`、`ELF_INCLUDE_DIR`、`ELF_RAN`。
 - `build/`：所有中间产物与目标产物，按源码目录结构存放。
 - `.install/`：从 `build/` 安装的当前工具链与库入口。
 
@@ -53,8 +54,16 @@ ran-project 是一个从零开始的自举式 x86-64 工具链项目。它不依
 ### 源码与模块
 
 - 直接被汇编的源码使用 `.rasm` 后缀；被 `.include` 引入的共享源码使用 `.rasmh` 后缀。
-- 源码中不内嵌 ELF 头模板；可执行文件由 `rld elf` 生成，原始镜像由 `rld raw` 生成，多个对象可由
-  `rld ranlib` 合并为新的 `ROBJ`。
+- 源码由命名段组成，文件必须先用 `.section <name>` 显式选择当前段；没有默认段，`.address` 与 `.reserve` 已移除。
+  项目程序按 `code`、`data`、`rodata`、`reserve` 约定命名段，段属性全部由链接脚本显式指定。
+- 源码中不内嵌 ELF 头模板；`rasm` 输出 ELF64 `ET_REL`，对象由 `rld elf --script <file>` 链接为可执行文件，由
+  `rld raw --script <file>` 生成原始镜像，由 `rld ranlib` 合并为新的 `ET_REL`；没有默认链接脚本、默认属性、
+  默认地址或默认入口，入口只由脚本 `entry` 指定（没有 `--entry` 选项）；ranlang 程序使用语言提供的默认链接脚本 `.install/ranlang.rld`。
+- ranlang 生成的可执行文件包含加载型只读 `init_table` 段（全局初始化函数地址数组，末项为 0）；`linux_startup`
+  在进入 `main` 前按顺序遍历调用，链接脚本以 `trailer 8 0` 追加唯一结束项并用 `start_symbol`/`end_symbol`
+  导出 `__init_table_start`/`__init_table_end`。
+- ranlang 默认链接脚本源文件为 `ranlang/ranlang.rld`，安装为 `.install/ranlang.rld`；`ranc` 生成程序、`texted` 与 ranlang 测试程序统一使用它；该默认属于 ranlang 语言层，`rld` 本身仍要求显式 `--script`。
+- `elf-ran` 提供 `rasm`/`rld` 共用的 ELF64 格式代码（常量、文件头/节/程序头/符号/重定位记录写入与对象头校验），库产物为 `libelf_ran.ranlib`；其对外符号统一使用 `elf.<模块>.<函数>` 的 dot 分隔模块路径，公共头为 `elf-ran/include/elf/elf.rasmh`。
 - 标准库分为平台无关的 `std.core` 与可依赖操作系统的其余命名空间；平台实现文件使用
   `.linux.rasm` / `.linux.rasmh` 后缀，且只能被跨平台实现文件间接 include 和调用。
 - 头文件搜索可通过 `--include-dir <dir>` 多次指定；`.include` 相对路径找不到时按指定顺序搜索。
@@ -64,7 +73,7 @@ ran-project 是一个从零开始的自举式 x86-64 工具链项目。它不依
 
 - `build/` 按原程序目录结构保存全部中间产物与目标产物；构建目标不得写入 `.install/`。
 - `install` 目标把 `rasm`、`rld`、`texted`、`rmake`、`ranc`、`libran.ranlib`、`std.ranlib` 与
-  `std.core.ranlib`、`linux_startup.obj` 安装到 `.install/`。
+  `std.core.ranlib`、`linux_startup.obj`、`ranlang.rld` 与 `libelf_ran.ranlib` 安装到 `.install/`。
 - `.install/rasm`、`.install/rld` 与 `.install/rmake` 纳入 git；其它安装产物由 `install` 生成。
 - rmake 的 Makefile 子集见 [`rmake/README.md`](rmake/README.md)。
 

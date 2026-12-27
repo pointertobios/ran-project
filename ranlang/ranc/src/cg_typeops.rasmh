@@ -1,4 +1,5 @@
 // ranc 后端求值与位置地址辅助
+    .section code
 
 cg_emit_load_scalar_slot: // rdi=寄存器编号, rsi=槽偏移, rdx=类型节点 -> 按类型加载到 64 位寄存器
 {
@@ -592,6 +593,8 @@ cg_eval_value_addr: // rdi=表达式节点 -> rax=保存求值结果内存地址
     ret
 }
 
+    .section rodata
 cg_si_mov_rax_r11:
     .str "    mov rax, [r11]\n"
 cg_si_mov_rax_r11_end:
+    .section code

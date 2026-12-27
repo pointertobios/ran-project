@@ -1,0 +1,506 @@
+    .section code
+// rld ELF64 ET_REL 对象解析：节头、符号表、重定位节与输入段登记
+    .include "../defs.rasmh"
+    .include "std/io/file.rasmh"
+    .include "std/io/stdio.rasmh"
+    .include "std/process.rasmh"
+    .include "std/text.rasmh"
+    .include "std/mem/compare.rasmh"
+    .include "std/mem/copy.rasmh"
+    .include "std/mem/fill.rasmh"
+    .include "std/mem/allocate.rasmh"
+    .include "std/parse.rasmh"
+    .include "elf/elf.rasmh"
+
+    .extern nb_alloc, str_nul_len, isec_ptr, obj_ptr, ndie
+
+    .u8 0x90
+    .export parse_elf_object
+parse_elf_object: // rdi=对象索引, rsi=文件指针, rdx=文件大小
+{
+    alias PO_IDX = rsp + 0x00
+    alias PO_FILE = rsp + 0x08
+    alias PO_SIZE = rsp + 0x10
+    alias PO_SHDR = rsp + 0x18
+    alias PO_SHNUM = rsp + 0x20
+    alias PO_SHSTR = rsp + 0x28
+    alias PO_SHSIZE = rsp + 0x30
+    alias PO_SYMHDR = rsp + 0x38
+    alias PO_SYMSHNDX = rsp + 0x40
+    alias PO_SYMPTR = rsp + 0x48
+    alias PO_SYMCNT = rsp + 0x50
+    alias PO_STRTAB = rsp + 0x58
+    alias PO_STRSIZE = rsp + 0x60
+    alias PO_MAP = rsp + 0x68
+    alias PO_SHNDX = rsp + 0x70
+    alias PO_TMP = rsp + 0x78
+    alias PO_RELA = rsp + 0x80
+    alias PO_RELACNT = rsp + 0x88
+    alias PO_RELAIDX = rsp + 0x90
+    alias PO_RELSYM = rsp + 0x98
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0xa0
+    mov [PO_IDX], rdi
+    mov [PO_FILE], rsi
+    mov [PO_SIZE], rdx
+    mov rdi, [PO_IDX]
+    call obj_ptr
+    mov r12, rax
+    mov rax, [PO_FILE]
+    mov [r12 + RO_FILE], rax
+    mov rax, [PO_SIZE]
+    mov [r12 + RO_SIZE], rax
+    mov rdi, [PO_FILE]
+    mov rsi, [PO_SIZE]
+    call elf.ehdr.check_object
+    test rax, rax
+    je ndie
+    mov rbx, [PO_FILE]
+    mov rax, [rbx + 0x28]
+    mov [PO_SHDR], rax
+    movzx rax, word [rbx + 0x3c]
+    mov [PO_SHNUM], rax
+    test rax, rax
+    je ndie
+    movzx rcx, word [rbx + 0x3e]
+    mov [PO_TMP], rcx
+    cmp rcx, rax
+    jae ndie
+    mov rax, [PO_SHDR]
+    cmp rax, [PO_SIZE]
+    mov rax, [PO_SHNUM]
+    mov rcx, 64
+    imul rax, rcx
+    mov rcx, [PO_SHDR]
+    add rcx, rax
+    jc ndie
+    cmp rcx, [PO_SIZE]
+    ja ndie
+    mov rax, [PO_SHDR]
+    add rax, rbx
+    mov [r12 + RO_SHDR], rax
+    mov rcx, [PO_SHNUM]
+    mov [r12 + RO_SHNUM], rcx
+// 定位 .shstrtab
+    mov rax, [PO_TMP]
+    mov rcx, rax
+    shl rax, 6
+    add rax, [r12 + RO_SHDR]
+    mov r13, rax
+    cmp dword [r13 + 0x04], 3
+    jne ndie
+    mov r14, [r13 + 0x18]
+    mov r15, [r13 + 0x20]
+    mov rdx, [PO_SIZE]
+    cmp r14, rdx
+    ja ndie
+    mov rax, rdx
+    sub rax, r14
+    cmp r15, rax
+    ja ndie
+    add r14, rbx
+    mov [r12 + RO_SHSTR], r14
+    mov [r12 + RO_SHSIZE], r15
+// 分配 shndx -> 输入段索引+1 映射
+    mov rax, [PO_SHNUM]
+    shl rax, 3
+    mov [PO_TMP], rax
+    mov rdi, rax
+    call std.mem.allocate
+    test rax, rax
+    je ndie
+    mov [r12 + RO_SECMAP], rax
+    mov [PO_MAP], rax
+    mov rdi, rax
+    mov rsi, [PO_TMP]
+    xor edx, edx
+    call std.mem.fill
+// 扫描段头，建立输入段
+    mov qword [PO_SHNDX], 1
+    mov qword [PO_SYMHDR], 0
+    mov qword [PO_SYMSHNDX], 0
+    .u8 0x90
+po_sec_loop:
+    mov rax, [PO_SHNDX]
+    cmp rax, [PO_SHNUM]
+    jae po_sec_done
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [r12 + RO_SHDR]
+    mov r13, rcx
+    mov eax, dword [r13 + 0x00]
+    mov [PO_TMP], rax
+    cmp rax, [r12 + RO_SHSIZE]
+    jae ndie
+    mov r14, [r12 + RO_SHSTR]
+    add r14, rax
+    mov rdi, r14
+    mov rsi, [r12 + RO_SHSIZE]
+    sub rsi, rax
+    call str_nul_len
+    mov r15, rax
+    mov eax, dword [r13 + 0x04]
+    cmp eax, 1
+    je po_data_sec
+    cmp eax, 8
+    je po_data_sec
+    cmp eax, 2
+    je po_symtab_sec
+    cmp eax, 3
+    je po_skip_sec
+    cmp eax, 4
+    je po_skip_sec
+    cmp eax, 0
+    je po_skip_sec
+    jmp ndie
+    .u8 0x90
+po_data_sec:
+    mov [PO_TMP], rax
+    mov rax, [r13 + 0x18]
+    mov [PO_RELA], rax
+    mov rax, [r13 + 0x20]
+    mov [PO_RELACNT], rax
+    cmp qword [PO_TMP], 1
+    jne po_data_nobits
+    mov rcx, [PO_RELA]
+    cmp rcx, [PO_SIZE]
+    ja ndie
+    mov rdx, [PO_SIZE]
+    sub rdx, rcx
+    cmp [PO_RELACNT], rdx
+    ja ndie
+    add rcx, [PO_FILE]
+    mov [PO_RELAIDX], rcx
+    jmp po_data_range_ok
+    .u8 0x90
+po_data_nobits:
+    mov qword [PO_RELAIDX], 0
+    .u8 0x90
+po_data_range_ok:
+    mov rdi, R_IN_SECS
+    mov rsi, RI_ENTRY_SIZE
+    call nb_alloc
+    mov rbx, rax
+    mov rax, [PO_IDX]
+    mov [rbx + RI_OBJ], rax
+    mov rax, [PO_SHNDX]
+    mov [rbx + RI_SHNDX], rax
+    mov rcx, [PO_TMP]
+    mov [rbx + RI_TYPE], rcx
+    mov rax, [r13 + 0x30]
+    test rax, rax
+    jne po_align_ok
+    mov eax, 1
+    .u8 0x90
+po_align_ok:
+    mov [rbx + RI_ALIGN], rax
+    mov rax, [PO_RELACNT]
+    mov [rbx + RI_SIZE], rax
+    mov [rbx + RI_ORIGSIZE], rax
+    mov rax, [PO_RELAIDX]
+    mov [rbx + RI_DATA], rax
+    mov [rbx + RI_ORIGDATA], rax
+    mov [rbx + RI_NAME_PTR], r14
+    mov [rbx + RI_NAME_LEN], r15
+    mov qword [rbx + RI_OUT], 0
+    mov qword [rbx + RI_FLAGS], 0
+    mov rcx, rbx
+    sub rcx, [R_IN_SECS + NB_BASE]
+    mov rax, rcx
+    mov rcx, 0x70
+    xor edx, edx
+    div rcx
+    add rax, 1
+    mov rcx, [PO_MAP]
+    mov rdx, [PO_SHNDX]
+    shl rdx, 3
+    add rcx, rdx
+    mov [rcx], rax
+    jmp po_sec_next
+    .u8 0x90
+po_symtab_sec:
+    cmp qword [PO_SYMHDR], 0
+    jne ndie
+    mov [PO_SYMHDR], r13
+    mov rax, [PO_SHNDX]
+    mov [PO_SYMSHNDX], rax
+    mov rax, [r13 + 0x18]
+    mov rcx, [r13 + 0x20]
+    mov rdx, [PO_SIZE]
+    cmp rax, rdx
+    ja ndie
+    sub rdx, rax
+    cmp rcx, rdx
+    ja ndie
+    jmp po_sec_next
+    .u8 0x90
+po_skip_sec:
+    .u8 0x90
+po_sec_next:
+    add qword [PO_SHNDX], 1
+    jmp po_sec_loop
+    .u8 0x90
+po_sec_done:
+    mov r13, [PO_SYMHDR]
+    test r13, r13
+    je ndie
+    cmp dword [r13 + 0x04], 2
+    jne ndie
+    cmp qword [r13 + 0x38], 24
+    jne ndie
+    mov rax, [r13 + 0x20]
+    mov rcx, 24
+    xor edx, edx
+    div rcx
+    mov [PO_SYMCNT], rax
+    mov [PO_SYMCNT], rax
+    mov rax, [r13 + 0x18]
+    add rax, [PO_FILE]
+    mov [PO_SYMPTR], rax
+    mov eax, dword [r13 + 0x28]
+    cmp rax, [PO_SHNUM]
+    jae ndie
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [r12 + RO_SHDR]
+    cmp dword [rcx + 0x04], 3
+    jne ndie
+    mov r14, [rcx + 0x18]
+    mov r15, [rcx + 0x20]
+    mov rdx, [PO_SIZE]
+    cmp r14, rdx
+    ja ndie
+    mov rax, rdx
+    sub rax, r14
+    cmp r15, rax
+    ja ndie
+    add r14, [PO_FILE]
+    mov [r12 + RO_STRTAB], r14
+    mov [r12 + RO_STRSIZE], r15
+// 解析符号表
+    mov rax, [R_SYMS + NB_END]
+    sub rax, [R_SYMS + NB_BASE]
+    mov rcx, 0x58
+    xor edx, edx
+    div rcx
+    mov [r12 + RO_SYM_BASE], rax
+    mov r15, [PO_SYMCNT]
+    mov [r12 + RO_SYMCOUNT], r15
+    mov qword [PO_SHNDX], 0
+    .u8 0x90
+po_sym_loop:
+    mov rax, [PO_SHNDX]
+    cmp rax, [PO_SYMCNT]
+    jae po_sym_done
+    mov rcx, rax
+    mov rdx, 24
+    imul rcx, rdx
+    add rcx, [PO_SYMPTR]
+    mov r13, rcx
+    mov eax, dword [r13 + 0]
+    mov [PO_TMP], rax
+    cmp rax, [r12 + RO_STRSIZE]
+    jae ndie
+    mov rbx, [r12 + RO_STRTAB]
+    add rbx, rax
+    mov rdi, rbx
+    mov rsi, [r12 + RO_STRSIZE]
+    sub rsi, rax
+    call str_nul_len
+    mov [PO_RELA], rax
+    movzx eax, byte [r13 + 4]
+    mov r14d, eax
+    shr eax, 4
+    cmp eax, 1
+    jbe po_bind_ok
+    jmp ndie
+    .u8 0x90
+po_bind_ok:
+    mov [PO_RELACNT], rax
+    mov eax, r14d
+    and eax, 0xf
+    test eax, eax
+    jne ndie
+    movzx eax, word [r13 + 6]
+    mov [PO_RELAIDX], rax
+    mov r8, [r13 + 8]
+    mov [PO_TMP], r8
+    mov r9, [r13 + 16]
+    test rax, rax
+    jne po_sym_def
+    xor r14d, r14d
+    jmp po_sym_shndx_done
+    .u8 0x90
+po_sym_def:
+    cmp rax, [PO_SHNUM]
+    jae ndie
+    mov rcx, [R_OBJS + NB_BASE]
+    mov rdx, [PO_IDX]
+    mov r10, rdx
+    shl r10, 5
+    shl rdx, 6
+    add r10, rdx
+    add rcx, r10
+    mov rdx, [rcx + RO_SECMAP]
+    mov rcx, rax
+    shl rcx, 3
+    add rdx, rcx
+    mov r14, [rdx]
+    test r14, r14
+    je ndie
+    mov [PO_RELAIDX], r14
+    mov rdi, r14
+    call isec_ptr
+    mov rcx, [rax + RI_SIZE]
+    mov rdx, [PO_TMP]
+    cmp rdx, rcx
+    ja ndie
+    sub rcx, rdx
+    cmp r9, rcx
+    ja ndie
+    mov r14, [PO_RELAIDX]
+    .u8 0x90
+po_sym_shndx_done:
+    mov rdi, R_SYMS
+    mov rsi, RS_ENTRY_SIZE
+    call nb_alloc
+    mov r9, [r13 + 16]
+    mov rcx, [PO_IDX]
+    mov [rax + RS_OBJ], rcx
+    mov [rax + RS_ISEC], r14
+    mov [rax + RS_NAME_PTR], rbx
+    mov rcx, [PO_RELA]
+    mov [rax + RS_NAME_LEN], rcx
+    mov rcx, [PO_TMP]
+    mov [rax + RS_VALUE], rcx
+    mov [rax + RS_SIZE], r9
+    mov rcx, [PO_RELACNT]
+    mov [rax + RS_BIND], rcx
+    mov rcx, [PO_SHNDX]
+    mov [rax + RS_ELFIDX], rcx
+    mov qword [rax + RS_ADDR], 0
+    mov qword [rax + RS_KEEP], 0
+    mov qword [rax + RS_ORIGVAL], 0
+    add qword [PO_SHNDX], 1
+    jmp po_sym_loop
+    .u8 0x90
+po_sym_done:
+// 解析 RELA 段
+    mov qword [PO_SHNDX], 1
+    .u8 0x90
+po_rela_sec_loop:
+    mov rax, [PO_SHNDX]
+    cmp rax, [PO_SHNUM]
+    jae po_done
+    mov rcx, rax
+    shl rcx, 6
+    add rcx, [r12 + RO_SHDR]
+    mov r13, rcx
+    cmp dword [r13 + 0x04], 4
+    jne po_rela_sec_next
+    cmp qword [r13 + 0x38], 24
+    jne ndie
+    mov eax, dword [r13 + 0x28]
+    cmp rax, [PO_SYMSHNDX]
+    jne ndie
+    mov eax, dword [r13 + 0x2c]
+    mov [PO_TMP], rax
+    cmp rax, [PO_SHNUM]
+    jae ndie
+    mov rcx, [r12 + RO_SECMAP]
+    mov rdx, rax
+    shl rdx, 3
+    add rcx, rdx
+    mov r14, [rcx]
+    test r14, r14
+    je ndie
+    mov rdi, r14
+    call isec_ptr
+    mov rbp, rax
+    cmp qword [rbp + RI_TYPE], 1
+    jne ndie
+    mov rax, [r13 + 0x18]
+    mov rcx, [r13 + 0x20]
+    mov rdx, [PO_SIZE]
+    cmp rax, rdx
+    ja ndie
+    sub rdx, rax
+    cmp rcx, rdx
+    ja ndie
+    mov rax, rcx
+    mov rcx, 24
+    xor edx, edx
+    div rcx
+    mov [PO_RELA], rax
+    mov rax, [r13 + 0x18]
+    add rax, [PO_FILE]
+    mov r15, rax
+    mov qword [PO_RELAIDX], 0
+    .u8 0x90
+po_rela_loop:
+    mov rax, [PO_RELAIDX]
+    cmp rax, [PO_RELA]
+    jae po_rela_sec_next
+    mov rcx, rax
+    mov rdx, 24
+    imul rcx, rdx
+    add rcx, r15
+    mov rbx, rcx
+    mov rax, [rbx + 0]
+    mov [PO_SYMHDR], rax
+    mov r9, [rbx + 8]
+    mov rax, [rbx + 0x10]
+    mov [PO_SYMPTR], rax
+    mov rax, r9
+    shr rax, 32
+    cmp rax, [PO_SYMCNT]
+    jae ndie
+    add rax, [r12 + RO_SYM_BASE]
+    mov [PO_RELSYM], rax
+    mov eax, r9d
+    mov [PO_RELACNT], rax
+    mov rdi, rax
+    call elf.records.reloc_width
+    test rax, rax
+    je ndie
+    mov rdx, [rbp + RI_SIZE]
+    mov rcx, [PO_SYMHDR]
+    add rcx, rax
+    cmp rcx, rdx
+    ja ndie
+    mov rdi, R_RELOCS
+    mov rsi, RR_ENTRY_SIZE
+    call nb_alloc
+    mov rcx, r14
+    mov [rax + RR_ISEC], rcx
+    mov rcx, [PO_SYMHDR]
+    mov [rax + RR_OFF], rcx
+    mov rcx, [PO_RELSYM]
+    mov [rax + RR_SYM], rcx
+    mov rcx, [PO_RELACNT]
+    mov [rax + RR_TYPE], rcx
+    mov rcx, [PO_SYMPTR]
+    mov [rax + RR_ADDEND], rcx
+    mov qword [rax + RR_FLAGS], 0
+    add qword [PO_RELAIDX], 1
+    jmp po_rela_loop
+    .u8 0x90
+po_rela_sec_next:
+    add qword [PO_SHNDX], 1
+    jmp po_rela_sec_loop
+    .u8 0x90
+po_done:
+    add rsp, 0xa0
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+}

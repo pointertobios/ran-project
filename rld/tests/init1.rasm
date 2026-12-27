@@ -1,0 +1,13 @@
+    .section code
+    .export init_a
+init_a:
+    .u8 0xc3
+    .section init_table
+    .align 8
+    .u64 init_a
+    .section data
+    .align 8
+bounds:
+    .u64 __s
+    .u64 __e
+    .extern __s, __e

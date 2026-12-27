@@ -1,0 +1,2 @@
+    .section extra
+    .u8 0xaa, 0xbb

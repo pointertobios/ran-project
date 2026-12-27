@@ -1,3 +1,4 @@
+    .section code
 // rmake — 面向 ran-project 的轻量 makefile 构建工具
 // 支持变量（= += ?= :=）、include、subproject、内建变量 RMAKE_PROJECT_DIR、目标/依赖规则、% 模式规则、.PHONY、自动变量 $@ $< $^ $*；
 // 配方行可用空格或制表符缩进（不强制制表符），配方经系统 shell 执行；默认读取当前目录 Makefile。
@@ -2578,6 +2579,7 @@ L_rg_exit:
     ret
 
 // ==== 只读数据 ====
+    .section rodata
 default_makefile:
     .str "Makefile"
 subproject_kw:
@@ -2595,3 +2597,5 @@ rmake_project_dir_name:
 project_dir_dot:
     .str "."
 
+    .section reserve
+    .u8 res(0x1000)

@@ -1,3 +1,4 @@
+    .section code
 init_root_dir: // 以 FILE_PATH 初始化根模块目录与文件表
 {
     alias IRD_PATH = rsp

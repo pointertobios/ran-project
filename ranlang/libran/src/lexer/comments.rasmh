@@ -1,3 +1,4 @@
+    .section code
 lex_scan_ws:
 lex_scan_ws_loop:
     mov rax, [LEX_PTR]

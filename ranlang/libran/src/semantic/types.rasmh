@@ -1,3 +1,4 @@
+    .section code
 sem_apply_rst_mut: // rdi=源 RST Type 节点, rsi=目标描述节点
 {
     alias SARM_SRC = rsp

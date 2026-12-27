@@ -1,0 +1,93 @@
+// elf-ran 内部/公共常量：ELF64 小端 x86-64 头、节、程序头、符号与重定位字段偏移及类型属性
+
+// ==== 文件头 ====
+alias ELF_MAGIC = 0x00010102464c457f
+alias ELF_EHDR_SIZE = 64
+alias ELF_PHDR_SIZE = 56
+alias ELF_SHDR_SIZE = 64
+alias ELF_SYM_SIZE = 24
+alias ELF_RELA_SIZE = 24
+
+alias ELF_ET_REL = 1
+alias ELF_ET_EXEC = 2
+alias ELF_EM_X86_64 = 0x3e
+alias ELF_EV_CURRENT = 1
+
+alias ELF_EHDR_E_TYPE = 0x10
+alias ELF_EHDR_E_MACHINE = 0x12
+alias ELF_EHDR_E_VERSION = 0x14
+alias ELF_EHDR_E_ENTRY = 0x18
+alias ELF_EHDR_E_PHOFF = 0x20
+alias ELF_EHDR_E_SHOFF = 0x28
+alias ELF_EHDR_E_FLAGS = 0x30
+alias ELF_EHDR_E_EHSIZE = 0x34
+alias ELF_EHDR_E_PHENTSIZE = 0x36
+alias ELF_EHDR_E_PHNUM = 0x38
+alias ELF_EHDR_E_SHENTSIZE = 0x3a
+alias ELF_EHDR_E_SHNUM = 0x3c
+alias ELF_EHDR_E_SHSTRNDX = 0x3e
+
+// ==== 程序头 ====
+alias ELF_PHDR_P_TYPE = 0x00
+alias ELF_PHDR_P_FLAGS = 0x04
+alias ELF_PHDR_P_OFFSET = 0x08
+alias ELF_PHDR_P_VADDR = 0x10
+alias ELF_PHDR_P_PADDR = 0x18
+alias ELF_PHDR_P_FILESZ = 0x20
+alias ELF_PHDR_P_MEMSZ = 0x28
+alias ELF_PHDR_P_ALIGN = 0x30
+
+alias ELF_PT_LOAD = 1
+alias ELF_PF_X = 1
+alias ELF_PF_W = 2
+alias ELF_PF_R = 4
+alias ELF_PAGE_SIZE = 0x1000
+
+// ==== 节头 ====
+alias ELF_SHDR_SH_NAME = 0x00
+alias ELF_SHDR_SH_TYPE = 0x04
+alias ELF_SHDR_SH_FLAGS = 0x08
+alias ELF_SHDR_SH_ADDR = 0x10
+alias ELF_SHDR_SH_OFFSET = 0x18
+alias ELF_SHDR_SH_SIZE = 0x20
+alias ELF_SHDR_SH_LINK = 0x28
+alias ELF_SHDR_SH_INFO = 0x2c
+alias ELF_SHDR_SH_ADDALIGN = 0x30
+alias ELF_SHDR_SH_ENTSIZE = 0x38
+
+alias ELF_SHT_NULL = 0
+alias ELF_SHT_PROGBITS = 1
+alias ELF_SHT_SYMTAB = 2
+alias ELF_SHT_STRTAB = 3
+alias ELF_SHT_RELA = 4
+alias ELF_SHT_NOBITS = 8
+
+alias ELF_SHF_WRITE = 1
+alias ELF_SHF_ALLOC = 2
+alias ELF_SHF_EXECINSTR = 4
+
+// ==== 符号表 ====
+alias ELF_SYM_ST_NAME = 0x00
+alias ELF_SYM_ST_INFO = 0x04
+alias ELF_SYM_ST_OTHER = 0x05
+alias ELF_SYM_ST_SHNDX = 0x06
+alias ELF_SYM_ST_VALUE = 0x08
+alias ELF_SYM_ST_SIZE = 0x10
+
+alias ELF_STB_LOCAL = 0
+alias ELF_STB_GLOBAL = 1
+alias ELF_SHN_UNDEF = 0
+
+// ==== 重定位 ====
+alias ELF_RELA_R_OFFSET = 0x00
+alias ELF_RELA_R_INFO = 0x08
+alias ELF_RELA_R_ADDEND = 0x10
+
+alias ELF_R_X86_64_64 = 1
+alias ELF_R_X86_64_PC32 = 2
+alias ELF_R_X86_64_32 = 10
+alias ELF_R_X86_64_32S = 11
+alias ELF_R_X86_64_16 = 12
+alias ELF_R_X86_64_PC16 = 13
+alias ELF_R_X86_64_8 = 14
+alias ELF_R_X86_64_PC8 = 15

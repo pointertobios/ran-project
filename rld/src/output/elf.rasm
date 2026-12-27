@@ -1,0 +1,309 @@
+    .section code
+// rld ELF64 可执行文件输出：程序头、节头、.shstrtab 与映像写入
+    .include "../defs.rasmh"
+    .include "std/io/file.rasmh"
+    .include "std/mem/compare.rasmh"
+    .include "std/mem/copy.rasmh"
+    .include "std/mem/allocate.rasmh"
+    .include "std/mem/fill.rasmh"
+    .include "elf/elf.rasmh"
+
+    .extern align_up_value, build_load_groups, fill_output_content, nb_init, nb_zero, out_count_r, out_ptr, resolve_relocs_new, sym_ptr, ndie, std.io.file.write_file, std.io.file.chmod
+    .u8 0x90
+    .export output_elf
+output_elf: // 生成 ELF64 可执行文件并写出
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    call out_count_r
+    mov [R_TMP9], rax
+    mov qword [R_TMP10], 0
+    mov qword [R_TMP11], 1
+    mov r12, 1
+    .u8 0x90
+oelf_pre_loop:
+    mov rax, [R_TMP9]
+    cmp r12, rax
+    ja oelf_pre_done
+    mov rdi, r12
+    call out_ptr
+    mov rbx, rax
+    cmp qword [rbx + OS_EMITTED], 0
+    je oelf_pre_next
+    mov rax, [R_TMP10]
+    add rax, 1
+    mov [R_TMP10], rax
+    mov [rbx + OS_SHNDX], rax
+    mov rcx, [rbx + OS_NAME_LEN]
+    add rcx, 1
+    add [R_TMP11], rcx
+    .u8 0x90
+oelf_pre_next:
+    add r12, 1
+    jmp oelf_pre_loop
+    .u8 0x90
+oelf_pre_done:
+    add qword [R_TMP11], 10
+    mov rax, [R_FILECUR]
+    add rax, 0x1000
+    mov [R_TMP14], rax
+    add rax, [R_TMP11]
+    mov rdi, rax
+    mov rsi, 8
+    call align_up_value
+    mov [R_TMP12], rax
+    mov rcx, [R_TMP10]
+    add rcx, 2
+    mov [R_TMP13], rcx
+    mov rdx, 64
+    imul rcx, rdx
+    add rax, rcx
+    mov [R_TMP15], rax
+    mov rdi, R_OUTBUF
+    call nb_init
+    mov rdi, R_OUTBUF
+    mov rsi, [R_TMP15]
+    call nb_zero
+    mov [R_TMP8], rax
+    mov r12, rax
+    mov rdi, r12
+    mov rsi, 0x1000
+    call fill_output_content
+    mov rdi, r12
+    mov rsi, 0x1000
+    call resolve_relocs_new
+    // 写 .shstrtab
+    mov r13, r12
+    add r13, [R_TMP14]
+    mov byte [r13], 0
+    add r13, 1
+    mov r14, 1
+    .u8 0x90
+oelf_shstr_loop:
+    mov rax, [R_TMP9]
+    cmp r14, rax
+    ja oelf_shstr_done
+    mov rdi, r14
+    call out_ptr
+    mov rbx, rax
+    cmp qword [rbx + OS_EMITTED], 0
+    je oelf_shstr_next
+    mov rdi, r13
+    mov rsi, [rbx + OS_NAME_PTR]
+    mov rdx, [rbx + OS_NAME_LEN]
+    call std.mem.copy
+    add r13, [rbx + OS_NAME_LEN]
+    mov byte [r13], 0
+    add r13, 1
+    .u8 0x90
+oelf_shstr_next:
+    add r14, 1
+    jmp oelf_shstr_loop
+    .u8 0x90
+oelf_shstr_done:
+    lea rsi, [rel elf_shstrtab_name]
+    mov rcx, 9
+    .u8 0x90
+oelf_shstr_fixed:
+    test rcx, rcx
+    je oelf_shstr_fixed_done
+    mov al, [rsi]
+    mov [r13], al
+    add rsi, 1
+    add r13, 1
+    sub rcx, 1
+    jmp oelf_shstr_fixed
+    .u8 0x90
+oelf_shstr_fixed_done:
+    mov byte [r13], 0
+    // 构建 PT_LOAD 组
+    mov rdi, [R_TMP10]
+    test rdi, rdi
+    jne oelf_grp_alloc
+    mov rdi, 1
+    .u8 0x90
+oelf_grp_alloc:
+    mov rcx, 0x50
+    imul rdi, rcx
+    push rdi
+    call std.mem.allocate
+    pop rdi
+    test rax, rax
+    je ndie
+    mov rbx, rax
+    mov rdi, rax
+    mov rsi, [R_TMP10]
+    test rsi, rsi
+    jne oelf_grp_fill
+    mov rsi, 1
+    .u8 0x90
+oelf_grp_fill:
+    mov rcx, 0x50
+    imul rsi, rcx
+    xor edx, edx
+    call std.mem.fill
+    mov rdi, rbx
+    call build_load_groups
+    mov [R_TMP17], rax
+    mov [R_TMP16], rbx
+    // ELF 头
+    mov rbx, r12
+    mov rdi, [R_ENTRY_SYM]
+    call sym_ptr
+    mov rsi, [rax + RS_ADDR]
+    mov rdi, rbx
+    mov rdx, 0x40
+    mov rcx, [R_TMP12]
+    mov r8, [R_TMP17]
+    mov r9, [R_TMP13]
+    call elf.ehdr.write_exec
+    // 程序头
+    mov r13, 0
+    mov r14, [R_TMP16]
+    .u8 0x90
+oelf_ph_loop:
+    cmp r13, [R_TMP17]
+    jae oelf_ph_done
+    mov rax, r13
+    mov rcx, 0x50
+    imul rax, rcx
+    mov rbp, r14
+    add rbp, rax
+    mov rax, r13
+    mov rcx, 56
+    imul rax, rcx
+    lea rdi, [rbx + 0x40]
+    add rdi, rax
+    mov dword [rdi + 0x00], 1
+    mov rax, [rbp + 0x00]
+    xor rcx, rcx
+    test rax, 1
+    je oelf_pf_now
+    or rcx, 4
+    .u8 0x90
+oelf_pf_now:
+    test rax, 2
+    je oelf_pf_nox
+    or rcx, 2
+    .u8 0x90
+oelf_pf_nox:
+    test rax, 4
+    je oelf_pf_ok
+    or rcx, 1
+    .u8 0x90
+oelf_pf_ok:
+    mov esi, ecx
+    mov rdx, [rbp + 0x18]
+    add rdx, 0x1000
+    mov rcx, [rbp + 0x20]
+    mov r8, [rbp + 0x28]
+    mov r9, [rbp + 0x30]
+    mov r10, rdx
+    and r10, 0xfff
+    mov r11, rcx
+    and r11, 0xfff
+    cmp r10, r11
+    jne ndie
+    call elf.records.phdr_load
+    add r13, 1
+    jmp oelf_ph_loop
+    .u8 0x90
+oelf_ph_done:
+    // 节头
+    mov r15, r12
+    add r15, [R_TMP12]
+    mov qword [R_TMP19], 1
+    mov r14, 1
+    .u8 0x90
+oelf_sh_loop:
+    mov rax, [R_TMP9]
+    cmp r14, rax
+    ja oelf_sh_done
+    mov rdi, r14
+    call out_ptr
+    mov rbx, rax
+    cmp qword [rbx + OS_EMITTED], 0
+    je oelf_sh_next
+    mov rcx, [rbx + OS_SHNDX]
+    mov r13, rcx
+    shl r13, 6
+    add r13, r15
+    mov rax, [R_TMP19]
+    mov dword [r13 + 0x00], eax
+    mov rcx, [rbx + OS_NAME_LEN]
+    add rcx, 1
+    add [R_TMP19], rcx
+    mov rax, [rbx + OS_TYPE]
+    mov dword [r13 + 0x04], eax
+    mov rax, [rbx + OS_VADDR]
+    mov [r13 + 0x10], rax
+    mov rax, [rbx + OS_FILE_OFF]
+    add rax, 0x1000
+    mov [r13 + 0x18], rax
+    mov rax, [rbx + OS_SIZE]
+    mov [r13 + 0x20], rax
+    mov rax, [rbx + OS_ALIGN]
+    mov [r13 + 0x30], rax
+    cmp qword [rbx + OS_LOAD], 1
+    jne oelf_sh_next
+    mov qword [R_TMP18], 2
+    mov rax, [rbx + OS_PERM]
+    test rax, 2
+    je oelf_sh_now
+    or qword [R_TMP18], 1
+    .u8 0x90
+oelf_sh_now:
+    test rax, 4
+    je oelf_sh_nox
+    or qword [R_TMP18], 4
+    .u8 0x90
+oelf_sh_nox:
+    mov rax, [R_TMP18]
+    mov [r13 + 0x08], rax
+    .u8 0x90
+oelf_sh_next:
+    add r14, 1
+    jmp oelf_sh_loop
+    .u8 0x90
+oelf_sh_done:
+    mov rcx, [R_TMP10]
+    add rcx, 1
+    shl rcx, 6
+    add rcx, r15
+    mov rax, [R_TMP19]
+    mov dword [rcx + 0x00], eax
+    mov dword [rcx + 0x04], 3
+    mov rax, [R_TMP14]
+    mov [rcx + 0x18], rax
+    mov rax, [R_TMP11]
+    mov [rcx + 0x20], rax
+    mov qword [rcx + 0x30], 1
+    mov rdi, [R_OUTPATH]
+    mov rsi, [R_OUTLEN]
+    mov rdx, r12
+    mov rcx, [R_TMP15]
+    call std.io.file.write_file
+    test rax, rax
+    js ndie
+    mov rdi, [R_OUTPATH]
+    mov rsi, [R_OUTLEN]
+    mov edx, 0x1ed
+    call std.io.file.chmod
+    test rax, rax
+    js ndie
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+    .section rodata
+    .u8 0x90
+elf_shstrtab_name:
+    .str ".shstrtab"
+

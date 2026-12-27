@@ -1,0 +1,9 @@
+keep *
+output bin {
+    load
+    perm rx
+    type progbits
+    align 16
+    vaddr 0
+    input bin
+}

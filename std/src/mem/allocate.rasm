@@ -1,3 +1,4 @@
+    .section code
 // std.mem.allocate：操作系统页分配与 std.core.allocator 的跨平台包装
     .include "../../include/std/core/defs.rasmh"
     .include "allocate.linux.rasmh"
@@ -93,5 +94,6 @@ std.mem.deallocate: // rdi=ptr -> rax=0 或 -1
 
 // std.mem 包装维护的 std.core.allocator 分配器结构
     .export std.mem.allocator
+    .section data
 std.mem.allocator:
     .u64 0

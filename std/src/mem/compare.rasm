@@ -1,3 +1,4 @@
+    .section code
 // std.mem.compare：std.core.mem.compare 的跨平台包装
     .include "../../include/std/core/mem.rasmh"
 

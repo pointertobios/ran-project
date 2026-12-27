@@ -1,6 +1,7 @@
 // libran 前端错误状态记录与库调用边界的错误返回
     .include "defs.rasmh"
 
+    .section code
     .extern tok1_ptr, tt_ptr
 
     .export libran_error_simple
@@ -63,6 +64,7 @@ libran_abort:
     mov rax, -1
     ret
 
+    .section rodata
 libran_oom_msg:
     .str "out of memory"
 libran_oom_msg_end:

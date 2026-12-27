@@ -1,4 +1,5 @@
 // ranc 后端名称、符号表、槽分配与内存拷贝辅助
+    .section code
 
 cg_bytes_equal: // rdi=p1, rsi=l1, rdx=p2, rcx=l2 -> eax=1/0
     cmp rsi, rcx
@@ -876,6 +877,7 @@ cg_zs_done:
     ret
 }
 
+    .section rodata
 cg_v_lea_r10:
     .str "    lea r10, [rbp - "
 cg_v_lea_r10_end:
@@ -919,3 +921,4 @@ cg_dup_forward_setup_end:
 cg_dup_forward_body:
     .str "    mov al, byte [r9]\n    mov byte [r8], al\n    inc r9\n    inc r8\n    dec rcx\n"
 cg_dup_forward_body_end:
+    .section code

@@ -1,3 +1,4 @@
+    .section code
 // std.buf：std.core.buf 的跨平台动态缓冲区包装
     .include "../include/std/core/defs.rasmh"
     .include "../include/std/core/buf.rasmh"

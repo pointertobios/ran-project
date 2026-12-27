@@ -2,22 +2,20 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-mkdir -p "$ROOT/build/rld/tests"
-TMP="$ROOT/build/rld/tests/tmp-$$"
-mkdir -p "$TMP"
-trap 'rm -rf "$TMP"' EXIT
-
 RASM="$ROOT/.install/rasm"
 RLD="$ROOT/.install/rld"
 TESTS="$ROOT/rld/tests"
+TMP="$ROOT/build/rld/tests/tmp-$$"
+mkdir -p "$TMP"
+trap 'rm -rf "$TMP"' EXIT
 
 assemble() {
     "$RASM" "$TESTS/$1.rasm" "$TMP/$1.obj"
 }
 
-extract_raw() {
-    "$RASM" "$TESTS/$1.rasm" "$TMP/$1_wrap.obj"
-    "$RLD" raw "$TMP/$1.obj" "$TMP/$1_wrap.obj"
+extract_expected() {
+    assemble "$1"
+    "$RLD" raw --script "$TESTS/raw_expect.rld" "$TMP/$1.raw" "$TMP/$1.obj"
 }
 
 expect_error() {
@@ -43,98 +41,67 @@ expect_status() {
     fi
 }
 
-for name in expected_pair_raw expected_cont_raw expected_default_raw expected_elf_abs_raw expected_reloc_raw expected_gc_raw expected_unref_raw expected_preserve_raw expected_jump_raw expected_poly_raw \
-            raw_bad_addr raw_dup_sym raw_overlap raw_bad_len raw_overlap_sym; do
-    extract_raw "$name"
-done
-
-for name in obj_a obj_b obj_cont_a obj_cont_b obj_default_entry obj_entry obj_elf_abs obj_reloc obj_gc_main obj_gc_lib obj_unref obj_preserve obj_jump obj_poly; do
+for name in obj_a obj_b obj_gc_lib obj_extra obj_mem obj_entry obj_noload obj_align obj_badres init1 init2; do
     assemble "$name"
 done
+for name in expected_pair expected_init expected_small expected_two; do
+    extract_expected "$name"
+done
 
-"$RLD" raw "$TMP/pair.raw" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
-cmp "$TMP/pair.raw" "$TMP/expected_pair_raw.obj"
-"$RLD" raw "$TMP/cont.raw" "$TMP/obj_cont_a.obj" "$TMP/obj_cont_b.obj"
-cmp "$TMP/cont.raw" "$TMP/expected_cont_raw.obj"
+"$RLD" raw --script "$TESTS/raw_code.rld" "$TMP/pair.raw" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+cmp "$TMP/pair.raw" "$TMP/expected_pair.raw"
 
-"$RLD" raw "$TMP/default.raw" "$TMP/obj_default_entry.obj"
-cmp "$TMP/default.raw" "$TMP/expected_default_raw.obj"
+"$RLD" raw --script "$TESTS/raw_code.rld" "$TMP/gc.raw" "$TMP/obj_a.obj" "$TMP/obj_gc_lib.obj"
+cmp "$TMP/gc.raw" "$TMP/expected_pair.raw"
 
-"$RLD" raw "$TMP/elf_abs.raw" "$TMP/obj_elf_abs.obj"
-cmp "$TMP/elf_abs.raw" "$TMP/expected_elf_abs_raw.obj"
+"$RLD" raw --script "$TESTS/raw_discard.rld" "$TMP/discard.raw" "$TMP/obj_a.obj" "$TMP/obj_b.obj" "$TMP/obj_extra.obj"
+cmp "$TMP/discard.raw" "$TMP/expected_pair.raw"
 
-"$RLD" raw "$TMP/reloc.raw" "$TMP/obj_reloc.obj"
-cmp "$TMP/reloc.raw" "$TMP/expected_reloc_raw.obj"
+"$RLD" raw --script "$TESTS/raw_noload.rld" "$TMP/noload.raw" "$TMP/obj_noload.obj"
+cmp "$TMP/noload.raw" "$TMP/expected_two.raw"
 
-"$RLD" raw "$TMP/gc.raw" "$TMP/obj_gc_main.obj" "$TMP/obj_gc_lib.obj"
-cmp "$TMP/gc.raw" "$TMP/expected_gc_raw.obj"
+"$RLD" raw --script "$TESTS/raw_entry.rld" "$TMP/entry.raw" "$TMP/obj_entry.obj"
+cmp "$TMP/entry.raw" "$TMP/expected_small.raw"
 
-"$RLD" raw "$TMP/unref.raw" "$TMP/obj_unref.obj"
-cmp "$TMP/unref.raw" "$TMP/expected_unref_raw.obj"
+"$RLD" raw --script "$TESTS/raw_init.rld" "$TMP/init.raw" "$TMP/init1.obj" "$TMP/init2.obj"
+cmp "$TMP/init.raw" "$TMP/expected_init.raw"
 
-"$RLD" raw "$TMP/preserve.raw" "$TMP/obj_preserve.obj"
-cmp "$TMP/preserve.raw" "$TMP/expected_preserve_raw.obj"
-
-"$RLD" raw "$TMP/jump.raw" "$TMP/obj_jump.obj"
-cmp "$TMP/jump.raw" "$TMP/expected_jump_raw.obj"
-"$RLD" raw "$TMP/poly.raw" "$TMP/obj_poly.obj"
-cmp "$TMP/poly.raw" "$TMP/expected_poly_raw.obj"
-
-"$RLD" ranlib "$TMP/jump.lib" "$TMP/obj_jump.obj"
-"$RLD" raw "$TMP/jump_lib.raw" "$TMP/jump.lib"
-cmp "$TMP/jump_lib.raw" "$TMP/expected_jump_raw.obj"
-
-"$RLD" ranlib "$TMP/jump_mix.lib" "$TMP/obj_jump.obj" "$TMP/obj_b.obj"
-"$RLD" raw "$TMP/jump_mix.raw" "$TMP/jump_mix.lib"
-cmp "$TMP/jump_mix.raw" "$TMP/expected_jump_raw.obj"
-"$RLD" ranlib "$TMP/poly.lib" "$TMP/obj_poly.obj"
-"$RLD" raw "$TMP/poly_lib.raw" "$TMP/poly.lib"
-cmp "$TMP/poly_lib.raw" "$TMP/expected_poly_raw.obj"
+"$RLD" ranlib "$TMP/init.lib" "$TMP/init1.obj" "$TMP/init2.obj"
+"$RLD" raw --script "$TESTS/raw_init.rld" "$TMP/init_lib.raw" "$TMP/init.lib"
+cmp "$TMP/init_lib.raw" "$TMP/expected_init.raw"
 
 "$RLD" ranlib "$TMP/pair.lib" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
-"$RLD" raw "$TMP/pair_lib.raw" "$TMP/pair.lib"
-cmp "$TMP/pair_lib.raw" "$TMP/expected_pair_raw.obj"
+"$RLD" raw --script "$TESTS/raw_code.rld" "$TMP/pair_lib.raw" "$TMP/pair.lib"
+cmp "$TMP/pair_lib.raw" "$TMP/expected_pair.raw"
 
-"$RLD" ranlib "$TMP/gc.lib" "$TMP/obj_gc_lib.obj"
-"$RLD" raw "$TMP/gc_lib.raw" "$TMP/obj_gc_main.obj" "$TMP/gc.lib"
-cmp "$TMP/gc_lib.raw" "$TMP/expected_gc_raw.obj"
+"$RLD" raw --script "$TESTS/raw_warn.rld" "$TMP/warn.raw" "$TMP/obj_align.obj" 2>"$TMP/warn.err"
+cmp "$TMP/warn.err" "$TESTS/warn.err"
+cmp "$TMP/warn.raw" "$TMP/expected_small.raw"
 
-"$RLD" elf "$TMP/pair.elf" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
-"$RLD" elf "$TMP/default.elf" "$TMP/obj_default_entry.obj"
-"$RLD" elf "$TMP/elf_abs.elf" "$TMP/obj_elf_abs.obj"
-"$RLD" elf --entry my_entry "$TMP/entry.elf" "$TMP/obj_entry.obj"
-"$RLD" elf "$TMP/gc.elf" "$TMP/obj_gc_main.obj" "$TMP/obj_gc_lib.obj"
-"$RLD" elf "$TMP/gc_lib.elf" "$TMP/obj_gc_main.obj" "$TMP/gc.lib"
-"$RLD" elf "$TMP/pair_lib.elf" "$TMP/pair.lib"
-"$RLD" elf "$TMP/poly.elf" "$TMP/obj_poly.obj"
-chmod +x "$TMP/pair.elf" "$TMP/default.elf" "$TMP/elf_abs.elf" "$TMP/entry.elf" \
-    "$TMP/gc.elf" "$TMP/gc_lib.elf" "$TMP/pair_lib.elf"
+"$RLD" raw --script "$TESTS/raw_warn_ok.rld" "$TMP/warn_ok.raw" "$TMP/obj_align.obj" 2>"$TMP/warn_ok.err"
+test ! -s "$TMP/warn_ok.err"
+cmp "$TMP/warn_ok.raw" "$TMP/expected_small.raw"
 
-expect_status "pair elf" 42 "$TMP/pair.elf"
-expect_status "default entry elf" 7 "$TMP/default.elf"
-expect_status "elf base absolute reloc" 77 "$TMP/elf_abs.elf"
-expect_status "custom entry elf" 5 "$TMP/entry.elf"
-expect_status "gc elf" 42 "$TMP/gc.elf"
-expect_status "gc via ranlib elf" 42 "$TMP/gc_lib.elf"
-expect_status "pair via ranlib elf" 42 "$TMP/pair_lib.elf"
+"$RLD" elf --script "$TESTS/elf_basic.rld" "$TMP/basic.elf" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+chmod +x "$TMP/basic.elf"
+expect_status "basic elf" 42 "$TMP/basic.elf"
 
-expect_error "missing default entry" "$RLD" elf "$TMP/noentry.elf" "$TMP/obj_entry.obj"
-expect_error "raw with --entry" "$RLD" raw --entry my_entry "$TMP/noentry.bin" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
-expect_error "ranlib with --entry" "$RLD" ranlib --entry my_entry "$TMP/noentry.lib" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
-expect_error "ranlib duplicate global" "$RLD" ranlib "$TMP/dup.lib" "$TMP/obj_b.obj" "$TMP/obj_b.obj"
-expect_error "ranlib duplicate local" "$RLD" ranlib "$TMP/dup_local.lib" "$TMP/obj_reloc.obj" "$TMP/obj_reloc.obj"
-expect_error "undefined symbol" "$RLD" elf "$TMP/undef.elf" "$TMP/obj_a.obj"
-expect_error "duplicate global symbol" "$RLD" elf "$TMP/dup.elf" "$TMP/obj_b.obj" "$TMP/obj_b.obj"
-expect_error "export offset out of image" "$RLD" raw "$TMP/bad_addr.bin" "$TMP/raw_bad_addr.obj"
-expect_error "duplicate local export" "$RLD" raw "$TMP/dup_sym.bin" "$TMP/raw_dup_sym.obj"
-expect_error "overlapping reloc" "$RLD" raw "$TMP/overlap.bin" "$TMP/raw_overlap.obj"
-expect_error "symbol length out of image" "$RLD" raw "$TMP/bad_len.bin" "$TMP/raw_bad_len.obj"
-expect_error "overlapping symbol ranges" "$RLD" raw "$TMP/overlap_sym.bin" "$TMP/raw_overlap_sym.obj"
-expect_error "elf address jump" "$RLD" elf "$TMP/jump.elf" "$TMP/obj_jump.obj"
-expect_error "elf address jump via ranlib" "$RLD" elf "$TMP/jump_mix.elf" "$TMP/jump_mix.lib"
-expect_error "extern in constant expression" "$RASM" "$TESTS/neg_extern_const.rasm" "$TMP/neg_extern_const.obj"
-expect_error "reserve undefined symbol" "$RASM" "$TESTS/neg_reserve_undef.rasm" "$TMP/neg_reserve_undef.obj"
-expect_error "symbol multiply" "$RASM" "$TESTS/neg_sym_mul.rasm" "$TMP/neg_sym_mul.obj"
-expect_error "symbol division" "$RASM" "$TESTS/neg_sym_div.rasm" "$TMP/neg_sym_div.obj"
+"$RLD" elf --script "$TESTS/elf_mem.rld" "$TMP/mem.elf" "$TMP/obj_mem.obj"
+chmod +x "$TMP/mem.elf"
+expect_status "nobits and multi PT_LOAD elf" 42 "$TMP/mem.elf"
+
+expect_error "raw without script" "$RLD" raw "$TMP/no.raw" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+expect_error "removed --entry option" "$RLD" elf --entry _start --script "$TESTS/elf_basic.rld" "$TMP/no.elf" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+expect_error "elf missing entry" "$RLD" elf --script "$TESTS/elf_noentry.rld" "$TMP/no.elf" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+expect_error "elf duplicate entry" "$RLD" elf --script "$TESTS/elf_dupentry.rld" "$TMP/no.elf" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+expect_error "raw duplicate entry" "$RLD" raw --script "$TESTS/raw_dupentry.rld" "$TMP/no.raw" "$TMP/obj_entry.obj"
+expect_error "keep no match" "$RLD" raw --script "$TESTS/raw_keep_miss.rld" "$TMP/no.raw" "$TMP/obj_a.obj"
+expect_error "discard no match" "$RLD" raw --script "$TESTS/raw_discard_miss.rld" "$TMP/no.raw" "$TMP/obj_a.obj"
+expect_error "unmatched input section" "$RLD" raw --script "$TESTS/raw_code.rld" "$TMP/no.raw" "$TMP/obj_a.obj" "$TMP/obj_extra.obj"
+expect_error "invalid alignment" "$RLD" raw --script "$TESTS/raw_align_bad.rld" "$TMP/no.raw" "$TMP/obj_a.obj"
+expect_error "nobits nonzero input" "$RLD" raw --script "$TESTS/raw_nobits_bad.rld" "$TMP/no.raw" "$TMP/obj_badres.obj"
+expect_error "noload before load" "$RLD" raw --script "$TESTS/raw_noload_order.rld" "$TMP/no.raw" "$TMP/obj_a.obj" "$TMP/obj_b.obj" "$TMP/obj_extra.obj"
+expect_error "trailer with nobits" "$RLD" raw --script "$TESTS/raw_trailer_nobits.rld" "$TMP/no.raw" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
+expect_error "ranlib rejects script" "$RLD" ranlib --script "$TESTS/raw_code.rld" "$TMP/no.lib" "$TMP/obj_a.obj" "$TMP/obj_b.obj"
 
 echo "rld tests: ok"

@@ -1,3 +1,4 @@
+    .section code
 parse_params: // rdi=圆括号组索引, rsi=Params AST 节点
 {
     alias PP_TOK = rsp
