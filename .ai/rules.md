@@ -23,12 +23,12 @@
 
 - 基础工具链与库（`rasm`、`rld`、`texted`、`rmake`、`ranc`、`libran`、`libelf_ran`）以及标准库的所有中间产物与目标产物都必须放在仓库根目录 `build/` 中，并按原程序目录结构分目录存放；构建目标只写入 `build/`，不得写入 `.install/`。
 - 构建标准库时，各 `std/src` 模块由 `rasm` 汇编后经 `rld ranlib` 合并为 `build/std/std.ranlib`，另构建仅含 `std.core` 模块的 `build/std/std.core.ranlib`。
-- 构建 `elf-ran` 库时，各 `elf-ran/src` 模块由 `rasm` 汇编后经 `rld ranlib` 合并为 `build/elf-ran/libelf_ran.ranlib`。
+- 构建 `elf-ran` 库时，`elf-ran/src` 的 ranlang 源码由 `ranc --export-rasmh` 同时生成 `build/elf-ran/src/elf_ran.rasm` 与 `build/elf-ran/include/elf/elf.rasmh`，再由 `rasm` 汇编后经 `rld ranlib` 合并为 `build/elf-ran/libelf_ran.ranlib`。
 - 安装由根目录 `Makefile` 的 `install` 目标完成，将 `build/` 目标产物 `rasm`、`rld`、`texted`、`rmake`、`ranc`、`linux_startup.obj`、`ranlang.rld`、`libran.ranlib`、`std.ranlib`、`std.core.ranlib` 与 `libelf_ran.ranlib` 复制到 `.install/`；构建目标不得直接写入 `.install/`。
 - `.install/rasm`、`.install/rld`、`.install/texted` 是当前工具链与文本编辑器的使用入口，`.install/rmake` 是 makefile 构建工具入口，`.install/ranc` 是 ranc 编译器入口，`.install/linux_startup.obj` 是 ranc Linux ELF 启动对象链接入口，`.install/ranlang.rld` 是 ranlang 程序默认链接脚本入口，`.install/libran.ranlib` 是编译器前端库链接入口，`.install/std.ranlib` 与 `.install/std.core.ranlib` 是标准库链接入口，`.install/libelf_ran.ranlib` 是 ELF 格式库链接入口；`rasm/`、`rld/`、`texted/` 源目录不再放置可执行文件。
 - 其它程序链接完整标准库时直接使用 `.install/std.ranlib`，仅需平台无关 `std.core` 的程序链接 `.install/std.core.ranlib`，不再逐个列出 std 对象文件。
 - `.install/rasm`、`.install/rld` 与 `.install/rmake` 纳入 git；`.install/texted`、`.install/ranc`、`.install/linux_startup.obj`、`.install/libran.ranlib`、`.install/std.ranlib`、`.install/std.core.ranlib`、`.install/ranlang.rld` 与 `.install/libelf_ran.ranlib` 由 `install` 目标安装生成。
-- 根目录 `Makefile` 由 rmake 执行，使用 `subproject <target_name>: <path>` 声明各程序子项目，并通过 `./.install/rmake <子项目> [目标...]` 分发到各程序自己的 Makefile（`std/Makefile`、`elf-ran/Makefile`、`rasm/Makefile`、`rld/Makefile`、`texted/Makefile`、`rmake/Makefile`、`ranlang/Makefile`、`metaverse/Makefile`），其中 `ranlang/Makefile` 通过 `include` 引入 `ranlang/libran/Makefile` 与 `ranlang/ranc/Makefile`：各程序构建过程放在自身 Makefile 中，`all` 与各具体目标只在 `build/` 中构建，`install` 目标安装到 `.install/`；各 Makefile 通过 `include` 引入 `Makefile.common`，其中基于 rmake 内建变量 `$(RMAKE_PROJECT_DIR)` 定义 `BUILD_DIR`、`INSTALL_DIR`、`RASM`、`RLD`、`RMAKE`、`STD_INCLUDE_DIR`、`ELF_INCLUDE_DIR`、`ELF_RAN` 等变量；rmake 的 Makefile 子集与构建方式见 `rmake/README.md`，配方行可用空格或制表符缩进，不强制制表符。
+- 根目录 `Makefile` 由 rmake 执行，使用 `subproject <target_name>: <path>` 声明各程序子项目，并通过 `./.install/rmake <子项目> [目标...]` 分发到各程序自己的 Makefile（`std/Makefile`、`elf-ran/Makefile`、`rasm/Makefile`、`rld/Makefile`、`texted/Makefile`、`rmake/Makefile`、`ranlang/Makefile`、`metaverse/Makefile`），其中 `ranlang/Makefile` 通过 `include` 引入 `ranlang/libran/Makefile` 与 `ranlang/ranc/Makefile`：各程序构建过程放在自身 Makefile 中，`all` 与各具体目标只在 `build/` 中构建，`install` 目标安装到 `.install/`；各 Makefile 通过 `include` 引入 `Makefile.common`，其中基于 rmake 内建变量 `$(RMAKE_PROJECT_DIR)` 定义 `BUILD_DIR`、`INSTALL_DIR`、`RASM`、`RLD`、`RMAKE`、`RANC`、`STD_INCLUDE_DIR`、`ELF_INCLUDE_DIR`、`ELF_RAN_INCLUDE_DIR`、`ELF_RAN_RASMH`、`ELF_RAN` 等变量；根 `Makefile` 的构建顺序为 `std`、`ranlang`、`elf-ran`、`rasm`、`rld`、`rmake`、`texted`；rmake 的 Makefile 子集与构建方式见 `rmake/README.md`，配方行可用空格或制表符缩进，不强制制表符。
 
 ## 源码与模块约定
 
@@ -45,7 +45,9 @@
 - `std.core` 只能包含代码，禁止定义会成为程序符号的变量或数据对象（全局/本地数据标签及 `.uXX`、`.str`、`.rstr`、`res(n)` 等数据定义）；汇编期常量使用 `alias`，运行期状态由调用方传入结构地址或由非 core 包装持有。
 - 直接依赖指定操作系统的源码必须使用 `.linux.rasm` / `.linux.rasmh` 这类文件后缀；其它程序不能直接使用平台实现文件，必须通过跨平台实现文件间接调用和 include。
 - `std` 的源码放在 `std/src/`，对外符号的 `.extern` 声明放在 `std/include/std/`；外部程序可通过 `--include-dir` 指定目录并按 `std/...` 路径 include 头文件。
-- `elf-ran` 的源码放在 `elf-ran/src/`，公共头在 `elf-ran/include/elf/`；它提供 `rasm`/`rld` 共用的 ELF64 格式代码（常量、头/节/程序头/符号/重定位记录写入与对象头校验），对外符号必须使用 dot 分隔的模块路径（如 `elf.ehdr.write_rel`、`elf.records.write_sym`），并通过构建产物 `build/elf-ran/libelf_ran.ranlib` 或 `.install/libelf_ran.ranlib` 链接。
+- `elf-ran` 的源码使用 ranlang 放在 `elf-ran/src/`（根模块 `src/lib.ran`），提供 `rasm`/`rld` 共用的 ELF64 格式代码（头/节/程序头/符号/重定位记录写入、字符串表追加与对象头校验）；对外符号必须使用 dot 分隔的模块路径（如 `elf.ehdr.write_rel`、`elf.records.write_sym`），由 `ranc --export-rasmh` 生成 `build/elf-ran/include/elf/elf.rasmh` 供 rasm 程序 include，并通过构建产物 `build/elf-ran/libelf_ran.ranlib` 或 `.install/libelf_ran.ranlib` 链接；`elf-ran/include/elf/defs.rasmh` 保留 ELF64 常量定义。
+- `texted` 与 `rmake` 的源码按功能拆分为多个 ranlang 文件模块；运行时状态使用类型别名元组（暂代结构体）表示并通过 `&mut` 参数传递，禁止在模块级堆叠全局可变变量；记录列表通过 `std.buf` 存储并由类型化访问函数读写。
+- `rmake` 的源码根模块为 `rmake/rmake.ran`（导入 `std.ran`、`ranlang.ran`、`types.ran`、`base.ran`、`buffers.ran`、`state.ran`、`records.ran`、`variables.ran`、`context.ran`、`rules.ran`、`parse.ran`、`build.ran`），由 `ranc` 生成 `build/rmake/rmake.rasm`、`rasm` 汇编为对象后使用 ranlang 默认链接脚本、`linux_startup.obj` 与 `std.ranlib` 链接为 `build/rmake/rmake`，安装为 `.install/rmake`；执行配方时通过启动对象导出的 `ranlang.environ()` 取得环境变量。
 - 不依赖平台的功能必须在 `std.core` 中实现；非 core 命名空间仅可提供包装，危险操作不提供非 core 包装；传递内存区域一律使用 `ptr` 与 `len`，禁止使用首尾指针（start/end）。
 - 禁止任何 C 式字符串（依赖终止符的字符串）：所有字符串都必须带显式长度（汇编期常量或运行时计算值），接口统一传递 `ptr` 与 `len`；不得提出或添加 C 字符串形式的标准库接口。
 - 所有源码文件必须以换行符结尾。

@@ -1,0 +1,311 @@
+// rmake Makefile 读取与行解析
+
+use ::std::buf::free;
+use ::std::io::file::read_all_buf;
+use ::std::text::trim;
+use super::base::{
+    byte_at, contains_byte, die, next_token, no_index, path_dirname, ptr_at,
+    slice_include, slice_phony, slice_starts, slice_subproject, slices_equal
+};
+use super::buffers::{buf_base, buf_len, init_buf};
+use super::context::switch_file_ctx;
+use super::records::{
+    file_get_dir, file_new, phony_push, recipe_count, recipe_get, recipe_push,
+    recipe_set, rule_count, rule_get, rule_push, rule_set, subproj_push
+};
+use super::state::{
+    arena_dup, get_cur_file, get_current_rule, get_default_target, get_mf_path,
+    mf_buf, path_normalize, set_current_rule, set_default_target
+};
+use super::types::{Recipe, Rule, Slice, State};
+use super::variables::{expand_string, var_append, var_define_if_absent, var_set};
+
+fn include_file(st: &mut State, path: Slice) {
+    let fb: mut = (nullptr as *u8, 0, 0);
+    init_buf(&fb);
+    let rr = read_all_buf(path.0, path.1, &fb);
+    if rr < 0 {
+        let fr = free(&fb);
+        die();
+    }
+    let content_len = buf_len(&fb);
+    let content_ptr = arena_dup(st, buf_base(&fb), content_len);
+    let fr = free(&fb);
+    let old_file = get_cur_file(st);
+    let old_dir = file_get_dir(st, old_file);
+    let norm = path_normalize(st, old_dir, path);
+    let child_dir = path_dirname(norm);
+    let child_id = file_new(st, child_dir);
+    let old_def = get_default_target(st);
+    switch_file_ctx(st, child_id);
+    set_default_target(st, (nullptr as *u8, 0));
+    set_current_rule(st, no_index());
+    parse_buffer(st, content_ptr, content_len);
+    switch_file_ctx(st, old_file);
+    set_default_target(st, old_def);
+    set_current_rule(st, no_index());
+}
+
+fn parse_buffer(st: &mut State, ptr: *u8, len: usize) {
+    let p: mut = 0;
+    while p < len {
+        let line_start = p;
+        let e: mut = p;
+        while e < len {
+            if byte_at(ptr, e) == 0x0a {
+                break;
+            }
+            e = e + 1;
+        }
+        let eaddr = e as usize;
+        let next = if eaddr < len { eaddr + 1 } else { eaddr };
+        let lp = ptr_at(ptr, line_start);
+        let ll = eaddr - line_start;
+        parse_line(st, lp, ll);
+        p = next;
+    }
+}
+
+pub(super) fn parse_makefile(st: &mut State) {
+    let mfp = get_mf_path(st);
+    let b = mf_buf(st);
+    let r = read_all_buf(mfp.0, mfp.1, b);
+    if r < 0 {
+        die();
+    }
+    let ptr = buf_base(b);
+    let len = buf_len(b);
+    parse_buffer(st, ptr, len);
+}
+
+fn append_recipe_line(st: &mut State, ptr: *u8, len: usize) {
+    let rule_idx = get_current_rule(st);
+    if rule_idx == no_index() {
+        die();
+    }
+    let idx = recipe_count(st);
+    let rec: Recipe = (no_index(), ptr, len);
+    let pushed = recipe_push(st, rec);
+    let rule: mut = rule_get(st, rule_idx);
+    if rule.2 == no_index() {
+        rule.2 = idx;
+        rule.3 = idx;
+    } else {
+        let last = rule.3;
+        let lr: mut = recipe_get(st, last);
+        lr.0 = idx;
+        recipe_set(st, last, lr);
+        rule.3 = idx;
+    }
+    rule_set(st, rule_idx, rule);
+}
+
+fn parse_line(st: &mut State, ptr: *u8, len: usize) {
+    let start: mut = 0;
+    let end: mut = len;
+    let leading_ws: mut = false;
+    if start >= end {
+        return;
+    }
+    let first = byte_at(ptr, start);
+    if first == 0x20 || first == 0x09 {
+        leading_ws = true;
+    }
+    while start < end {
+        let c = byte_at(ptr, start);
+        if c != 0x20 && c != 0x09 {
+            break;
+        }
+        start = start + 1;
+    }
+    while start < end {
+        let c = byte_at(ptr, end - 1);
+        if c != 0x20 && c != 0x09 && c != 0x0d {
+            break;
+        }
+        end = end - 1;
+    }
+    if start >= end {
+        return;
+    }
+    if byte_at(ptr, start) == 0x23 {
+        return;
+    }
+    if leading_ws {
+        append_recipe_line(st, ptr_at(ptr, start), (end as usize) - (start as usize));
+        return;
+    }
+    set_current_rule(st, no_index());
+    let body_len = (end as usize) - (start as usize);
+    let body: Slice = (ptr_at(ptr, start), body_len);
+    let inc = slice_include();
+    if slice_starts(body, inc) && body_len > 7 {
+        let c7 = byte_at(ptr, start + 7);
+        if c7 == 0x20 || c7 == 0x09 {
+            let part_raw: Slice = (ptr_at(ptr, start + 8), (end as usize) - (start as usize) - 8);
+            let part = trim(part_raw.0, part_raw.1);
+            if part.1 == 0 {
+                die();
+            }
+            let ex = expand_string(st, part, no_index());
+            if ex.1 == 0 {
+                die();
+            }
+            let pos: mut = 0;
+            while true {
+                let tok = next_token(ex, pos);
+                if tok.1 == 0 {
+                    break;
+                }
+                let inc_path: Slice = (ptr_at(ex.0, tok.0), tok.1);
+                include_file(st, inc_path);
+                pos = tok.0 + tok.1;
+            }
+            return;
+        }
+    }
+    let spk = slice_subproject();
+    if slice_starts(body, spk) && body_len > 10 {
+        let c10 = byte_at(ptr, start + 10);
+        if c10 == 0x20 || c10 == 0x09 {
+            let p: mut = start + 10;
+            while p < end {
+                let c = byte_at(ptr, p);
+                if c != 0x20 && c != 0x09 {
+                    break;
+                }
+                p = p + 1;
+            }
+            if p >= end {
+                die();
+            }
+            let name_start = p;
+            while p < end {
+                if byte_at(ptr, p) == 0x3a {
+                    break;
+                }
+                p = p + 1;
+            }
+            if p >= end {
+                die();
+            }
+            let paddr = p as usize;
+            let name_raw: Slice = (ptr_at(ptr, name_start), paddr - name_start);
+            let name = trim(name_raw.0, name_raw.1);
+            if name.1 == 0 {
+                die();
+            }
+            if contains_byte(name, 0x20) || contains_byte(name, 0x09) {
+                die();
+            }
+            let val_raw: Slice = (ptr_at(ptr, paddr + 1), (end as usize) - paddr - 1);
+            let val = trim(val_raw.0, val_raw.1);
+            if val.1 == 0 {
+                die();
+            }
+            if contains_byte(val, 0x20) || contains_byte(val, 0x09) {
+                die();
+            }
+            let np = arena_dup(st, name.0, name.1);
+            let vp = arena_dup(st, val.0, val.1);
+            let name_dup: Slice = (np, name.1);
+            let val_dup: Slice = (vp, val.1);
+            let rec = (name_dup, val_dup, get_cur_file(st));
+            let pushed = subproj_push(st, rec);
+            return;
+        }
+    }
+    let eq_pos: mut = no_index();
+    let colon_pos: mut = no_index();
+    let scan: mut = start;
+    while scan < end {
+        let c = byte_at(ptr, scan);
+        if c == 0x3d {
+            eq_pos = scan as usize;
+            break;
+        }
+        if c == 0x3a {
+            if scan + 1 < end && byte_at(ptr, scan + 1) == 0x3d {
+                eq_pos = (scan as usize) + 1;
+                break;
+            }
+            colon_pos = scan as usize;
+            break;
+        }
+        scan = scan + 1;
+    }
+    if eq_pos != no_index() {
+        let op: mut = 0x3du8;
+        let name_end: mut = eq_pos;
+        if eq_pos > (start as usize) {
+            let prev = byte_at(ptr, eq_pos - 1);
+            if prev == 0x2b || prev == 0x3f || prev == 0x3a {
+                op = prev;
+                name_end = eq_pos - 1;
+            }
+        }
+        let name_raw: Slice = (ptr_at(ptr, start), name_end - (start as usize));
+        let name = trim(name_raw.0, name_raw.1);
+        if name.1 == 0 {
+            die();
+        }
+        if contains_byte(name, 0x20) || contains_byte(name, 0x09) {
+            die();
+        }
+        let val_raw: Slice = (ptr_at(ptr, eq_pos + 1), (end as usize) - eq_pos - 1);
+        let val = trim(val_raw.0, val_raw.1);
+        if op == 0x3d {
+            var_set(st, name, val);
+            return;
+        }
+        if op == 0x2b {
+            var_append(st, name, val);
+            return;
+        }
+        if op == 0x3f {
+            var_define_if_absent(st, name, val);
+            return;
+        }
+        let ex = expand_string(st, val, no_index());
+        var_set(st, name, ex);
+        return;
+    }
+    if colon_pos != no_index() {
+        let target_raw: Slice = (ptr_at(ptr, start), colon_pos - (start as usize));
+        let target = expand_string(st, target_raw, no_index());
+        let tt = trim(target.0, target.1);
+        if tt.1 == 0 {
+            die();
+        }
+        if contains_byte(tt, 0x20) || contains_byte(tt, 0x09) {
+            die();
+        }
+        let prereq_raw: Slice = (ptr_at(ptr, colon_pos + 1), (end as usize) - colon_pos - 1);
+        let prereq = expand_string(st, prereq_raw, no_index());
+        let pr = trim(prereq.0, prereq.1);
+        let ph = slice_phony();
+        if slices_equal(tt, ph) {
+            let pos: mut = 0;
+            while true {
+                let tok = next_token(pr, pos);
+                if tok.1 == 0 {
+                    break;
+                }
+                let ent: Slice = (ptr_at(pr.0, tok.0), tok.1);
+                let pi = phony_push(st, ent);
+                pos = tok.0 + tok.1;
+            }
+            return;
+        }
+        let rule_idx = rule_count(st);
+        let rec: Rule = (tt, pr, no_index(), no_index(), get_cur_file(st));
+        let pushed = rule_push(st, rec);
+        set_current_rule(st, rule_idx);
+        let def = get_default_target(st);
+        if def.0 == nullptr && byte_at(tt.0, 0) != 0x2e && !contains_byte(tt, 0x25) {
+            set_default_target(st, tt);
+        }
+        return;
+    }
+    die();
+}

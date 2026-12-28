@@ -1,4 +1,4 @@
-// Linux ELF 启动代码：把初始栈上的 argc/argv 转成 ranlang 的 (usize, *str) 并调用 main，再用返回值退出进程
+// Linux ELF 启动代码：把初始栈上的 argc/argv 转成 ranlang 的 (usize, *str)，保存 envp 并调用 main，再用返回值退出进程
 
     .extern main
     .extern __init_table_start, __init_table_end
@@ -54,6 +54,12 @@ _start_init_after:
     add r13, 8
     jmp _start_init_loop
 _start_init_done:
+    mov rdx, [r12]
+    add rdx, 2
+    shl rdx, 3
+    add rdx, r12
+    lea rcx, [rel linux_startup_environ]
+    mov [rcx], rdx
     mov rdi, [r12]
     mov rsi, rsp
     call main
@@ -74,3 +80,14 @@ ranlang.panic: // rdi=消息指针, rsi=消息长度
     mov edi, 1
     syscall
 }
+
+    .section data
+linux_startup_environ:
+    .u64 0
+
+    .section code
+    .export ranlang.environ
+ranlang.environ: // -> rax=环境变量指针数组
+    lea rax, [rel linux_startup_environ]
+    mov rax, [rax]
+    ret

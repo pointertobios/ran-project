@@ -1,0 +1,196 @@
+// rmake 类型化记录列表访问
+
+use ::std::buf::delete;
+use super::base::{die, path_segments};
+use super::buffers::{buf_alloc, buf_base, buf_count};
+use super::state::{files_buf, goals_buf, nodes_buf, phony_buf, recipes_buf, rules_buf, subproj_buf, vars_buf};
+use super::types::{FileRec, Node, Recipe, Rule, Slice, State, Subproject, Var};
+
+pub(super) fn var_count(st: &mut State) -> usize {
+    buf_count(vars_buf(st), sizeof(Var))
+}
+
+pub(super) fn var_get(st: &mut State, idx: usize) -> Var {
+    let p = (buf_base(vars_buf(st)) as usize + idx * sizeof(Var)) as *mut Var;
+    *p
+}
+
+pub(super) fn var_set(st: &mut State, idx: usize, v: Var) {
+    let p = (buf_base(vars_buf(st)) as usize + idx * sizeof(Var)) as *mut Var;
+    *p = v;
+}
+
+pub(super) fn var_push(st: &mut State, v: Var) -> usize {
+    let b = vars_buf(st);
+    let idx = buf_count(b, sizeof(Var));
+    let raw = buf_alloc(b, sizeof(Var));
+    let p = (raw as usize) as *mut Var;
+    *p = v;
+    idx
+}
+
+pub(super) fn rule_count(st: &mut State) -> usize {
+    buf_count(rules_buf(st), sizeof(Rule))
+}
+
+pub(super) fn rule_get(st: &mut State, idx: usize) -> Rule {
+    let p = (buf_base(rules_buf(st)) as usize + idx * sizeof(Rule)) as *mut Rule;
+    *p
+}
+
+pub(super) fn rule_set(st: &mut State, idx: usize, v: Rule) {
+    let p = (buf_base(rules_buf(st)) as usize + idx * sizeof(Rule)) as *mut Rule;
+    *p = v;
+}
+
+pub(super) fn rule_push(st: &mut State, v: Rule) -> usize {
+    let b = rules_buf(st);
+    let idx = buf_count(b, sizeof(Rule));
+    let raw = buf_alloc(b, sizeof(Rule));
+    let p = (raw as usize) as *mut Rule;
+    *p = v;
+    idx
+}
+
+pub(super) fn recipe_count(st: &mut State) -> usize {
+    buf_count(recipes_buf(st), sizeof(Recipe))
+}
+
+pub(super) fn recipe_get(st: &mut State, idx: usize) -> Recipe {
+    let p = (buf_base(recipes_buf(st)) as usize + idx * sizeof(Recipe)) as *mut Recipe;
+    *p
+}
+
+pub(super) fn recipe_set(st: &mut State, idx: usize, v: Recipe) {
+    let p = (buf_base(recipes_buf(st)) as usize + idx * sizeof(Recipe)) as *mut Recipe;
+    *p = v;
+}
+
+pub(super) fn recipe_push(st: &mut State, v: Recipe) -> usize {
+    let b = recipes_buf(st);
+    let idx = buf_count(b, sizeof(Recipe));
+    let raw = buf_alloc(b, sizeof(Recipe));
+    let p = (raw as usize) as *mut Recipe;
+    *p = v;
+    idx
+}
+
+pub(super) fn phony_count(st: &mut State) -> usize {
+    buf_count(phony_buf(st), sizeof(Slice))
+}
+
+pub(super) fn phony_get(st: &mut State, idx: usize) -> Slice {
+    let p = (buf_base(phony_buf(st)) as usize + idx * sizeof(Slice)) as *mut Slice;
+    *p
+}
+
+pub(super) fn phony_push(st: &mut State, v: Slice) -> usize {
+    let b = phony_buf(st);
+    let idx = buf_count(b, sizeof(Slice));
+    let raw = buf_alloc(b, sizeof(Slice));
+    let p = (raw as usize) as *mut Slice;
+    *p = v;
+    idx
+}
+
+pub(super) fn node_count(st: &mut State) -> usize {
+    buf_count(nodes_buf(st), sizeof(Node))
+}
+
+pub(super) fn node_get(st: &mut State, idx: usize) -> Node {
+    let p = (buf_base(nodes_buf(st)) as usize + idx * sizeof(Node)) as *mut Node;
+    *p
+}
+
+pub(super) fn node_set(st: &mut State, idx: usize, v: Node) {
+    let p = (buf_base(nodes_buf(st)) as usize + idx * sizeof(Node)) as *mut Node;
+    *p = v;
+}
+
+pub(super) fn node_push(st: &mut State, v: Node) -> usize {
+    let b = nodes_buf(st);
+    let idx = buf_count(b, sizeof(Node));
+    let raw = buf_alloc(b, sizeof(Node));
+    let p = (raw as usize) as *mut Node;
+    *p = v;
+    idx
+}
+
+pub(super) fn file_count(st: &mut State) -> usize {
+    buf_count(files_buf(st), sizeof(FileRec))
+}
+
+pub(super) fn file_get(st: &mut State, idx: usize) -> FileRec {
+    let p = (buf_base(files_buf(st)) as usize + idx * sizeof(FileRec)) as *mut FileRec;
+    *p
+}
+
+pub(super) fn file_push(st: &mut State, v: FileRec) -> usize {
+    let b = files_buf(st);
+    let idx = buf_count(b, sizeof(FileRec));
+    let raw = buf_alloc(b, sizeof(FileRec));
+    let p = (raw as usize) as *mut FileRec;
+    *p = v;
+    idx
+}
+
+pub(super) fn file_new(st: &mut State, dir: Slice) -> usize {
+    let idx = file_count(st);
+    let rec: FileRec = (dir, path_segments(dir));
+    let unused = file_push(st, rec);
+    idx
+}
+
+pub(super) fn file_get_dir(st: &mut State, idx: usize) -> Slice {
+    let f = file_get(st, idx);
+    f.0
+}
+
+pub(super) fn file_depth_of(st: &mut State, idx: usize) -> usize {
+    let f = file_get(st, idx);
+    f.1
+}
+
+pub(super) fn subproj_count(st: &mut State) -> usize {
+    buf_count(subproj_buf(st), sizeof(Subproject))
+}
+
+pub(super) fn subproj_get(st: &mut State, idx: usize) -> Subproject {
+    let p = (buf_base(subproj_buf(st)) as usize + idx * sizeof(Subproject)) as *mut Subproject;
+    *p
+}
+
+pub(super) fn subproj_push(st: &mut State, v: Subproject) -> usize {
+    let b = subproj_buf(st);
+    let idx = buf_count(b, sizeof(Subproject));
+    let raw = buf_alloc(b, sizeof(Subproject));
+    let p = (raw as usize) as *mut Subproject;
+    *p = v;
+    idx
+}
+
+pub(super) fn goal_count(st: &mut State) -> usize {
+    buf_count(goals_buf(st), sizeof(Slice))
+}
+
+pub(super) fn goal_get(st: &mut State, idx: usize) -> Slice {
+    let p = (buf_base(goals_buf(st)) as usize + idx * sizeof(Slice)) as *mut Slice;
+    *p
+}
+
+pub(super) fn goal_push(st: &mut State, v: Slice) -> usize {
+    let b = goals_buf(st);
+    let idx = buf_count(b, sizeof(Slice));
+    let raw = buf_alloc(b, sizeof(Slice));
+    let p = (raw as usize) as *mut Slice;
+    *p = v;
+    idx
+}
+
+pub(super) fn goal_remove_first(st: &mut State) {
+    let b = goals_buf(st);
+    let r = delete(b, 0, sizeof(Slice));
+    if r < 0 {
+        die();
+    }
+}

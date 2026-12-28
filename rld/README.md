@@ -199,4 +199,4 @@ output init_table {
 - `src/output/raw.rasm`：`raw` 镜像输出。
 - `src/output/elf.rasm`：ELF64 可执行文件头、程序头、节头与映像输出。
 - `src/output/ranlib.rasm`：`ranlib` 同名段、符号表与重定位合并。
-- ELF 常量、对象头校验与头/节/程序头/符号/重定位记录写入通过 `elf-ran` 库（`elf-ran/include/elf/elf.rasmh` 与 `libelf_ran.ranlib`）复用；ELF 对象解析与生成逻辑保留在 `rld/src/elf/` 与 `rld/src/output/`。
+- ELF 对象头校验与头/节/程序头/符号/重定位记录写入、字符串表追加通过 `elf-ran` 库（生成的 `build/elf-ran/include/elf/elf.rasmh` 与 `libelf_ran.ranlib`）复用；ELF 对象解析与输出布局逻辑保留在 `rld/src/elf/` 与 `rld/src/output/`。

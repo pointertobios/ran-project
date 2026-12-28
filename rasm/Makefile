@@ -22,6 +22,6 @@ $(BUILD_DIR)/rasm/rasm: $(RASM_OBJS) $(BUILD_DIR)/std/std.ranlib $(ELF_RAN)
     @mkdir -p $(BUILD_DIR)/rasm/src $(BUILD_DIR)/rasm/src/front $(BUILD_DIR)/rasm/src/isa $(BUILD_DIR)/rasm/src/object
     $(RLD) elf --script rasm.rld $@ $^
 
-$(BUILD_DIR)/rasm/src/%.obj: src/%.rasm
+$(BUILD_DIR)/rasm/src/%.obj: src/%.rasm $(ELF_RAN_RASMH)
     @mkdir -p $(BUILD_DIR)/rasm/src $(BUILD_DIR)/rasm/src/front $(BUILD_DIR)/rasm/src/isa $(BUILD_DIR)/rasm/src/object
-    $(RASM) --include-dir $(STD_INCLUDE_DIR) --include-dir $(ELF_INCLUDE_DIR) $< $@
+    $(RASM) --include-dir $(STD_INCLUDE_DIR) --include-dir $(ELF_INCLUDE_DIR) --include-dir $(ELF_RAN_INCLUDE_DIR) $< $@

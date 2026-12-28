@@ -10,6 +10,7 @@
     .include "std/mem/fill.rasmh"
     .include "std/mem/allocate.rasmh"
     .include "std/parse.rasmh"
+    .include "elf/defs.rasmh"
     .include "elf/elf.rasmh"
 
     .extern nb_alloc, str_nul_len, isec_ptr, obj_ptr, ndie

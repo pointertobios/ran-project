@@ -5,6 +5,7 @@
     .include "std/mem/copy.rasmh"
     .include "std/mem/allocate.rasmh"
     .include "std/mem/fill.rasmh"
+    .include "elf/defs.rasmh"
     .include "elf/elf.rasmh"
 
     .extern die, lex_init, tok_advance, expr_mul_pair, expr_div_pair, dyn_init, dyn_reserve, sec_flush, validate_patch
@@ -108,12 +109,12 @@ elf_append_str: // rdi=描述符, rsi=字符串指针, rdx=长度 -> rax=追加�
     mov r14, [rbx + BUF_END]
     sub r14, [rbx + BUF_BASE]
     mov rdi, rbx
+    lea rsi, [r13 + 1]
+    call elf_buf_alloc
+    mov rdi, rax
     mov rsi, r12
     mov rdx, r13
-    call elf_buf_append
-    mov rdi, rbx
-    mov rsi, 1
-    call elf_buf_zero
+    call elf.strtab.append_name
     mov rax, r14
     pop r14
     pop r13
@@ -1267,7 +1268,9 @@ efsl_loop:
     mov rcx, 24
     imul rax, rcx
     add rax, [SYMTAB_DESC + BUF_BASE]
-    mov [rax + 0x10], rbx
+    mov rdi, rax
+    mov rsi, rbx
+    call elf.records.write_sym_size
     add r12, 8
     jmp efsl_loop
 efsl_done:
@@ -1557,15 +1560,13 @@ ewf_sh_data_loop:
     mov r13, rcx
     shl r13, 6
     add r13, r14
-    mov rax, [rbx + MAP_NAMEOFF]
-    mov dword [r13 + 0x00], eax
-    mov dword [r13 + 0x04], 1
-    mov rax, [rbx + MAP_FILEOFF]
-    mov [r13 + 0x18], rax
-    mov rax, [rbx + MAP_SIZE]
-    mov [r13 + 0x20], rax
-    mov rax, [rbx + MAP_ALIGN]
-    mov [r13 + 0x30], rax
+    mov rdi, r13
+    mov rsi, [rbx + MAP_NAMEOFF]
+    mov rdx, 1
+    mov rcx, [rbx + MAP_FILEOFF]
+    mov r8, [rbx + MAP_SIZE]
+    mov r9, [rbx + MAP_ALIGN]
+    call elf.records.write_shdr_section
 ewf_sh_data_next:
     inc r12
     jmp ewf_sh_data_loop
@@ -1583,21 +1584,13 @@ ewf_sh_rela_loop:
     mov r13, rcx
     shl r13, 6
     add r13, r14
-    mov rax, [rbx + MAP_RELA_NAMEOFF]
-    mov dword [r13 + 0x00], eax
-    mov dword [r13 + 0x04], 4
-    mov rax, [rbx + MAP_RELA_FILEOFF]
-    mov [r13 + 0x18], rax
-    mov rax, [rbx + MAP_RELOC_COUNT]
-    mov rcx, 24
-    imul rax, rcx
-    mov [r13 + 0x20], rax
-    mov rax, [E_SYMTAB_SHNDX]
-    mov dword [r13 + 0x28], eax
-    mov rax, [rbx + MAP_SHNDX]
-    mov dword [r13 + 0x2c], eax
-    mov qword [r13 + 0x30], 8
-    mov qword [r13 + 0x38], 24
+    mov rdi, r13
+    mov rsi, [rbx + MAP_RELA_NAMEOFF]
+    mov rdx, [rbx + MAP_RELA_FILEOFF]
+    mov rcx, [rbx + MAP_RELOC_COUNT]
+    mov r8, [E_SYMTAB_SHNDX]
+    mov r9, [rbx + MAP_SHNDX]
+    call elf.records.write_shdr_rela
 ewf_sh_rela_next:
     inc r12
     jmp ewf_sh_rela_loop
@@ -1607,49 +1600,35 @@ ewf_sh_rela_done:
     mov r13, rcx
     shl r13, 6
     add r13, r14
-    mov rax, [E_SYMTAB_NAME]
-    mov dword [r13 + 0x00], eax
-    mov dword [r13 + 0x04], 2
-    mov rax, [E_SYMTAB_OFF]
-    mov [r13 + 0x18], rax
-    mov rax, [E_SYMCOUNT]
-    mov rcx, 24
-    imul rax, rcx
-    mov [r13 + 0x20], rax
-    mov rax, [E_STRTAB_SHNDX]
-    mov dword [r13 + 0x28], eax
-    mov rax, [E_FIRSTGLOBAL]
-    mov dword [r13 + 0x2c], eax
-    mov qword [r13 + 0x30], 8
-    mov qword [r13 + 0x38], 24
+    mov rdi, r13
+    mov rsi, [E_SYMTAB_NAME]
+    mov rdx, [E_SYMTAB_OFF]
+    mov rcx, [E_SYMCOUNT]
+    mov r8, [E_STRTAB_SHNDX]
+    mov r9, [E_FIRSTGLOBAL]
+    call elf.records.write_shdr_symtab
 // .strtab 节头
     mov rcx, [E_STRTAB_SHNDX]
     mov r13, rcx
     shl r13, 6
     add r13, r14
-    mov rax, [E_STRTAB_NAME]
-    mov dword [r13 + 0x00], eax
-    mov dword [r13 + 0x04], 3
-    mov rax, [E_STRTAB_OFF]
-    mov [r13 + 0x18], rax
-    mov rax, [STRTAB_DESC + BUF_END]
-    sub rax, [STRTAB_DESC + BUF_BASE]
-    mov [r13 + 0x20], rax
-    mov qword [r13 + 0x30], 1
+    mov rdi, r13
+    mov rsi, [E_STRTAB_NAME]
+    mov rdx, [E_STRTAB_OFF]
+    mov rcx, [STRTAB_DESC + BUF_END]
+    sub rcx, [STRTAB_DESC + BUF_BASE]
+    call elf.records.write_shdr_strtab
 // .shstrtab 节头
     mov rcx, [E_SHSTRTAB_SHNDX]
     mov r13, rcx
     shl r13, 6
     add r13, r14
-    mov rax, [E_SHSTRTAB_NAME]
-    mov dword [r13 + 0x00], eax
-    mov dword [r13 + 0x04], 3
-    mov rax, [E_SHSTRTAB_OFF]
-    mov [r13 + 0x18], rax
-    mov rax, [SHSTRTAB_DESC + BUF_END]
-    sub rax, [SHSTRTAB_DESC + BUF_BASE]
-    mov [r13 + 0x20], rax
-    mov qword [r13 + 0x30], 1
+    mov rdi, r13
+    mov rsi, [E_SHSTRTAB_NAME]
+    mov rdx, [E_SHSTRTAB_OFF]
+    mov rcx, [SHSTRTAB_DESC + BUF_END]
+    sub rcx, [SHSTRTAB_DESC + BUF_BASE]
+    call elf.records.write_shdr_strtab
     pop r15
     pop r14
     pop r13

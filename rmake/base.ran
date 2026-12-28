@@ -1,0 +1,158 @@
+// 基础切片、错误与路径工具
+
+use ::std::io::write_stderr;
+use ::std::process::exit;
+use ::std::text::{equals, starts_with};
+use super::types::Slice;
+
+pub(super) fn no_index() -> usize {
+    0xffffffffffffffff
+}
+
+pub(super) fn arena_size() -> usize {
+    0x200000
+}
+
+pub(super) fn expand_depth_max() -> usize {
+    0x20
+}
+
+pub(super) fn byte_at(p: *u8, off: usize) -> u8 {
+    let q = (p as usize + off) as *u8;
+    *q
+}
+
+pub(super) fn byte_set(p: *u8, off: usize, val: u8) {
+    let q = (p as usize + off) as *mut u8;
+    *q = val;
+}
+
+pub(super) fn ptr_at(p: *u8, off: usize) -> *u8 {
+    (p as usize + off) as *u8
+}
+
+pub(super) fn static_slice(s: &str) -> Slice {
+    let t = s as (usize, *u8);
+    let r: Slice = (t.1, t.0);
+    r
+}
+
+pub(super) fn die() -> usize {
+    let t = static_slice({ let r: & = "rmake: error\n"; r });
+    let wr = write_stderr(t.0, t.1);
+    exit(1);
+    0
+}
+
+pub(super) fn slice_makefile() -> Slice {
+    let r: & = "Makefile";
+    static_slice(r)
+}
+
+pub(super) fn slice_include() -> Slice {
+    let r: & = "include";
+    static_slice(r)
+}
+
+pub(super) fn slice_subproject() -> Slice {
+    let r: & = "subproject";
+    static_slice(r)
+}
+
+pub(super) fn slice_phony() -> Slice {
+    let r: & = ".PHONY";
+    static_slice(r)
+}
+
+pub(super) fn slice_project_dir() -> Slice {
+    let r: & = "RMAKE_PROJECT_DIR";
+    static_slice(r)
+}
+
+pub(super) fn slice_dot() -> Slice {
+    let r: & = ".";
+    static_slice(r)
+}
+
+pub(super) fn slice_newline() -> Slice {
+    let r: & = "\n";
+    static_slice(r)
+}
+
+pub(super) fn arg_slice(args: (usize, *str), i: usize) -> Slice {
+    let base = (args.1 as usize) as *u8;
+    let rec = ptr_at(base, i * 16);
+    let len = *((rec as usize) as *mut usize) as usize;
+    let pv = *((rec as usize + 8) as *mut usize) as usize;
+    let ptr = pv as *u8;
+    let r: Slice = (ptr, len);
+    r
+}
+
+pub(super) fn slices_equal(a: Slice, b: Slice) -> bool {
+    equals(a.0, a.1, b.0, b.1) != 0
+}
+
+pub(super) fn slice_starts(text: Slice, prefix: Slice) -> bool {
+    starts_with(text.0, text.1, prefix.0, prefix.1) != 0
+}
+
+pub(super) fn contains_byte(s: Slice, val: u8) -> bool {
+    let i: mut = 0;
+    while i < s.1 {
+        if byte_at(s.0, i) == val {
+            return true;
+        }
+        i = i + 1;
+    }
+    false
+}
+
+pub(super) fn next_token(s: Slice, start: usize) -> (usize, usize) {
+    let p: mut = start;
+    while p < s.1 {
+        let c = byte_at(s.0, p);
+        if c != 0x20 && c != 0x09 && c != 0x0d {
+            let st = p as usize;
+            while p < s.1 {
+                let c2 = byte_at(s.0, p);
+                if c2 == 0x20 || c2 == 0x09 || c2 == 0x0d {
+                    break;
+                }
+                p = p + 1;
+            }
+            let r = (st, (p as usize) - st);
+            return r;
+        }
+        p = p + 1;
+    }
+    let r = (s.1, 0);
+    r
+}
+
+pub(super) fn path_segments(s: Slice) -> usize {
+    if s.1 == 0 {
+        return 0;
+    }
+    let cnt: mut = 1;
+    let i: mut = 0;
+    while i < s.1 {
+        if byte_at(s.0, i) == 0x2f {
+            cnt = cnt + 1;
+        }
+        i = i + 1;
+    }
+    cnt
+}
+
+pub(super) fn path_dirname(s: Slice) -> Slice {
+    let d: mut = s.1;
+    while d > 0 {
+        d = d - 1;
+        if byte_at(s.0, d) == 0x2f {
+            break;
+        }
+    }
+    let r: Slice = (s.0, d as usize);
+    r
+}

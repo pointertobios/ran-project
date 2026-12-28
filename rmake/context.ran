@@ -1,0 +1,64 @@
+// rmake 文件上下文与工作目录切换
+
+use ::std::buf::resize;
+use ::std::process::set_cwd;
+use super::base::{byte_set, die, path_segments};
+use super::buffers::buf_base;
+use super::records::{file_depth_of, file_get_dir};
+use super::state::{chdir_buf, get_cwd_file, set_cur_file, set_cwd_file, set_depth};
+use super::types::{Slice, State};
+use super::variables::setup_builtin_vars;
+
+fn chdir_between(st: &mut State, old_dir: Slice, new_dir: Slice) {
+    if old_dir.1 != 0 {
+        let segs = path_segments(old_dir);
+        if segs != 0 {
+            let n = segs * 3 - 1;
+            let b = chdir_buf(st);
+            let rr = resize(b, n);
+            if rr < 0 {
+                die();
+            }
+            let base = buf_base(b);
+            byte_set(base, 0, 0x2e);
+            byte_set(base, 1, 0x2e);
+            let pos: mut = 2;
+            let k: mut = 1;
+            while k < segs {
+                byte_set(base, pos, 0x2f);
+                byte_set(base, pos + 1, 0x2e);
+                byte_set(base, pos + 2, 0x2e);
+                pos = pos + 3;
+                k = k + 1;
+            }
+            let sr = set_cwd(base, n);
+            if sr < 0 {
+                die();
+            }
+        }
+    }
+    if new_dir.1 != 0 {
+        let sr = set_cwd(new_dir.0, new_dir.1);
+        if sr < 0 {
+            die();
+        }
+    }
+}
+
+fn cwd_switch(st: &mut State, target_file_id: usize) {
+    if target_file_id == get_cwd_file(st) {
+        return;
+    }
+    let old_dir = file_get_dir(st, get_cwd_file(st));
+    let new_dir = file_get_dir(st, target_file_id);
+    chdir_between(st, old_dir, new_dir);
+    set_cwd_file(st, target_file_id);
+}
+
+pub(super) fn switch_file_ctx(st: &mut State, file_id: usize) {
+    set_cur_file(st, file_id);
+    cwd_switch(st, file_id);
+    let d = file_depth_of(st, file_id);
+    set_depth(st, d);
+    setup_builtin_vars(st);
+}

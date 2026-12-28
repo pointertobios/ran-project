@@ -1,0 +1,73 @@
+// ELF64 文件头写入与基础对象头校验
+
+use super::util::{read_u16, read_u32, read_u64, read_u8, write_u16, write_u32, write_u64};
+
+pub fn write_rel(buf: *u8, shoff: usize, shnum: usize) {
+    write_u64(buf, 0x00, 0x00010102464c457f);
+    write_u64(buf, 0x08, 0);
+    write_u16(buf, 0x10, 1);
+    write_u16(buf, 0x12, 0x3e);
+    write_u32(buf, 0x14, 1);
+    write_u64(buf, 0x18, 0);
+    write_u64(buf, 0x20, 0);
+    write_u64(buf, 0x28, shoff);
+    write_u32(buf, 0x30, 0);
+    write_u16(buf, 0x34, 64);
+    write_u16(buf, 0x36, 0);
+    write_u16(buf, 0x38, 0);
+    write_u16(buf, 0x3a, 64);
+    write_u16(buf, 0x3c, shnum);
+    write_u16(buf, 0x3e, shnum - 1);
+}
+
+pub fn write_exec(buf: *u8, entry: usize, phoff: usize, shoff: usize, phnum: usize, shnum: usize) {
+    write_u64(buf, 0x00, 0x00010102464c457f);
+    write_u64(buf, 0x08, 0);
+    write_u16(buf, 0x10, 2);
+    write_u16(buf, 0x12, 0x3e);
+    write_u32(buf, 0x14, 1);
+    write_u64(buf, 0x18, entry);
+    write_u64(buf, 0x20, phoff);
+    write_u64(buf, 0x28, shoff);
+    write_u32(buf, 0x30, 0);
+    write_u16(buf, 0x34, 64);
+    write_u16(buf, 0x36, 56);
+    write_u16(buf, 0x38, phnum);
+    write_u16(buf, 0x3a, 64);
+    write_u16(buf, 0x3c, shnum);
+    write_u16(buf, 0x3e, shnum - 1);
+}
+
+pub fn check_object(ptr: *u8, size: usize) -> usize {
+    if size < 64 {
+        return 0;
+    }
+    if read_u64(ptr, 0x00) != 0x00010102464c457f {
+        return 0;
+    }
+    if read_u8(ptr, 0x04) != 2 {
+        return 0;
+    }
+    if read_u8(ptr, 0x05) != 1 {
+        return 0;
+    }
+    if read_u8(ptr, 0x06) != 1 {
+        return 0;
+    }
+    if read_u16(ptr, 0x10) != 1 {
+        return 0;
+    }
+    if read_u16(ptr, 0x12) != 0x3e {
+        return 0;
+    }
+    if read_u32(ptr, 0x14) != 1 {
+        return 0;
+    }
+    if read_u16(ptr, 0x34) != 64 {
+        return 0;
+    }
+    if read_u16(ptr, 0x3a) != 64 {
+        return 0;
+    }
+    1
+}

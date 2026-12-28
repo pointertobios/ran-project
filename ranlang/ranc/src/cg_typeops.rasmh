@@ -495,12 +495,15 @@ cg_evr_dot:
     mov [EVR_BASE], rax
     mov rdi, 0
     mov rsi, [EVR_BASE]
+    mov rdx, 8
+    xor ecx, ecx
     call cg_emit_load_reg_off
     mov rdi, 1
     mov rsi, [EVR_OFF]
     call cg_emit_mov_reg_imm
     lea rdi, [rel cg_add_rax_rcx]
     lea rsi, [rel cg_add_rax_rcx_end]
+    call out_static
     mov rdi, 0
     mov rdx, 8
     mov rsi, [EVR_BASE]

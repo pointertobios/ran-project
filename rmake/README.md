@@ -1,7 +1,33 @@
 # rmake
 
-`rmake` 是 ran-project 的轻量 Makefile 构建工具，使用 rasm 编写。它模仿 GNU make 的常用行为，只覆盖
-本项目构建所需的功能；配方行不强制使用制表符缩进，空格缩进即可。
+`rmake` 是 ran-project 的轻量 Makefile 构建工具，使用 ranlang 编写（源码位于 `rmake/` 目录下的多个模块）。它模仿 GNU make
+的常用行为，只覆盖本项目构建所需的功能；配方行不强制使用制表符缩进，空格缩进即可。
+
+## 模块结构
+
+- `std.ran`：标准库 `extern` 声明与 `Buf` 布局。
+- `ranlang.ran`：启动对象导出的 `ranlang.environ` 声明。
+- `types.ran`：`Slice`、记录类型、`NodeState` 枚举与 `State` 元组类型别名。
+- `base.ran`：错误输出、静态切片、字节/路径与行切分工具。
+- `buffers.ran`：`Buf` 初始化、扩容与追加操作。
+- `state.ran`：`State` 访问器、竞技场分配与规范化路径。
+- `records.ran`：变量/规则/配方/节点/文件/子项目等类型化记录列表访问。
+- `variables.ran`：变量表、变量展开与内建 `RMAKE_PROJECT_DIR`。
+- `context.ran`：工作目录切换与文件上下文。
+- `rules.ran`：规则查找、模式匹配、依赖主干替换与节点创建。
+- `parse.ran`：Makefile 读取、`include`/`subproject` 与行解析。
+- `build.ran`：节点构建、时间戳比较、配方执行与子项目重定向。
+- `rmake.ran`：模块声明与入口，状态通过局部 `State` 与 `&mut State` 传递。
+
+## 构建
+
+构建时由 `ranc` 把 `rmake.ran` 及其模块编译为 `build/rmake/rmake.rasm`，再由 `rasm` 汇编为
+`build/rmake/rmake.obj`，最后使用 ranlang 默认链接脚本 `build/ranlang/ranlang.rld`（安装为
+`.install/ranlang.rld`），与 `build/ranlang/ranc/src/linux_startup.obj` 及 `build/std/std.ranlib` 一起
+由 `rld elf --script <script>` 链接成 `build/rmake/rmake`，`install` 目标复制为 `.install/rmake`。
+执行配方时通过启动对象导出的 `ranlang.environ` 取得当前进程环境变量并传给 `std.process.run_shell`。
+运行时状态集中在 `new_state()` 创建的局部 `State`（以元组和类型别名代替结构体），不使用全局可变变量；
+记录列表使用 `std.buf` 动态存储并由 `records.ran` 提供类型化访问器。
 
 ## 使用
 

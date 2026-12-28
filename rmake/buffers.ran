@@ -1,0 +1,57 @@
+// rmake 缓冲区辅助操作
+
+use ::std::buf::{append, free, init, resize};
+use super::base::die;
+use super::std::Buf;
+
+pub(super) fn init_buf(b: *mut Buf) {
+    let r = init(b);
+    if r < 0 {
+        die();
+    }
+}
+
+pub(super) fn buf_base(b: *mut Buf) -> *u8 {
+    let t = *b;
+    t.0
+}
+
+pub(super) fn buf_len(b: *mut Buf) -> usize {
+    let t = *b;
+    t.1
+}
+
+pub(super) fn buf_clear(b: *mut Buf) {
+    let r = resize(b, 0);
+    if r < 0 {
+        die();
+    }
+}
+
+pub(super) fn buf_alloc(b: *mut Buf, size: usize) -> *u8 {
+    let old = buf_len(b);
+    let r = resize(b, old + size);
+    if r < 0 {
+        die();
+    }
+    let base = buf_base(b);
+    let dst = (base as usize + old) as *u8;
+    dst
+}
+
+pub(super) fn buf_append_bytes(b: *mut Buf, src: *u8, len: usize) {
+    let r = append(b, src, len);
+    if r < 0 {
+        die();
+    }
+}
+
+pub(super) fn buf_append_byte(b: *mut Buf, val: u8) {
+    let tmp: mut = val;
+    let p = (&tmp as usize) as *u8;
+    buf_append_bytes(b, p, 1);
+}
+
+pub(super) fn buf_count(b: *mut Buf, elem_size: usize) -> usize {
+    buf_len(b) / elem_size
+}

@@ -1,0 +1,41 @@
+// texted 使用的标准库 extern 声明与缓冲区布局
+
+pub type Buf = (*u8, usize, usize);
+
+pub mod buf {
+    pub extern fn init(buf: *mut ::std::Buf) -> i32;
+    pub extern fn free(buf: *mut ::std::Buf) -> i32;
+    pub extern fn reserve(buf: *mut ::std::Buf, capacity: usize) -> i32;
+    pub extern fn resize(buf: *mut ::std::Buf, new_len: usize) -> i32;
+    pub extern fn insert(buf: *mut ::std::Buf, offset: usize, src: *u8, len: usize) -> i32;
+    pub extern fn delete(buf: *mut ::std::Buf, offset: usize, count: usize) -> i32;
+    pub extern fn swap(a: *mut ::std::Buf, b: *mut ::std::Buf) -> i32;
+}
+
+pub mod mem {
+    pub extern fn allocate(size: usize) -> *u8;
+    pub extern fn deallocate(ptr: *u8) -> i32;
+}
+
+pub mod io {
+    pub mod file {
+        pub extern fn read_all_buf(path: *u8, path_len: usize, buf: *mut ::std::Buf) -> isize;
+        pub extern fn write_file(path: *u8, path_len: usize, buf: *u8, len: usize) -> i32;
+        pub extern fn read_line_fd(fd: i32, buf: *u8, len: usize) -> isize;
+    }
+
+    pub extern fn write_stdout(buf: *u8, len: usize) -> i32;
+    pub extern fn write_stderr(buf: *u8, len: usize) -> i32;
+}
+
+pub mod parse {
+    pub extern fn u32(ptr: *u8, len: usize) -> (usize, usize);
+    pub extern fn u64_to_dec(value: usize, buf: *u8, len: usize) -> isize;
+}
+
+pub mod text {
+    pub extern fn count_lines(ptr: *u8, len: usize) -> usize;
+    pub extern fn find_line(ptr: *u8, len: usize, line: usize) -> (*u8, usize);
+    pub extern fn trim(ptr: *u8, len: usize) -> (*u8, usize);
+    pub extern fn skip_ws(ptr: *u8, len: usize) -> (*u8, usize);
+}

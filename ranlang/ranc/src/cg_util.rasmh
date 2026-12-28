@@ -99,6 +99,9 @@ cg_emit_mov_qword_rsp: // rdi=偏移, rsi=寄存器编号 -> mov qword [rsp + of
     call out_static
     mov rdi, [MQR_OFF]
     call out_dec
+    lea rdi, [rel cg_rbrack]
+    lea rsi, [rel cg_rbrack_end]
+    call out_static
     lea rdi, [rel cg_comma]
     lea rsi, [rel cg_comma_end]
     call out_static
@@ -201,6 +204,9 @@ cg_lea_rel_end:
 cg_lea_rel_Lstr:
     .str ", [rel Lstr"
 cg_lea_rel_Lstr_end:
+cg_rbrack:
+    .str "]"
+cg_rbrack_end:
 cg_rbrack_nl:
     .str "]\n"
 cg_rbrack_nl_end:

@@ -1,0 +1,39 @@
+pub(super) fn write_u8(base: *u8, off: usize, val: usize) {
+    let p = (base as usize + off) as *mut u8;
+    *p = val as u8;
+}
+
+pub(super) fn write_u16(base: *u8, off: usize, val: usize) {
+    let p = (base as usize + off) as *mut u16;
+    *p = val as u16;
+}
+
+pub(super) fn write_u32(base: *u8, off: usize, val: usize) {
+    let p = (base as usize + off) as *mut u32;
+    *p = val as u32;
+}
+
+pub(super) fn write_u64(base: *u8, off: usize, val: usize) {
+    let p = (base as usize + off) as *mut u64;
+    *p = val as u64;
+}
+
+pub(super) fn read_u8(base: *u8, off: usize) -> usize {
+    let p = (base as usize + off) as *u8;
+    *p as usize
+}
+
+pub(super) fn read_u16(base: *u8, off: usize) -> usize {
+    let p = (base as usize + off) as *u16;
+    *p as usize
+}
+
+pub(super) fn read_u32(base: *u8, off: usize) -> usize {
+    let p = (base as usize + off) as *u32;
+    *p as usize
+}
+
+pub(super) fn read_u64(base: *u8, off: usize) -> usize {
+    let p = (base as usize + off) as *u64;
+    *p as usize
+}

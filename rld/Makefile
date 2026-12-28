@@ -25,6 +25,6 @@ $(BUILD_DIR)/rld/rld: $(RLD_OBJS) $(BUILD_DIR)/std/std.ranlib $(ELF_RAN)
     @mkdir -p $(BUILD_DIR)/rld
     $(RLD) elf --script rld.rld $@ $^
 
-$(BUILD_DIR)/rld/src/%.obj: src/%.rasm
+$(BUILD_DIR)/rld/src/%.obj: src/%.rasm $(ELF_RAN_RASMH)
     @mkdir -p $(BUILD_DIR)/rld/src $(BUILD_DIR)/rld/src/elf $(BUILD_DIR)/rld/src/script $(BUILD_DIR)/rld/src/link $(BUILD_DIR)/rld/src/output
-    $(RASM) --include-dir $(STD_INCLUDE_DIR) --include-dir $(ELF_INCLUDE_DIR) $< $@
+    $(RASM) --include-dir $(STD_INCLUDE_DIR) --include-dir $(ELF_INCLUDE_DIR) --include-dir $(ELF_RAN_INCLUDE_DIR) $< $@

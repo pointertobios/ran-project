@@ -1,0 +1,150 @@
+// rmake 状态访问器、竞技场与规范化路径
+
+use ::std::mem::{allocate, copy};
+use ::std::Buf;
+use super::base::{arena_size, byte_at, byte_set, die, no_index, ptr_at};
+use super::buffers::{init_buf};
+use super::types::{Slice, State};
+
+pub(super) fn new_state() -> State {
+    let st: mut = (
+        (nullptr as *u8, 0, 0),
+        (nullptr as *u8, 0, 0),
+        (nullptr as *u8, 0, 0),
+        (nullptr as *u8, 0, 0),
+        (nullptr as *u8, 0, 0),
+        (nullptr as *u8, 0, 0),
+        (nullptr as *u8, 0, 0),
+        (nullptr as *u8, 0, 0),
+        (nullptr as *u8, 0, 0),
+        (nullptr as *u8, 0, 0),
+        0,
+        0,
+        (nullptr as *u8, 0),
+        (nullptr as *u8, 0),
+        no_index(),
+        0,
+        0,
+        0,
+        nullptr as *u8,
+        (nullptr as *u8, 0),
+        0
+    );
+    init_buf(&st.0);
+    init_buf(&st.1);
+    init_buf(&st.2);
+    init_buf(&st.3);
+    init_buf(&st.4);
+    init_buf(&st.5);
+    init_buf(&st.6);
+    init_buf(&st.7);
+    init_buf(&st.8);
+    init_buf(&st.9);
+    let arena = allocate(arena_size());
+    if arena == nullptr {
+        die();
+    }
+    st.10 = arena as usize;
+    st.11 = st.10 + arena_size();
+    st
+}
+
+pub(super) fn chdir_buf(st: &mut State) -> *mut Buf { &st.0 }
+pub(super) fn vars_buf(st: &mut State) -> *mut Buf { &st.1 }
+pub(super) fn rules_buf(st: &mut State) -> *mut Buf { &st.2 }
+pub(super) fn recipes_buf(st: &mut State) -> *mut Buf { &st.3 }
+pub(super) fn phony_buf(st: &mut State) -> *mut Buf { &st.4 }
+pub(super) fn nodes_buf(st: &mut State) -> *mut Buf { &st.5 }
+pub(super) fn goals_buf(st: &mut State) -> *mut Buf { &st.6 }
+pub(super) fn mf_buf(st: &mut State) -> *mut Buf { &st.7 }
+pub(super) fn subproj_buf(st: &mut State) -> *mut Buf { &st.8 }
+pub(super) fn files_buf(st: &mut State) -> *mut Buf { &st.9 }
+
+pub(super) fn get_mf_path(st: &mut State) -> Slice { st.12 }
+pub(super) fn set_mf_path(st: &mut State, v: Slice) { st.12 = v; }
+pub(super) fn get_default_target(st: &mut State) -> Slice { st.13 }
+pub(super) fn set_default_target(st: &mut State, v: Slice) { st.13 = v; }
+pub(super) fn get_current_rule(st: &mut State) -> usize { st.14 }
+pub(super) fn set_current_rule(st: &mut State, v: usize) { st.14 = v; }
+pub(super) fn get_depth(st: &mut State) -> usize { st.15 }
+pub(super) fn set_depth(st: &mut State, v: usize) { st.15 = v; }
+pub(super) fn get_cur_file(st: &mut State) -> usize { st.16 }
+pub(super) fn set_cur_file(st: &mut State, v: usize) { st.16 = v; }
+pub(super) fn get_cwd_file(st: &mut State) -> usize { st.17 }
+pub(super) fn set_cwd_file(st: &mut State, v: usize) { st.17 = v; }
+pub(super) fn get_envp(st: &mut State) -> *u8 { st.18 }
+pub(super) fn set_envp(st: &mut State, v: *u8) { st.18 = v; }
+pub(super) fn get_pattern_stem(st: &mut State) -> Slice { st.19 }
+pub(super) fn get_pattern_owner(st: &mut State) -> usize { st.20 }
+pub(super) fn set_pattern(st: &mut State, stem: Slice, owner: usize) {
+    st.19 = stem;
+    st.20 = owner;
+}
+
+pub(super) fn arena_alloc(st: &mut State, size: usize) -> *u8 {
+    let aligned = (size + 7) / 8 * 8;
+    let fixed = if aligned == 0 { 8 } else { aligned };
+    let cur = st.10;
+    let next = cur + fixed;
+    if next < cur {
+        die();
+    }
+    if next > st.11 {
+        die();
+    }
+    st.10 = next;
+    cur as *u8
+}
+
+pub(super) fn arena_dup(st: &mut State, src: *u8, len: usize) -> *u8 {
+    let p = arena_alloc(st, len);
+    let cr = copy(p, src, len);
+    p
+}
+
+pub(super) fn path_normalize(st: &mut State, base: Slice, rel: Slice) -> Slice {
+    let out = arena_alloc(st, base.1 + rel.1 + 1);
+    if base.1 != 0 {
+        let cr = copy(out, base.0, base.1);
+    }
+    let out_len: mut = base.1;
+    let p: mut = 0;
+    while p < rel.1 {
+        if byte_at(rel.0, p) == 0x2f {
+            p = p + 1;
+            continue;
+        }
+        let seg_start = p;
+        while p < rel.1 {
+            if byte_at(rel.0, p) == 0x2f {
+                break;
+            }
+            p = p + 1;
+        }
+        let seg_len = p - seg_start;
+        if seg_len == 1 && byte_at(rel.0, seg_start) == 0x2e {
+            continue;
+        }
+        if seg_len == 2 && byte_at(rel.0, seg_start) == 0x2e && byte_at(rel.0, seg_start + 1) == 0x2e {
+            if out_len != 0 {
+                let x: mut = out_len;
+                while x > 0 {
+                    x = x - 1;
+                    if byte_at(out, x) == 0x2f {
+                        break;
+                    }
+                }
+                out_len = x;
+            }
+            continue;
+        }
+        if out_len != 0 {
+            byte_set(out, out_len, 0x2f);
+            out_len = out_len + 1;
+        }
+        let cr = copy(ptr_at(out, out_len), ptr_at(rel.0, seg_start), seg_len);
+        out_len = out_len + seg_len;
+    }
+    let r: Slice = (out, out_len as usize);
+    r
+}

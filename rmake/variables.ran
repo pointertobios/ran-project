@@ -1,0 +1,210 @@
+// rmake 变量表、变量展开与内建变量
+
+use ::std::buf::free;
+use ::std::mem::copy;
+use ::std::Buf;
+use super::base::{
+    byte_at, byte_set, die, expand_depth_max, next_token, no_index, ptr_at,
+    slice_dot, slice_project_dir, slices_equal
+};
+use super::buffers::{buf_append_byte, buf_append_bytes, buf_base, buf_len, init_buf};
+use super::records::{
+    node_get,
+    var_count,
+    var_get as rec_get,
+    var_push as rec_push,
+    var_set as rec_set
+};
+use super::state::{arena_alloc, arena_dup, get_depth};
+use super::types::{Slice, State};
+
+pub(super) fn find_var(st: &mut State, name: Slice) -> usize {
+    let count = var_count(st);
+    let i: mut = 0;
+    while i < count {
+        let rec = rec_get(st, i);
+        if slices_equal(name, rec.0) {
+            return i;
+        }
+        i = i + 1;
+    }
+    no_index()
+}
+
+pub(super) fn var_set(st: &mut State, name: Slice, val: Slice) {
+    let idx = find_var(st, name);
+    if idx != no_index() {
+        let rec: mut = rec_get(st, idx);
+        rec.1 = val;
+        rec_set(st, idx, rec);
+        return;
+    }
+    let unused = rec_push(st, (name, val));
+}
+
+pub(super) fn var_append(st: &mut State, name: Slice, val: Slice) {
+    let idx = find_var(st, name);
+    if idx == no_index() {
+        var_set(st, name, val);
+        return;
+    }
+    let rec: mut = rec_get(st, idx);
+    let old = rec.1;
+    let sep = if old.1 != 0 { 1 } else { 0 };
+    let total = old.1 + sep + val.1;
+    let np = arena_alloc(st, total);
+    if old.1 != 0 {
+        let c1 = copy(np, old.0, old.1);
+        byte_set(np, old.1, 0x20);
+    }
+    if val.1 != 0 {
+        let c2 = copy(ptr_at(np, old.1 + sep), val.0, val.1);
+    }
+    rec.1 = (np, total);
+    rec_set(st, idx, rec);
+}
+
+pub(super) fn var_define_if_absent(st: &mut State, name: Slice, val: Slice) {
+    if find_var(st, name) == no_index() {
+        var_set(st, name, val);
+    }
+}
+
+fn expand_to_buf(st: &mut State, out: *mut Buf, src: Slice, node_idx: usize, depth_exp: usize) {
+    if depth_exp > expand_depth_max() {
+        die();
+    }
+    let pos: mut = 0;
+    while pos < src.1 {
+        let c = byte_at(src.0, pos);
+        if c != 0x24 {
+            let scan: mut = pos + 1;
+            while scan < src.1 {
+                if byte_at(src.0, scan) == 0x24 {
+                    break;
+                }
+                scan = scan + 1;
+            }
+            buf_append_bytes(out, ptr_at(src.0, pos), scan - pos);
+            pos = scan;
+            continue;
+        }
+        pos = pos + 1;
+        if pos >= src.1 {
+            buf_append_byte(out, 0x24);
+            return;
+        }
+        let c2 = byte_at(src.0, pos);
+        if c2 == 0x24 {
+            buf_append_byte(out, 0x24);
+            pos = pos + 1;
+            continue;
+        }
+        if c2 == 0x40 {
+            pos = pos + 1;
+            if node_idx != no_index() {
+                let nd = node_get(st, node_idx);
+                let tp = nd.0;
+                buf_append_bytes(out, tp.0, tp.1);
+            }
+            continue;
+        }
+        if c2 == 0x3c {
+            pos = pos + 1;
+            if node_idx != no_index() {
+                let nd = node_get(st, node_idx);
+                let pr = nd.1;
+                let tok = next_token(pr, 0);
+                if tok.1 != 0 {
+                    buf_append_bytes(out, ptr_at(pr.0, tok.0), tok.1);
+                }
+            }
+            continue;
+        }
+        if c2 == 0x5e {
+            pos = pos + 1;
+            if node_idx != no_index() {
+                let nd = node_get(st, node_idx);
+                let pr = nd.1;
+                buf_append_bytes(out, pr.0, pr.1);
+            }
+            continue;
+        }
+        if c2 == 0x2a {
+            pos = pos + 1;
+            if node_idx != no_index() {
+                let nd = node_get(st, node_idx);
+                let sp = nd.3;
+                buf_append_bytes(out, sp.0, sp.1);
+            }
+            continue;
+        }
+        if c2 == 0x28 || c2 == 0x7b {
+            let close: mut = 0x29u8;
+            if c2 == 0x7b {
+                close = 0x7du8;
+            }
+            pos = pos + 1;
+            let name_start = pos;
+            let scan: mut = pos;
+            while scan < src.1 {
+                if byte_at(src.0, scan) == close {
+                    break;
+                }
+                scan = scan + 1;
+            }
+            if scan >= src.1 {
+                die();
+            }
+            let nm_len = scan - name_start;
+            pos = scan + 1;
+            let nm: Slice = (ptr_at(src.0, name_start), nm_len);
+            let idx = find_var(st, nm);
+            if idx != no_index() {
+                let rec = rec_get(st, idx);
+                let vp = rec.1;
+                expand_to_buf(st, out, vp, node_idx, depth_exp + 1);
+            }
+            continue;
+        }
+        buf_append_byte(out, 0x24);
+        buf_append_byte(out, c2);
+        pos = pos + 1;
+    }
+}
+
+pub(super) fn expand_string(st: &mut State, src: Slice, node_idx: usize) -> Slice {
+    let b: mut = (nullptr as *u8, 0, 0);
+    init_buf(&b);
+    expand_to_buf(st, &b, src, node_idx, 0);
+    let l = buf_len(&b);
+    let p = arena_dup(st, buf_base(&b), l);
+    let fr = free(&b);
+    let r: Slice = (p, l);
+    r
+}
+
+pub(super) fn setup_builtin_vars(st: &mut State) {
+    let name = slice_project_dir();
+    let depth = get_depth(st);
+    if depth == 0 {
+        let d = slice_dot();
+        var_set(st, name, d);
+        return;
+    }
+    let n = depth * 3 - 1;
+    let p = arena_alloc(st, n);
+    byte_set(p, 0, 0x2e);
+    byte_set(p, 1, 0x2e);
+    let pos: mut = 2;
+    let k: mut = 1;
+    while k < depth {
+        byte_set(p, pos, 0x2f);
+        byte_set(p, pos + 1, 0x2e);
+        byte_set(p, pos + 2, 0x2e);
+        pos = pos + 3;
+        k = k + 1;
+    }
+    let sl: Slice = (p, n);
+    var_set(st, name, sl);
+}

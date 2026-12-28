@@ -11,9 +11,9 @@ ran-project 是一个从零开始的自举式 x86-64 工具链项目。它不依
 - [`rasm/`](rasm/README.md)：两趟式 x86-64 汇编器，输出 ELF64 `ET_REL` 目标文件。
 - [`rld/`](rld/README.md)：ELF64 `ET_REL` 链接器，按显式链接脚本生成 ELF64 可执行文件或原始镜像，或用
   `ranlib` 合并目标文件；格式见 [`rld/OBJECT_FORMAT.md`](rld/OBJECT_FORMAT.md)。
-- [`elf-ran/`](elf-ran/README.md)：ELF64 格式库，供 `rasm` 与 `rld` 链接共享 ELF 格式代码与常量。
+- [`elf-ran/`](elf-ran/README.md)：使用 ranlang 编写的 ELF64 格式库，由 `ranc` 生成 `rasm` 与 rasmh，供 `rasm` 与 `rld` 链接共享 ELF 格式代码。
 - [`texted/`](texted/README.md)：使用 ranlang 编写的行列号文本编辑器，用于通过自身工具链维护源码。
-- [`rmake/`](rmake/README.md)：轻量 Makefile 构建工具。
+- [`rmake/`](rmake/README.md)：使用 ranlang 编写的轻量 Makefile 构建工具。
 - [`ranlang/`](ranlang/libran/README.md)：ranlang 语言项目。
   - [`ranlang/libran/`](ranlang/libran/README.md)：编译器前端库。
   - [`ranlang/ranc/`](ranlang/ranc/README.md)：编译器入口。
@@ -28,7 +28,8 @@ ran-project 是一个从零开始的自举式 x86-64 工具链项目。它不依
 - [`Makefile`](Makefile)：根目录 rmake 构建分发入口，声明 `std`、`rasm`、`rld`、`texted`、`rmake`、
   `elf-ran`、`ranlang`、`metaverse` 子项目，并定义 `all`、`install`、`test`、`clean`。
 - [`Makefile.common`](Makefile.common)：公共构建变量，基于 `RMAKE_PROJECT_DIR` 定义 `BUILD_DIR`、
-  `INSTALL_DIR`、`RASM`、`RLD`、`RMAKE`、`STD_INCLUDE_DIR`、`ELF_INCLUDE_DIR`、`ELF_RAN`。
+  `INSTALL_DIR`、`RASM`、`RLD`、`RMAKE`、`RANC`、`STD_INCLUDE_DIR`、`ELF_INCLUDE_DIR`、
+  `ELF_RAN_INCLUDE_DIR`、`ELF_RAN_RASMH`、`ELF_RAN`。
 - `build/`：所有中间产物与目标产物，按源码目录结构存放。
 - `.install/`：从 `build/` 安装的当前工具链与库入口。
 
@@ -63,7 +64,8 @@ ran-project 是一个从零开始的自举式 x86-64 工具链项目。它不依
   在进入 `main` 前按顺序遍历调用，链接脚本以 `trailer 8 0` 追加唯一结束项并用 `start_symbol`/`end_symbol`
   导出 `__init_table_start`/`__init_table_end`。
 - ranlang 默认链接脚本源文件为 `ranlang/ranlang.rld`，安装为 `.install/ranlang.rld`；`ranc` 生成程序、`texted` 与 ranlang 测试程序统一使用它；该默认属于 ranlang 语言层，`rld` 本身仍要求显式 `--script`。
-- `elf-ran` 提供 `rasm`/`rld` 共用的 ELF64 格式代码（常量、文件头/节/程序头/符号/重定位记录写入与对象头校验），库产物为 `libelf_ran.ranlib`；其对外符号统一使用 `elf.<模块>.<函数>` 的 dot 分隔模块路径，公共头为 `elf-ran/include/elf/elf.rasmh`。
+- `elf-ran` 使用 ranlang 提供 `rasm`/`rld` 共用的 ELF64 格式代码（文件头/节/程序头/符号/重定位记录写入、字符串表追加与对象头校验），源码位于 `elf-ran/src/`，由 `ranc --export-rasmh` 生成 `build/elf-ran/src/elf_ran.rasm` 与公共头 `build/elf-ran/include/elf/elf.rasmh`，再由 `rasm` 与 `rld ranlib` 生成 `libelf_ran.ranlib`；其对外符号统一使用 `elf.<模块>.<函数>` 的 dot 分隔模块路径。
+- `texted` 与 `rmake` 的源码按功能拆分为多个 ranlang 文件模块（见各目录 README）；运行时状态用类型别名元组表示并通过 `&mut` 参数传递，不使用全局可变变量；记录列表通过 `std.buf` 动态存储并由类型化访问函数读写。
 - 标准库分为平台无关的 `std.core` 与可依赖操作系统的其余命名空间；平台实现文件使用
   `.linux.rasm` / `.linux.rasmh` 后缀，且只能被跨平台实现文件间接 include 和调用。
 - 头文件搜索可通过 `--include-dir <dir>` 多次指定；`.include` 相对路径找不到时按指定顺序搜索。

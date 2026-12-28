@@ -1,0 +1,52 @@
+// rmake 的类型别名与以元组表示的状态布局
+
+use ::std::Buf;
+
+pub type Slice = (*u8, usize);
+
+pub type Var = (Slice, Slice);
+
+pub type Rule = (Slice, Slice, usize, usize, usize);
+
+pub type Recipe = (usize, *u8, usize);
+
+pub enum NodeState {
+    Fresh,
+    Visiting,
+    Done
+}
+
+pub type Node = (Slice, Slice, usize, Slice, NodeState, bool, bool, bool, usize);
+
+pub type FileRec = (Slice, usize);
+
+pub type Subproject = (Slice, Slice, usize);
+
+// 0 chdir_buf, 1 vars_buf, 2 rules_buf, 3 recipes_buf, 4 phony_buf,
+// 5 nodes_buf, 6 goals_buf, 7 mf_buf, 8 subproj_buf, 9 files_buf,
+// 10 arena_next, 11 arena_end, 12 mf_path, 13 default_target,
+// 14 current_rule, 15 depth, 16 cur_file, 17 cwd_file, 18 envp,
+// 19 pattern_stem, 20 pattern_owner
+pub type State = (
+    Buf,
+    Buf,
+    Buf,
+    Buf,
+    Buf,
+    Buf,
+    Buf,
+    Buf,
+    Buf,
+    Buf,
+    usize,
+    usize,
+    Slice,
+    Slice,
+    usize,
+    usize,
+    usize,
+    usize,
+    *u8,
+    Slice,
+    usize
+);

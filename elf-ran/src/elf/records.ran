@@ -1,0 +1,85 @@
+// 节头、程序头、符号表与重定位记录的字段写入及重定位宽度查询
+
+use super::util::{write_u16, write_u32, write_u64, write_u8};
+
+pub fn shdr_head(shdr: *u8, name: usize, typ: usize, flags: usize, addr: usize, offset: usize) {
+    write_u32(shdr, 0x00, name);
+    write_u32(shdr, 0x04, typ);
+    write_u64(shdr, 0x08, flags);
+    write_u64(shdr, 0x10, addr);
+    write_u64(shdr, 0x18, offset);
+}
+
+pub fn shdr_tail(shdr: *u8, size: usize, link: usize, info: usize, addralign: usize, entsize: usize) {
+    write_u64(shdr, 0x20, size);
+    write_u32(shdr, 0x28, link);
+    write_u32(shdr, 0x2c, info);
+    write_u64(shdr, 0x30, addralign);
+    write_u64(shdr, 0x38, entsize);
+}
+
+pub fn write_shdr_section(shdr: *u8, name: usize, typ: usize, offset: usize, size: usize, align: usize) {
+    shdr_head(shdr, name, typ, 0, 0, offset);
+    shdr_tail(shdr, size, 0, 0, align, 0);
+}
+
+pub fn write_shdr_rela(shdr: *u8, name: usize, offset: usize, count: usize, symtab: usize, target: usize) {
+    shdr_head(shdr, name, 4, 0, 0, offset);
+    shdr_tail(shdr, count * 24, symtab, target, 8, 24);
+}
+
+pub fn write_shdr_symtab(shdr: *u8, name: usize, offset: usize, count: usize, strtab: usize, first_global: usize) {
+    shdr_head(shdr, name, 2, 0, 0, offset);
+    shdr_tail(shdr, count * 24, strtab, first_global, 8, 24);
+}
+
+pub fn write_shdr_strtab(shdr: *u8, name: usize, offset: usize, size: usize) {
+    shdr_head(shdr, name, 3, 0, 0, offset);
+    shdr_tail(shdr, size, 0, 0, 1, 0);
+}
+
+pub fn phdr_load(phdr: *u8, flags: usize, offset: usize, vaddr: usize, filesz: usize, memsz: usize) {
+    write_u32(phdr, 0x00, 1);
+    write_u32(phdr, 0x04, flags);
+    write_u64(phdr, 0x08, offset);
+    write_u64(phdr, 0x10, vaddr);
+    write_u64(phdr, 0x18, vaddr);
+    write_u64(phdr, 0x20, filesz);
+    write_u64(phdr, 0x28, memsz);
+    write_u64(phdr, 0x30, 0x1000);
+}
+
+pub fn write_sym(sym: *u8, name: usize, info: usize, shndx: usize, value: usize, size: usize) {
+    write_u32(sym, 0x00, name);
+    write_u8(sym, 0x04, info);
+    write_u8(sym, 0x05, 0);
+    write_u16(sym, 0x06, shndx);
+    write_u64(sym, 0x08, value);
+    write_u64(sym, 0x10, size);
+}
+
+pub fn write_sym_size(sym: *u8, size: usize) {
+    write_u64(sym, 0x10, size);
+}
+
+pub fn write_rela(rela: *u8, offset: usize, sym_index: usize, typ: usize, addend: usize) {
+    write_u64(rela, 0x00, offset);
+    write_u64(rela, 0x08, (sym_index << 32) | (typ & 0xffffffff));
+    write_u64(rela, 0x10, addend);
+}
+
+pub fn reloc_width(typ: usize) -> usize {
+    if typ == 1 {
+        return 8;
+    }
+    if typ == 2 || typ == 10 || typ == 11 {
+        return 4;
+    }
+    if typ == 12 || typ == 13 {
+        return 2;
+    }
+    if typ == 14 || typ == 15 {
+        return 1;
+    }
+    0
+}

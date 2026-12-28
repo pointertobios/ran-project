@@ -1,0 +1,53 @@
+mod std;
+mod ranlang;
+mod types;
+mod base;
+mod buffers;
+mod state;
+mod records;
+mod variables;
+mod context;
+mod rules;
+mod parse;
+mod build;
+
+use base::{arg_slice, no_index, slice_makefile};
+use state::{
+    new_state, set_cwd_file, set_cur_file, set_current_rule, set_default_target, set_depth,
+    set_envp, set_mf_path
+};
+use records::{file_new, goal_push};
+use parse::parse_makefile;
+use build::{maybe_redirect_subproject, run_goals};
+use variables::setup_builtin_vars;
+
+fn main(args: (usize, *str)) -> i32 {
+    let st: mut = new_state();
+    let sr: & = st;
+    set_envp(sr, ranlang::environ());
+    let mf = slice_makefile();
+    set_mf_path(sr, mf);
+    set_current_rule(sr, no_index());
+    set_default_target(sr, (nullptr as *u8, 0));
+    set_depth(sr, 0);
+    let root_file = file_new(sr, (nullptr as *u8, 0));
+    set_cur_file(sr, root_file);
+    set_cwd_file(sr, root_file);
+    let i: mut = 1;
+    while i < args.0 {
+        let t = arg_slice(args, i as usize);
+        let pi = goal_push(sr, t);
+        i = i + 1;
+    }
+    setup_builtin_vars(sr);
+    parse_makefile(sr);
+    while true {
+        let more = maybe_redirect_subproject(sr);
+        if !more {
+            break;
+        }
+    }
+    run_goals(sr);
+    0
+}
+

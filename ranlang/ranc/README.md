@@ -503,7 +503,8 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
 一项读取函数地址，遇 0 停止，否则调用该 `fn();` 函数后前进 8 字节继续；随后以 `(argc, 描述符数组指针)`
 调用导出的 `main`，最后用 `main` 的返回值执行 Linux `exit` 系统调用。
 启动对象同时导出 `ranlang.panic(ptr, len)`，目前由 `rasm` 实现：把给定字节写入标准错误并以状态 1 退出；后端生成的
-运行时越界检查直接调用该符号。
+运行时越界检查直接调用该符号。启动代码还在 `data` 段保存初始栈上的 `envp` 指针，并导出
+`ranlang.environ()` 返回该环境变量指针数组，供需要调用 `std.process.run_shell` 等接口的 ranlang 程序使用。
 
 `ranc` 为每个需要运行的全局初始化生成位于 `code` 输入段的 `fn();` 函数，并在 `init_table` 输入段按确定顺序
 输出 `.u64 <初始化函数符号>` 条目（由标准 `R_X86_64_64` 重定位回填最终地址）；生成的汇编显式写
@@ -542,7 +543,7 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
 - `libran` 产物为 `build/ranlang/libran/libran.ranlib`，安装为 `.install/libran.ranlib`。
 - `ranc` 产物为 `build/ranlang/ranc/ranc`，安装为 `.install/ranc`。
 - `linux_startup` 产物为 `build/ranlang/ranc/src/linux_startup.obj`，安装为 `.install/linux_startup.obj`。
-- ranlang 默认链接脚本源文件为 `ranlang/ranlang.rld`，构建产物为 `build/ranlang/ranlang.rld`，安装为 `.install/ranlang.rld`；`ranc`、`texted`、ranlang 测试程序与其它 ranlang 可执行文件统一使用它。
+- ranlang 默认链接脚本源文件为 `ranlang/ranlang.rld`，构建产物为 `build/ranlang/ranlang.rld`，安装为 `.install/ranlang.rld`；`ranc`、`texted`、`rmake`、ranlang 测试程序与其它 ranlang 可执行文件统一使用它。
 - 测试用例与期望输出位于 `tests/`。
 - `tests/run.sh` 除比对 AST 期望输出外，还对全部正例运行后端生成 `rasm` 并用 `.install/rasm` 汇编验证，并检查 `-o` 与 `--output` 输出一致且非 verbose 运行时标准输出为空。
 

@@ -6,6 +6,7 @@
     .include "std/mem/copy.rasmh"
     .include "std/mem/allocate.rasmh"
     .include "std/mem/fill.rasmh"
+    .include "elf/defs.rasmh"
     .include "elf/elf.rasmh"
 
     .extern align_up_value, build_load_groups, fill_output_content, nb_init, nb_zero, out_count_r, out_ptr, resolve_relocs_new, sym_ptr, ndie, std.io.file.write_file, std.io.file.chmod
@@ -94,31 +95,19 @@ oelf_shstr_loop:
     mov rdi, r13
     mov rsi, [rbx + OS_NAME_PTR]
     mov rdx, [rbx + OS_NAME_LEN]
-    call std.mem.copy
-    add r13, [rbx + OS_NAME_LEN]
-    mov byte [r13], 0
-    add r13, 1
+    call elf.strtab.append_name
+    add r13, rax
     .u8 0x90
 oelf_shstr_next:
     add r14, 1
     jmp oelf_shstr_loop
     .u8 0x90
 oelf_shstr_done:
+    mov rdi, r13
     lea rsi, [rel elf_shstrtab_name]
-    mov rcx, 9
-    .u8 0x90
-oelf_shstr_fixed:
-    test rcx, rcx
-    je oelf_shstr_fixed_done
-    mov al, [rsi]
-    mov [r13], al
-    add rsi, 1
-    add r13, 1
-    sub rcx, 1
-    jmp oelf_shstr_fixed
-    .u8 0x90
-oelf_shstr_fixed_done:
-    mov byte [r13], 0
+    mov rdx, 9
+    call elf.strtab.append_name
+    add r13, rax
     // 构建 PT_LOAD 组
     mov rdi, [R_TMP10]
     test rdi, rdi
@@ -231,38 +220,39 @@ oelf_sh_loop:
     mov r13, rcx
     shl r13, 6
     add r13, r15
-    mov rax, [R_TMP19]
-    mov dword [r13 + 0x00], eax
-    mov rcx, [rbx + OS_NAME_LEN]
-    add rcx, 1
-    add [R_TMP19], rcx
-    mov rax, [rbx + OS_TYPE]
-    mov dword [r13 + 0x04], eax
-    mov rax, [rbx + OS_VADDR]
-    mov [r13 + 0x10], rax
-    mov rax, [rbx + OS_FILE_OFF]
-    add rax, 0x1000
-    mov [r13 + 0x18], rax
-    mov rax, [rbx + OS_SIZE]
-    mov [r13 + 0x20], rax
-    mov rax, [rbx + OS_ALIGN]
-    mov [r13 + 0x30], rax
+    mov qword [R_TMP18], 0
     cmp qword [rbx + OS_LOAD], 1
-    jne oelf_sh_next
+    jne oelf_sh_flags_done
     mov qword [R_TMP18], 2
     mov rax, [rbx + OS_PERM]
     test rax, 2
-    je oelf_sh_now
+    je oelf_sh_flags_w
     or qword [R_TMP18], 1
     .u8 0x90
-oelf_sh_now:
+oelf_sh_flags_w:
     test rax, 4
-    je oelf_sh_nox
+    je oelf_sh_flags_done
     or qword [R_TMP18], 4
     .u8 0x90
-oelf_sh_nox:
-    mov rax, [R_TMP18]
-    mov [r13 + 0x08], rax
+oelf_sh_flags_done:
+    mov rdi, r13
+    mov rsi, [R_TMP19]
+    mov rdx, [rbx + OS_TYPE]
+    mov rcx, [R_TMP18]
+    mov r8, [rbx + OS_VADDR]
+    mov r9, [rbx + OS_FILE_OFF]
+    add r9, 0x1000
+    call elf.records.shdr_head
+    mov rdi, r13
+    mov rsi, [rbx + OS_SIZE]
+    xor edx, edx
+    xor ecx, ecx
+    mov r8, [rbx + OS_ALIGN]
+    xor r9d, r9d
+    call elf.records.shdr_tail
+    mov rcx, [rbx + OS_NAME_LEN]
+    add rcx, 1
+    add [R_TMP19], rcx
     .u8 0x90
 oelf_sh_next:
     add r14, 1
@@ -273,14 +263,11 @@ oelf_sh_done:
     add rcx, 1
     shl rcx, 6
     add rcx, r15
-    mov rax, [R_TMP19]
-    mov dword [rcx + 0x00], eax
-    mov dword [rcx + 0x04], 3
-    mov rax, [R_TMP14]
-    mov [rcx + 0x18], rax
-    mov rax, [R_TMP11]
-    mov [rcx + 0x20], rax
-    mov qword [rcx + 0x30], 1
+    mov rdi, rcx
+    mov rsi, [R_TMP19]
+    mov rdx, [R_TMP14]
+    mov rcx, [R_TMP11]
+    call elf.records.write_shdr_strtab
     mov rdi, [R_OUTPATH]
     mov rsi, [R_OUTLEN]
     mov rdx, r12

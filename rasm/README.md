@@ -40,7 +40,7 @@ ELF64 可执行文件或原始二进制镜像。目标文件格式见 [`../rld/O
 - `isa/instructions.rasm`：指令编码。
 - `isa/encode.rasm`：字节输出、内存操作数与指令编码器。
 - `object/poly_expr.rasm`：符号化一次多项式表达式求值与常量归约。
-- `object/elf.rasm`：ELF64 `ET_REL` 目标文件生成；文件头、节/符号/重定位记录写入调用 `elf-ran` 库（`elf-ran/include/elf/elf.rasmh` 与 `libelf_ran.ranlib`）。
+- `object/elf.rasm`：ELF64 `ET_REL` 目标文件生成；文件头、节头、符号表大小/记录、重定位记录与字符串表写入调用 `elf-ran` 库（生成的 `build/elf-ran/include/elf/elf.rasmh` 与 `libelf_ran.ranlib`）。
 
 ### 共享定义与内存
 

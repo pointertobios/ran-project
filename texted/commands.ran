@@ -1,0 +1,272 @@
+// texted 命令行解析与命令分发
+
+use ::std::parse::u32 as parse_u32;
+use ::std::text::{skip_ws, trim};
+use super::editor::{
+    Editor, do_delete_chars, do_delete_line, do_insert_line, do_insert_text, do_show,
+    line_buf, load_file, print_err, print_stdout, save_file,
+};
+
+fn is_sep(c: u8) -> bool {
+    c == 0x20 || c == 0x09
+}
+
+fn skip_ws_at(ptr: *u8, len: usize, pos: usize) -> usize {
+    let r = skip_ws(ptr + pos, len - pos);
+    len - r.1
+}
+
+fn parse_uint_at(ptr: *u8, len: usize, pos: usize) -> (usize, usize) {
+    let r = parse_u32(ptr + pos, len - pos);
+    let used = r.1;
+    if used == 0 {
+        return (0, 0);
+    }
+    let res = (r.0, pos + used);
+    res
+}
+
+fn print_help() {
+    print_stdout({ let r: & = "Commands (1-based line:column):\n"; r });
+    print_stdout({ let r: & = " #i <line> <text>       insert line before <line>\n"; r });
+    print_stdout({ let r: & = " #a <line> <col> <text> insert text at line:col\n"; r });
+    print_stdout({ let r: & = " #d <line> <col> <n>    delete n chars in line\n"; r });
+    print_stdout({ let r: & = " #x <line>              delete line\n"; r });
+    print_stdout({ let r: & = " #s                     show all lines\n"; r });
+    print_stdout({ let r: & = " #l <path>              load ASCII file\n"; r });
+    print_stdout({ let r: & = " #w <path>              write file\n"; r });
+    print_stdout({ let r: & = " #h                     help\n"; r });
+    print_stdout({ let r: & = " #q                     quit\n"; r });
+}
+
+pub(super) fn handle_line(ed: &mut Editor, line_len: usize) -> i32 {
+    let lp = line_buf(ed);
+    let pos: mut = skip_ws_at(lp, line_len, 0);
+    if pos >= line_len {
+        return 0;
+    }
+    if *(lp + pos) != 0x23 {
+        print_err();
+        return 0;
+    }
+    pos = pos + 1;
+    if pos >= line_len {
+        print_err();
+        return 0;
+    }
+    let cmd = *(lp + pos);
+    pos = pos + 1;
+    if cmd == 0x71 {
+        pos = skip_ws_at(lp, line_len, pos);
+        if pos < line_len {
+            print_err();
+            return 0;
+        }
+        return 1;
+    }
+    if cmd == 0x68 {
+        pos = skip_ws_at(lp, line_len, pos);
+        if pos < line_len {
+            print_err();
+            return 0;
+        }
+        print_help();
+        return 0;
+    }
+    if cmd == 0x73 {
+        pos = skip_ws_at(lp, line_len, pos);
+        if pos < line_len {
+            print_err();
+            return 0;
+        }
+        do_show(ed);
+        return 0;
+    }
+    if cmd == 0x6c {
+        pos = skip_ws_at(lp, line_len, pos);
+        if pos >= line_len {
+            print_err();
+            return 0;
+        }
+        let tr = trim(lp + pos, line_len - pos);
+        if tr.1 == 0 {
+            print_err();
+            return 0;
+        }
+        let r = load_file(ed, tr.0, tr.1);
+        if r != 0 {
+            print_err();
+            return 0;
+        }
+        return 0;
+    }
+    if cmd == 0x77 {
+        pos = skip_ws_at(lp, line_len, pos);
+        if pos >= line_len {
+            print_err();
+            return 0;
+        }
+        let tr = trim(lp + pos, line_len - pos);
+        if tr.1 == 0 {
+            print_err();
+            return 0;
+        }
+        let r = save_file(ed, tr.0, tr.1);
+        if r != 0 {
+            print_err();
+            return 0;
+        }
+        return 0;
+    }
+    if cmd == 0x69 {
+        pos = skip_ws_at(lp, line_len, pos);
+        let pr = parse_uint_at(lp, line_len, pos);
+        if pr.1 == 0 {
+            print_err();
+            return 0;
+        }
+        let line = pr.0;
+        pos = pr.1;
+        if pos >= line_len {
+            let r1 = do_insert_line(ed, line, lp + pos, 0);
+            if r1 != 0 {
+                print_err();
+                return 0;
+            }
+            return 0;
+        }
+        let sep = *(lp + pos);
+        if !is_sep(sep) {
+            print_err();
+            return 0;
+        }
+        pos = pos + 1;
+        let r2 = do_insert_line(ed, line, lp + pos, line_len - pos);
+        if r2 != 0 {
+            print_err();
+            return 0;
+        }
+        return 0;
+    }
+    if cmd == 0x61 {
+        pos = skip_ws_at(lp, line_len, pos);
+        let pr = parse_uint_at(lp, line_len, pos);
+        if pr.1 == 0 {
+            print_err();
+            return 0;
+        }
+        let line = pr.0;
+        pos = pr.1;
+        if pos >= line_len {
+            print_err();
+            return 0;
+        }
+        if !is_sep(*(lp + pos)) {
+            print_err();
+            return 0;
+        }
+        pos = skip_ws_at(lp, line_len, pos);
+        let pr2 = parse_uint_at(lp, line_len, pos);
+        if pr2.1 == 0 {
+            print_err();
+            return 0;
+        }
+        let col = pr2.0;
+        pos = pr2.1;
+        if pos >= line_len {
+            let r1 = do_insert_text(ed, line, col, lp + pos, 0);
+            if r1 != 0 {
+                print_err();
+                return 0;
+            }
+            return 0;
+        }
+        if !is_sep(*(lp + pos)) {
+            print_err();
+            return 0;
+        }
+        pos = pos + 1;
+        let r2 = do_insert_text(ed, line, col, lp + pos, line_len - pos);
+        if r2 != 0 {
+            print_err();
+            return 0;
+        }
+        return 0;
+    }
+    if cmd == 0x64 {
+        pos = skip_ws_at(lp, line_len, pos);
+        let pr = parse_uint_at(lp, line_len, pos);
+        if pr.1 == 0 {
+            print_err();
+            return 0;
+        }
+        let line = pr.0;
+        pos = pr.1;
+        if pos >= line_len {
+            print_err();
+            return 0;
+        }
+        if !is_sep(*(lp + pos)) {
+            print_err();
+            return 0;
+        }
+        pos = skip_ws_at(lp, line_len, pos);
+        let pr2 = parse_uint_at(lp, line_len, pos);
+        if pr2.1 == 0 {
+            print_err();
+            return 0;
+        }
+        let col = pr2.0;
+        pos = pr2.1;
+        if pos >= line_len {
+            print_err();
+            return 0;
+        }
+        if !is_sep(*(lp + pos)) {
+            print_err();
+            return 0;
+        }
+        pos = skip_ws_at(lp, line_len, pos);
+        let pr3 = parse_uint_at(lp, line_len, pos);
+        if pr3.1 == 0 {
+            print_err();
+            return 0;
+        }
+        let count = pr3.0;
+        pos = pr3.1;
+        pos = skip_ws_at(lp, line_len, pos);
+        if pos < line_len {
+            print_err();
+            return 0;
+        }
+        let r = do_delete_chars(ed, line, col, count);
+        if r != 0 {
+            print_err();
+            return 0;
+        }
+        return 0;
+    }
+    if cmd == 0x78 {
+        pos = skip_ws_at(lp, line_len, pos);
+        let pr = parse_uint_at(lp, line_len, pos);
+        if pr.1 == 0 {
+            print_err();
+            return 0;
+        }
+        let line = pr.0;
+        pos = pr.1;
+        pos = skip_ws_at(lp, line_len, pos);
+        if pos < line_len {
+            print_err();
+            return 0;
+        }
+        let r = do_delete_line(ed, line);
+        if r != 0 {
+            print_err();
+            return 0;
+        }
+        return 0;
+    }
+    print_err();
+    0
+}

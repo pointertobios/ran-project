@@ -1,0 +1,206 @@
+// rmake 目标构建与配方执行
+
+use ::std::io::file::mtime;
+use ::std::io::write_stdout;
+use ::std::process::run_shell;
+use super::base::{
+    byte_at, die, next_token, no_index, ptr_at, slice_newline, slices_equal
+};
+use super::buffers::buf_clear;
+use super::context::switch_file_ctx;
+use super::parse::parse_makefile;
+use super::records::{
+    file_get_dir, file_new, goal_count, goal_get, goal_remove_first, node_get,
+    node_set, recipe_get, subproj_count, subproj_get
+};
+use super::rules::node_find_or_create;
+use super::state::{
+    get_cur_file, get_default_target, get_envp, path_normalize, recipes_buf, rules_buf,
+    set_current_rule, set_default_target, vars_buf, phony_buf, nodes_buf, subproj_buf
+};
+use super::types::{NodeState, Slice, State};
+use super::variables::expand_string;
+
+fn run_recipe_for_node(st: &mut State, node_idx: usize) {
+    let rec = node_get(st, node_idx);
+    let ridx: mut = rec.2;
+    while ridx != no_index() {
+        let rp = recipe_get(st, ridx);
+        let src_ptr: mut = rp.1;
+        let src_len: mut = rp.2;
+        let next = rp.0;
+        let silent: mut = false;
+        if src_len > 0 && byte_at(src_ptr, 0) == 0x40 {
+            silent = true;
+            src_ptr = ptr_at(src_ptr, 1);
+            src_len = src_len - 1;
+        }
+        let sp: *u8 = src_ptr;
+        let sl: usize = src_len;
+        let src: Slice = (sp, sl);
+        let ex = expand_string(st, src, node_idx);
+        if !silent {
+            let wr = write_stdout(ex.0, ex.1);
+            let nl = slice_newline();
+            let wr2 = write_stdout(nl.0, nl.1);
+        }
+        let rc = run_shell(ex.0, ex.1, get_envp(st));
+        if rc != 0 {
+            die();
+        }
+        ridx = next;
+    }
+}
+
+fn build_node(st: &mut State, node_idx: usize) -> bool {
+    let rec0 = node_get(st, node_idx);
+    if rec0.4 == NodeState::Done {
+        return rec0.5;
+    }
+    if rec0.4 == NodeState::Visiting {
+        die();
+    }
+    let active: mut = rec0;
+    active.4 = NodeState::Visiting;
+    node_set(st, node_idx, active);
+    let prev_file = get_cur_file(st);
+    let file_id = active.8;
+    let target = active.0;
+    let prereq = active.1;
+    switch_file_ctx(st, file_id);
+    let tm = mtime(target.0, target.1);
+    let exists: mut = false;
+    let tsec: mut = tm.0;
+    let tnsec: mut = tm.1;
+    if tm.0 >= 0 {
+        exists = true;
+    }
+    let dep_updated: mut = false;
+    let cursor: mut = 0;
+    while true {
+        let tok = next_token(prereq, cursor);
+        if tok.1 == 0 {
+            break;
+        }
+        cursor = tok.0 + tok.1;
+        let dep_name: Slice = (ptr_at(prereq.0, tok.0), tok.1);
+        let dep_idx = node_find_or_create(st, dep_name);
+        let upd = build_node(st, dep_idx);
+        let dep = node_get(st, dep_idx);
+        if dep.6 {
+            dep_updated = true;
+            continue;
+        }
+        if dep.5 {
+            dep_updated = true;
+            continue;
+        }
+        if exists {
+            let dp = dep.0;
+            let dm = mtime(dp.0, dp.1);
+            if dm.0 >= 0 {
+                if dm.0 > tsec {
+                    dep_updated = true;
+                } else {
+                    if dm.0 == tsec && dm.1 > tnsec {
+                        dep_updated = true;
+                    }
+                }
+            }
+        }
+    }
+    let rec = node_get(st, node_idx);
+    let has_rule = rec.7;
+    let phony = rec.6;
+    let updated: mut = false;
+    if !has_rule {
+        if phony {
+            updated = true;
+        } else {
+            if !exists {
+                die();
+            }
+            updated = false;
+        }
+    } else {
+        let need = phony || !exists || dep_updated;
+        if need && rec.2 != no_index() {
+            run_recipe_for_node(st, node_idx);
+            let rec2: mut = node_get(st, node_idx);
+            rec2.5 = true;
+            node_set(st, node_idx, rec2);
+            updated = true;
+        } else {
+            updated = false;
+        }
+    }
+    let recf: mut = node_get(st, node_idx);
+    recf.4 = NodeState::Done;
+    if updated {
+        recf.5 = true;
+    }
+    node_set(st, node_idx, recf);
+    switch_file_ctx(st, prev_file);
+    updated
+}
+
+pub(super) fn maybe_redirect_subproject(st: &mut State) -> bool {
+    if goal_count(st) == 0 {
+        return false;
+    }
+    let goal = goal_get(st, 0);
+    let scount = subproj_count(st);
+    let i: mut = 0;
+    let found: mut = ((nullptr as *u8, 0), (nullptr as *u8, 0), 0);
+    let found_ok: mut = false;
+    while i < scount {
+        let rec = subproj_get(st, i);
+        if rec.2 == get_cur_file(st) {
+            if slices_equal(goal, rec.0) {
+                found = rec;
+                found_ok = true;
+                break;
+            }
+        }
+        i = i + 1;
+    }
+    if !found_ok {
+        return false;
+    }
+    let path = found.1;
+    let old_dir = file_get_dir(st, get_cur_file(st));
+    let norm = path_normalize(st, old_dir, path);
+    goal_remove_first(st);
+    let new_file = file_new(st, norm);
+    buf_clear(vars_buf(st));
+    buf_clear(rules_buf(st));
+    buf_clear(recipes_buf(st));
+    buf_clear(phony_buf(st));
+    buf_clear(nodes_buf(st));
+    buf_clear(subproj_buf(st));
+    set_current_rule(st, no_index());
+    set_default_target(st, (nullptr as *u8, 0));
+    switch_file_ctx(st, new_file);
+    parse_makefile(st);
+    true
+}
+
+pub(super) fn run_goals(st: &mut State) {
+    if goal_count(st) == 0 {
+        let def = get_default_target(st);
+        if def.0 == nullptr {
+            die();
+        }
+        let idx = node_find_or_create(st, def);
+        let u = build_node(st, idx);
+        return;
+    }
+    let count = goal_count(st);
+    let i: mut = 0;
+    while i < count {
+        let g = goal_get(st, i);
+        let idx = node_find_or_create(st, g);
+        let u = build_node(st, idx);
+        i = i + 1;
+    }
+}

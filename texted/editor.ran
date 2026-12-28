@@ -1,0 +1,260 @@
+// Editor 状态与文档编辑操作
+
+use ::std::buf::{delete, free, init, insert, reserve, resize, swap};
+use ::std::io::file::{read_all_buf, read_line_fd, write_file};
+use ::std::io::{write_stderr, write_stdout};
+use ::std::mem::{allocate, deallocate};
+use ::std::parse::u64_to_dec;
+use ::std::text::{count_lines, find_line, trim};
+
+pub(super) type Buf = (*u8, usize, usize);
+pub(super) type Editor = (Buf, *u8, *u8);
+
+pub(super) fn new_editor() -> Editor {
+    ((nullptr as *u8, 0, 0), nullptr as *u8, nullptr as *u8)
+}
+
+pub(super) fn open_editor(ed: &mut Editor) -> bool {
+    if init(&ed.0) != 0 {
+        return false;
+    }
+    if reserve(&ed.0, 0x1000) < 0 {
+        return false;
+    }
+    let lb = allocate(0x10000);
+    if lb == nullptr {
+        let fr = free(&ed.0);
+        return false;
+    }
+    ed.1 = lb;
+    let db = allocate(32);
+    if db == nullptr {
+        let dr = deallocate(lb);
+        let fr = free(&ed.0);
+        return false;
+    }
+    ed.2 = db;
+    true
+}
+
+pub(super) fn close_editor(ed: &mut Editor) {
+    let fr = free(&ed.0);
+    let lb = ed.1;
+    if lb != nullptr {
+        let lr = deallocate(lb);
+        ed.1 = nullptr as *u8;
+    }
+    let db = ed.2;
+    if db != nullptr {
+        let dr = deallocate(db);
+        ed.2 = nullptr as *u8;
+    }
+}
+
+pub(super) fn doc_data(ed: &mut Editor) -> *u8 {
+    let d = ed.0;
+    d.0
+}
+
+pub(super) fn doc_len(ed: &mut Editor) -> usize {
+    let d = ed.0;
+    d.1
+}
+
+pub(super) fn line_buf(ed: &mut Editor) -> *u8 {
+    ed.1
+}
+
+pub(super) fn print_stdout(s: &str) {
+    let t = s as (usize, *u8);
+    let r = write_stdout(t.1, t.0);
+}
+
+pub(super) fn print_stderr(s: &str) {
+    let t = s as (usize, *u8);
+    let r = write_stderr(t.1, t.0);
+}
+
+pub(super) fn print_err() {
+    print_stderr({ let r: & = "error\n"; r });
+}
+
+pub(super) fn read_line(ed: &mut Editor) -> isize {
+    let lb = ed.1;
+    read_line_fd(0, lb, 0xffff)
+}
+
+fn insert_bytes(ed: &mut Editor, offset: usize, src: *u8, len: usize) -> i32 {
+    insert(&ed.0, offset, src, len)
+}
+
+fn delete_bytes(ed: &mut Editor, offset: usize, count: usize) -> i32 {
+    delete(&ed.0, offset, count)
+}
+
+pub(super) fn print_uint(ed: &mut Editor, value: usize) {
+    let db = ed.2;
+    let n = u64_to_dec(value, db, 32);
+    let len = n as usize;
+    let r = write_stdout(db, len);
+}
+
+pub(super) fn load_file(ed: &mut Editor, path: *u8, path_len: usize) -> i32 {
+    let lb: mut = (nullptr as *u8, 0, 0);
+    let ir = init(&lb);
+    let r = read_all_buf(path, path_len, &lb);
+    if r < 0 {
+        let fr = free(&lb);
+        return -1;
+    }
+    let fr2 = free(&ed.0);
+    if fr2 < 0 {
+        let fr3 = free(&lb);
+        return -1;
+    }
+    let sr = swap(&ed.0, &lb);
+    0
+}
+
+pub(super) fn save_file(ed: &mut Editor, path: *u8, path_len: usize) -> i32 {
+    let data = doc_data(ed);
+    let len = doc_len(ed);
+    write_file(path, path_len, data, len)
+}
+
+pub(super) fn do_insert_line(ed: &mut Editor, line: usize, src: *u8, src_len: usize) -> i32 {
+    let dlen = doc_len(ed);
+    if dlen == 0 {
+        if line == 1 {
+            let r = insert_bytes(ed, 0, src, src_len);
+            return 0;
+        }
+        if line == 2 {
+            let nt = "\n" as (usize, *u8);
+            let r1 = insert_bytes(ed, 0, nt.1, 1);
+            if r1 != 0 {
+                return -1;
+            }
+            let r2 = insert_bytes(ed, 1, src, src_len);
+            return 0;
+        }
+        return -1;
+    }
+    let cnt = count_lines(doc_data(ed), doc_len(ed));
+    if line == 0 {
+        return -1;
+    }
+    if line <= cnt {
+        let fl = find_line(doc_data(ed), doc_len(ed), line);
+        if (fl.0 as usize) == 0 {
+            return -1;
+        }
+        let base = doc_data(ed) as usize;
+        let off = (fl.0 as usize) - base;
+        let r = insert_bytes(ed, off, src, src_len);
+        if r != 0 {
+            return -1;
+        }
+        let nt = "\n" as (usize, *u8);
+        let r2 = insert_bytes(ed, off + src_len, nt.1, 1);
+        return 0;
+    }
+    if line != cnt + 1 {
+        return -1;
+    }
+    let nt = "\n" as (usize, *u8);
+    let dl = doc_len(ed);
+    let r1 = insert_bytes(ed, dl, nt.1, 1);
+    if r1 != 0 {
+        return -1;
+    }
+    let dl2 = doc_len(ed);
+    let r2 = insert_bytes(ed, dl2, src, src_len);
+    0
+}
+
+pub(super) fn do_insert_text(ed: &mut Editor, line: usize, col: usize, src: *u8, src_len: usize) -> i32 {
+    let fl = find_line(doc_data(ed), doc_len(ed), line);
+    if (fl.0 as usize) == 0 {
+        return -1;
+    }
+    let llen = fl.1;
+    if col == 0 {
+        return -1;
+    }
+    let cidx = col - 1;
+    if cidx > llen {
+        return -1;
+    }
+    let base = doc_data(ed) as usize;
+    let off = (fl.0 as usize) - base + cidx;
+    let r = insert_bytes(ed, off, src, src_len);
+    0
+}
+
+pub(super) fn do_delete_chars(ed: &mut Editor, line: usize, col: usize, count: usize) -> i32 {
+    if count == 0 {
+        return -1;
+    }
+    let fl = find_line(doc_data(ed), doc_len(ed), line);
+    if (fl.0 as usize) == 0 {
+        return -1;
+    }
+    let llen = fl.1;
+    if col == 0 {
+        return -1;
+    }
+    if col > llen {
+        return -1;
+    }
+    let avail = llen - col + 1;
+    if count > avail {
+        return -1;
+    }
+    let base = doc_data(ed) as usize;
+    let off = (fl.0 as usize) - base + col - 1;
+    let r = delete_bytes(ed, off, count);
+    0
+}
+
+pub(super) fn do_delete_line(ed: &mut Editor, line: usize) -> i32 {
+    let cnt = count_lines(doc_data(ed), doc_len(ed));
+    if line == 0 {
+        return -1;
+    }
+    if line > cnt {
+        return -1;
+    }
+    let fl = find_line(doc_data(ed), doc_len(ed), line);
+    if (fl.0 as usize) == 0 {
+        return -1;
+    }
+    let start = fl.0 as usize;
+    let llen = fl.1;
+    if cnt == 1 {
+        let r = resize(&ed.0, 0);
+        return 0;
+    }
+    let base = doc_data(ed) as usize;
+    if line < cnt {
+        let off = start - base;
+        let r = delete_bytes(ed, off, llen + 1);
+        return 0;
+    }
+    let off2 = start - base - 1;
+    let r2 = delete_bytes(ed, off2, llen + 1);
+    0
+}
+
+pub(super) fn do_show(ed: &mut Editor) {
+    let cnt = count_lines(doc_data(ed), doc_len(ed));
+    let line: mut = 1;
+    while line <= cnt {
+        let fl = find_line(doc_data(ed), doc_len(ed), line);
+        print_uint(ed, line as usize);
+        print_stdout({ let r: & = ": "; r });
+        let r = write_stdout(fl.0, fl.1);
+        print_stdout({ let r: & = "\n"; r });
+        line = line + 1;
+    }
+}

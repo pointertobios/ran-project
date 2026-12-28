@@ -1,0 +1,221 @@
+// rmake 规则查找、模式匹配与节点创建
+
+use ::std::buf::free;
+use super::base::{
+    byte_at, contains_byte, die, next_token, no_index, ptr_at, slices_equal
+};
+use super::buffers::{buf_append_byte, buf_append_bytes, buf_base, buf_len, init_buf};
+use super::records::{
+    node_count, node_get, node_push, phony_count, phony_get, rule_count, rule_get
+};
+use super::state::{
+    arena_dup, get_cur_file, get_pattern_owner, get_pattern_stem, set_pattern
+};
+use super::types::{Node, NodeState, Slice, State};
+
+fn is_phony(st: &mut State, name: Slice) -> bool {
+    let count = phony_count(st);
+    let i: mut = 0;
+    while i < count {
+        let np = phony_get(st, i);
+        if slices_equal(name, np) {
+            return true;
+        }
+        i = i + 1;
+    }
+    false
+}
+
+fn find_rule_explicit(st: &mut State, name: Slice) -> (usize, usize) {
+    let total = rule_count(st);
+    let cur = get_cur_file(st);
+    let pass: mut = 0;
+    while pass < 2 {
+        let i: mut = 0;
+        while i < total {
+            let rec = rule_get(st, i);
+            let file_idx = rec.4;
+            if pass == 0 && file_idx != cur {
+                i = i + 1;
+                continue;
+            }
+            let tp = rec.0;
+            if contains_byte(tp, 0x25) {
+                i = i + 1;
+                continue;
+            }
+            if slices_equal(name, tp) {
+                let res = (i as usize, file_idx);
+                return res;
+            }
+            i = i + 1;
+        }
+        pass = pass + 1;
+    }
+    let none = no_index();
+    let res = (none, none);
+    res
+}
+
+fn match_pattern(pat: Slice, name: Slice) -> Slice {
+    let pct: mut = no_index();
+    let i: mut = 0;
+    while i < pat.1 {
+        if byte_at(pat.0, i) == 0x25 {
+            pct = i as usize;
+            break;
+        }
+        i = i + 1;
+    }
+    if pct == no_index() {
+        let none: Slice = (nullptr as *u8, 0);
+        return none;
+    }
+    let p = pct as usize;
+    let suffix_len = pat.1 - p - 1;
+    if name.1 < p + suffix_len {
+        let none: Slice = (nullptr as *u8, 0);
+        return none;
+    }
+    let k: mut = 0;
+    while k < p {
+        if byte_at(pat.0, k) != byte_at(name.0, k) {
+            let none: Slice = (nullptr as *u8, 0);
+            return none;
+        }
+        k = k + 1;
+    }
+    let nstart = name.1 - suffix_len;
+    let j: mut = 0;
+    while j < suffix_len {
+        if byte_at(pat.0, p + 1 + j) != byte_at(name.0, nstart + j) {
+            let none: Slice = (nullptr as *u8, 0);
+            return none;
+        }
+        j = j + 1;
+    }
+    let stem = ptr_at(name.0, p);
+    let slen = name.1 - p - suffix_len;
+    let r: Slice = (stem, slen);
+    r
+}
+
+fn find_pattern_rule(st: &mut State, name: Slice) -> usize {
+    let total = rule_count(st);
+    let cur = get_cur_file(st);
+    let pass: mut = 0;
+    while pass < 2 {
+        let i: mut = 0;
+        while i < total {
+            let rec = rule_get(st, i);
+            let file_idx = rec.4;
+            if pass == 0 && file_idx != cur {
+                i = i + 1;
+                continue;
+            }
+            let tp = rec.0;
+            if !contains_byte(tp, 0x25) {
+                i = i + 1;
+                continue;
+            }
+            let stm = match_pattern(tp, name);
+            if stm.0 != nullptr {
+                set_pattern(st, stm, file_idx);
+                return i as usize;
+            }
+            i = i + 1;
+        }
+        pass = pass + 1;
+    }
+    no_index()
+}
+
+fn substitute_prereq(st: &mut State, raw: Slice, stem: Slice) -> Slice {
+    let b: mut = (nullptr as *u8, 0, 0);
+    init_buf(&b);
+    let first: mut = true;
+    let cursor: mut = 0;
+    while true {
+        let tok = next_token(raw, cursor);
+        if tok.1 == 0 {
+            break;
+        }
+        cursor = tok.0 + tok.1;
+        if !first {
+            buf_append_byte(&b, 0x20);
+        }
+        first = false;
+        let rbx: mut = tok.0;
+        let te = tok.0 + tok.1;
+        while rbx < te {
+            let rcx: mut = rbx;
+            while rcx < te {
+                if byte_at(raw.0, rcx) == 0x25 {
+                    break;
+                }
+                rcx = rcx + 1;
+            }
+            let rb = rbx as usize;
+            let rc = rcx as usize;
+            buf_append_bytes(&b, ptr_at(raw.0, rb), rc - rb);
+            if rc >= te {
+                break;
+            }
+            buf_append_bytes(&b, stem.0, stem.1);
+            rbx = rc + 1;
+        }
+    }
+    let l = buf_len(&b);
+    let p = arena_dup(st, buf_base(&b), l);
+    let fr = free(&b);
+    let r: Slice = (p, l);
+    r
+}
+
+pub(super) fn node_find_or_create(st: &mut State, name: Slice) -> usize {
+    let ncount = node_count(st);
+    let i: mut = 0;
+    while i < ncount {
+        let nd = node_get(st, i);
+        if slices_equal(name, nd.0) {
+            return i as usize;
+        }
+        i = i + 1;
+    }
+    let phony = is_phony(st, name);
+    let has_rule: mut = false;
+    let prereq: mut = (nullptr as *u8, 0);
+    let recipe_first: mut = no_index();
+    let stem: mut = (nullptr as *u8, 0);
+    let owner: mut = get_cur_file(st);
+    let er = find_rule_explicit(st, name);
+    if er.0 != no_index() {
+        has_rule = true;
+        owner = er.1;
+        let rule = rule_get(st, er.0);
+        prereq = rule.1;
+        recipe_first = rule.2;
+    } else {
+        let pidx = find_pattern_rule(st, name);
+        if pidx != no_index() {
+            has_rule = true;
+            stem = get_pattern_stem(st);
+            owner = get_pattern_owner(st);
+            let rule = rule_get(st, pidx);
+            prereq = substitute_prereq(st, rule.1, stem);
+            recipe_first = rule.2;
+        }
+    }
+    let p0: Slice = name;
+    let p1: Slice = prereq;
+    let p2: usize = recipe_first;
+    let p3: Slice = stem;
+    let p4: NodeState = NodeState::Fresh;
+    let p5: bool = false;
+    let p6: bool = phony;
+    let p7: bool = has_rule;
+    let p8: usize = owner;
+    let rec: Node = (p0, p1, p2, p3, p4, p5, p6, p7, p8);
+    let idx = node_push(st, rec);
+    idx
+}

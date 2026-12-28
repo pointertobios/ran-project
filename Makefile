@@ -14,21 +14,21 @@ subproject metaverse: metaverse
 .PHONY: all install test clean
 
 all:
-    $(RMAKE) elf-ran
     $(RMAKE) std
+    $(RMAKE) ranlang
+    $(RMAKE) elf-ran
     $(RMAKE) rasm
     $(RMAKE) rld
     $(RMAKE) rmake
-    $(RMAKE) ranlang
     $(RMAKE) texted
 
 install:
     $(RMAKE) std install
+    $(RMAKE) ranlang install
     $(RMAKE) elf-ran install
     $(RMAKE) rasm install
     $(RMAKE) rld install
     $(RMAKE) rmake install
-    $(RMAKE) ranlang install
     $(RMAKE) texted install
 
 test: install

@@ -1,0 +1,19 @@
+// ELF 字符串表写入辅助
+
+pub fn append_bytes(dst: *u8, src: *u8, len: usize) -> usize {
+    let i: mut = 0;
+    while i < len {
+        let d = (dst as usize + i) as *mut u8;
+        let s = (src as usize + i) as *u8;
+        *d = *s;
+        i = i + 1;
+    }
+    len
+}
+
+pub fn append_name(dst: *u8, src: *u8, len: usize) -> usize {
+    let n = append_bytes(dst, src, len);
+    let z = (dst as usize + n) as *mut u8;
+    *z = 0;
+    n + 1
+}
