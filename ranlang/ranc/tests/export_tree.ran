@@ -1,0 +1,17 @@
+pub mod math {
+    pub type Num = i32;
+    pub enum Color { Red, Green }
+    pub fn add(a: Num, b: Num) -> Num { a + b }
+    pub let K: i32 = 7;
+    fn hidden() -> i32 { 1 }
+    pub mod inner {
+        pub fn twice(x: i32) -> i32 { x + x }
+    }
+}
+
+mod secret {
+    pub fn nope() -> i32 { 0 }
+}
+
+pub fn top(x: i32) -> i32 { x }
+fn root_private() -> i32 { 2 }

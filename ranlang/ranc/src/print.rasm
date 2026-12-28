@@ -153,16 +153,9 @@ pn_func:
     call out_static
     mov rax, [r14 + AN_DECL_FLAGS]
     test rax, AN_FLAG_EXTERN
-    je pn_func_check_export
+    je pn_func_conv
     lea rdi, [rel prs_extern]
     lea rsi, [rel prs_extern_end]
-    call out_static
-pn_func_check_export:
-    mov rax, [r14 + AN_DECL_FLAGS]
-    test rax, AN_FLAG_EXPORT
-    je pn_func_conv
-    lea rdi, [rel prs_export]
-    lea rsi, [rel prs_export_end]
     call out_static
 pn_func_conv:
     mov rdi, [r14 + AN_DECL_FLAGS]
@@ -869,9 +862,6 @@ prs_name_end:
 prs_extern:
     .str " extern"
 prs_extern_end:
-prs_export:
-    .str " export"
-prs_export_end:
 prs_conv:
     .str " conv="
 prs_conv_end:

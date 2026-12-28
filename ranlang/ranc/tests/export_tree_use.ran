@@ -1,0 +1,1 @@
+fn main(args: (usize, *str)) -> i32 { 0 }

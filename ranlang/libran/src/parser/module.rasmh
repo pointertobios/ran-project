@@ -1001,22 +1001,8 @@ pmi_len6:
     jne pmi_bad
     cmp byte [rbx + 0x1], 0x78
     jne pmi_bad
-    cmp byte [rbx + 0x2], 0x70
-    je pmi_try_export
     cmp byte [rbx + 0x2], 0x74
-    je pmi_try_extern
-    jmp pmi_bad
-pmi_try_export:
-    cmp byte [rbx + 0x3], 0x6f
     jne pmi_bad
-    cmp byte [rbx + 0x4], 0x72
-    jne pmi_bad
-    cmp byte [rbx + 0x5], 0x74
-    jne pmi_bad
-    mov rdi, [PMI_PARENT]
-    mov rsi, [PMI_TOK]
-    call parse_export_decl
-    jmp pmi_apply
 pmi_try_extern:
     cmp byte [rbx + 0x3], 0x65
     jne pmi_bad

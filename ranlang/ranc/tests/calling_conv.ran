@@ -6,11 +6,11 @@ extern fn ext() -> ();
 extern fn "C" ext_c() -> ();
 extern fn "stdcall" ext_std() -> ();
 extern fn "ranlang" ext_ran() -> ();
-export fn exp() {}
-export fn "stdcall" exp_std() {}
-export fn "C" exp_c() {}
-export fn "ranlang" exp_ran() {}
-fn nested() { fn "C" inner() {} export fn nested_exp() {} }
+pub fn exp() {}
+pub fn "stdcall" exp_std() {}
+pub fn "C" exp_c() {}
+pub fn "ranlang" exp_ran() {}
+fn nested() { fn "C" inner() {} }
 type FnC = fn "C"(i32) -> i32;
 type FnStd = fn "stdcall"(i32) -> i32;
 type FnRan = fn "ranlang"(i32) -> i32;

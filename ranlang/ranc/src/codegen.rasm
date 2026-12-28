@@ -154,6 +154,18 @@ cg_gp_decl_let:
     mov rcx, [rax + AN_DECL_FLAGS]
     test rcx, AN_FLAG_EXTERN
     jne cg_gp_decl_let_extern
+    test rcx, AN_FLAG_EXPORT
+    je cg_gp_decl_let_emit
+    lea rdi, [rel cg_export_prefix]
+    lea rsi, [rel cg_export_prefix_end]
+    call out_static
+    mov rdi, [GP_NODE]
+    call cg_node_name
+    mov rdi, rax
+    mov rsi, rdx
+    call cg_emit_sym
+    call cg_emit_nl
+cg_gp_decl_let_emit:
     mov rdi, [GP_NODE]
     call cg_emit_global_let
     jmp cg_gp_decl_next

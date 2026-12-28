@@ -199,7 +199,7 @@ bc_try_continue:
     jmp bc_loop
 bc_try_len6:
     cmp byte [rbp], 0x72
-    jne bc_try_export
+    jne bc_try_extern
     cmp byte [rbp + 0x1], 0x65
     jne bc_expr
     cmp byte [rbp + 0x2], 0x74
@@ -214,24 +214,6 @@ bc_try_len6:
     mov rsi, r13
     mov rdx, [BC_ENDTOK]
     call parse_return_statement
-    mov r13, rax
-    jmp bc_loop
-bc_try_export:
-    cmp byte [rbp], 0x65
-    jne bc_expr
-    cmp byte [rbp + 0x1], 0x78
-    jne bc_expr
-    cmp byte [rbp + 0x2], 0x70
-    jne bc_try_extern
-    cmp byte [rbp + 0x3], 0x6f
-    jne bc_expr
-    cmp byte [rbp + 0x4], 0x72
-    jne bc_expr
-    cmp byte [rbp + 0x5], 0x74
-    jne bc_expr
-    mov rdi, [BC_PARENT]
-    mov rsi, r13
-    call parse_export_decl
     mov r13, rax
     jmp bc_loop
 bc_try_extern:

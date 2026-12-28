@@ -2,7 +2,7 @@ AST
 AstRoot
   TypeAlias name=math::Num
     Type builtin=i32
-  FunctionDecl name=math::add
+  FunctionDecl conv=ranlang abi=C name=math::add
     Params
       Param name=a
         Type alias=math::Num
@@ -17,7 +17,7 @@ AstRoot
           Type alias=math::Num
         Expression identifier name=b
           Type alias=math::Num
-  FunctionDecl name=math::inner::twice
+  FunctionDecl conv=ranlang abi=C name=math::inner::twice
     Params
       Param name=x
         Type builtin=i32
@@ -30,7 +30,7 @@ AstRoot
           Type builtin=i32
         Expression identifier name=x
           Type builtin=i32
-  FunctionDecl name=util::id
+  FunctionDecl conv=ranlang abi=C name=util::id
     Params
       Param name=x
         Type builtin=i32
@@ -52,7 +52,7 @@ AstRoot
           Type alias=math::Num
           Callee
             Expression identifier name=math::add
-              Type function
+              Type function conv=C
                 Types
                   Type alias=math::Num
                   Type alias=math::Num
@@ -64,7 +64,7 @@ AstRoot
               Type builtin=i32
       Expression identifier name=y
         Type alias=math::Num
-  FunctionDecl export conv=ranlang abi=C name=main
+  FunctionDecl conv=ranlang abi=C name=main
     Params
       Param name=args
         Type tuple
@@ -92,7 +92,7 @@ AstRoot
         Type alias=math::Num
         Callee
           Expression identifier name=math::add
-            Type function
+            Type function conv=C
               Types
                 Type alias=math::Num
                 Type alias=math::Num
@@ -102,7 +102,7 @@ AstRoot
             Type builtin=i32
             Callee
               Expression identifier name=math::inner::twice
-                Type function
+                Type function conv=C
                   Types
                     Type builtin=i32
                   Type builtin=i32
@@ -111,7 +111,7 @@ AstRoot
                 Type builtin=i32
                 Callee
                   Expression identifier name=util::id
-                    Type function
+                    Type function conv=C
                       Types
                         Type builtin=i32
                       Type builtin=i32

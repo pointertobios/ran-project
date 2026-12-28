@@ -215,23 +215,8 @@ scope_try_len6:
     jne scope_not_decl
     cmp byte [rdx + 0x1], 0x78
     jne scope_not_decl
-    cmp byte [rdx + 0x2], 0x70
-    je scope_try_export
     cmp byte [rdx + 0x2], 0x74
-    je scope_try_extern
-    jmp scope_not_decl
-scope_try_export:
-    cmp byte [rdx + 0x3], 0x6f
     jne scope_not_decl
-    cmp byte [rdx + 0x4], 0x72
-    jne scope_not_decl
-    cmp byte [rdx + 0x5], 0x74
-    jne scope_not_decl
-    mov rdi, r13
-    mov rsi, r14
-    call parse_export_decl
-    mov r14, rax
-    jmp scope_loop
 scope_try_extern:
     cmp byte [rdx], 0x65
     jne scope_not_decl

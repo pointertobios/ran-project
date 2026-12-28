@@ -9,6 +9,7 @@
     .section code
     .extern lex_source, build_token_tree, parse_program, analyze_program, print_ast, generate_program
     .extern die_simple, report_error
+    .extern et_paths_init, et_add_import_path, et_export_write, et_import_all, et_rasmh_write
 
     .export _start
 _start:
@@ -17,13 +18,22 @@ _start:
     alias RA_FILE_LEN = rsp + 0x8
     alias RA_OUT_PTR = rsp + 0x10
     alias RA_OUT_LEN = rsp + 0x18
+    alias RA_TREE_PTR = rsp + 0x20
+    alias RA_TREE_LEN = rsp + 0x28
+    alias RA_RASMH_PTR = rsp + 0x30
+    alias RA_RASMH_LEN = rsp + 0x38
     mov rbx, rsp
     mov r12, [rbx]
-    sub rsp, 0x20
+    sub rsp, 0x40
     mov qword [RA_FILE_PTR], 0
     mov qword [RA_FILE_LEN], 0
     mov qword [RA_OUT_PTR], 0
     mov qword [RA_OUT_LEN], 0
+    mov qword [RA_TREE_PTR], 0
+    mov qword [RA_TREE_LEN], 0
+    mov qword [RA_RASMH_PTR], 0
+    mov qword [RA_RASMH_LEN], 0
+    call et_paths_init
     cmp r12, 0x2
     jb usage_error
     xor ebp, ebp
@@ -64,6 +74,27 @@ arg_len_done:
     call std.text.equals
     test rax, rax
     jne arg_out
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rel export_tree_opt]
+    mov ecx, 0xd
+    call std.text.equals
+    test rax, rax
+    jne arg_export_tree
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rel import_tree_opt]
+    mov ecx, 0xd
+    call std.text.equals
+    test rax, rax
+    jne arg_import_tree
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rel export_rasmh_opt]
+    mov ecx, 0xe
+    call std.text.equals
+    test rax, rax
+    jne arg_export_rasmh
     cmp qword [RA_FILE_PTR], 0
     jne usage_error
     mov [RA_FILE_PTR], r14
@@ -91,6 +122,65 @@ arg_out_len_loop:
 arg_out_len_done:
     mov [RA_OUT_PTR], r14
     mov [RA_OUT_LEN], rax
+    jmp arg_next
+arg_export_tree:
+    cmp qword [RA_TREE_PTR], 0
+    jne usage_error
+    inc r13
+    cmp r13, r12
+    jae usage_error
+    mov rax, r13
+    shl rax, 3
+    add rax, rbx
+    mov r14, [rax + 0x8]
+    xor eax, eax
+arg_export_len_loop:
+    cmp byte [r14 + rax], 0x0
+    je arg_export_len_done
+    inc rax
+    jmp arg_export_len_loop
+arg_export_len_done:
+    mov [RA_TREE_PTR], r14
+    mov [RA_TREE_LEN], rax
+    jmp arg_next
+arg_import_tree:
+    inc r13
+    cmp r13, r12
+    jae usage_error
+    mov rax, r13
+    shl rax, 3
+    add rax, rbx
+    mov r14, [rax + 0x8]
+    xor eax, eax
+arg_import_len_loop:
+    cmp byte [r14 + rax], 0x0
+    je arg_import_len_done
+    inc rax
+    jmp arg_import_len_loop
+arg_import_len_done:
+    mov rdi, r14
+    mov rsi, rax
+    call et_add_import_path
+    jmp arg_next
+arg_export_rasmh:
+    cmp qword [RA_RASMH_PTR], 0
+    jne usage_error
+    inc r13
+    cmp r13, r12
+    jae usage_error
+    mov rax, r13
+    shl rax, 3
+    add rax, rbx
+    mov r14, [rax + 0x8]
+    xor eax, eax
+arg_rasmh_len_loop:
+    cmp byte [r14 + rax], 0x0
+    je arg_rasmh_len_done
+    inc rax
+    jmp arg_rasmh_len_loop
+arg_rasmh_len_done:
+    mov [RA_RASMH_PTR], r14
+    mov [RA_RASMH_LEN], rax
 arg_next:
     inc r13
     jmp arg_loop
@@ -129,6 +219,22 @@ arg_done:
     test rax, rax
     js report_error
     mov r14, rax
+    cmp qword [RA_TREE_PTR], 0
+    je export_tree_done
+    mov rdi, r14
+    mov rsi, [RA_TREE_PTR]
+    mov rdx, [RA_TREE_LEN]
+    call et_export_write
+export_tree_done:
+    mov rdi, r14
+    call et_import_all
+    cmp qword [RA_RASMH_PTR], 0
+    je export_rasmh_done
+    mov rdi, r14
+    mov rsi, [RA_RASMH_PTR]
+    mov rdx, [RA_RASMH_LEN]
+    call et_rasmh_write
+export_rasmh_done:
     test rbp, rbp
     je run_codegen
     mov rdi, r14
@@ -163,7 +269,7 @@ write_error:
 
     .section rodata
 usage_msg:
-    .str "usage: ranc [--verbose-ast] -o/--output <path> <file>"
+    .str "usage: ranc [--verbose-ast] [--export-tree <path>] [--export-rasmh <path>] [--import-tree <path>]... -o/--output <path> <file>"
 usage_msg_end:
 io_msg:
     .str "cannot read file"
@@ -177,5 +283,11 @@ out_opt:
     .str "-o"
 output_opt:
     .str "--output"
+export_tree_opt:
+    .str "--export-tree"
+export_rasmh_opt:
+    .str "--export-rasmh"
+import_tree_opt:
+    .str "--import-tree"
     .section reserve
     .u8 res(0x5a0000)

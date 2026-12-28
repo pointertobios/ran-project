@@ -101,12 +101,6 @@ pexpr_index_op_end:
 pmsg_invalid_calling_convention:
     .str "invalid calling convention"
 pmsg_invalid_calling_convention_end:
-pmsg_expected_export_fn:
-    .str "expected 'fn' after 'export'"
-pmsg_expected_export_fn_end:
-pmsg_export_on_extern:
-    .str "export cannot be used on extern function declaration"
-pmsg_export_on_extern_end:
 pmsg_invalid_visibility:
     .str "invalid visibility"
 pmsg_invalid_visibility_end:

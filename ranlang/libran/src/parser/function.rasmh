@@ -124,11 +124,10 @@ pdf_shift:
     or rax, r8
     ret
 
-parse_function: // rdi=父 AST, rsi=fn 所在 tt 节点, rdx=是否 export -> rax=函数之后的 tt 节点
+parse_function: // rdi=父 AST, rsi=fn 所在 tt 节点 -> rax=函数之后的 tt 节点
 {
     alias PF_FNTOK = rsp
     alias PF_NAME = rsp + 0x8
-    alias PF_EXPORT = rsp + 0x10
     alias PF_CONV = rsp + 0x18
     alias PF_EXPLICIT = rsp + 0x20
     alias PF_FLAGS = rsp + 0x28
@@ -140,7 +139,6 @@ parse_function: // rdi=父 AST, rsi=fn 所在 tt 节点, rdx=是否 export -> ra
     sub rsp, 0x30
     mov r12, rdi
     mov r13, rsi
-    mov [PF_EXPORT], rdx
     mov rdi, AN_FUNC
     call ast_new_node
     mov r14, rax
@@ -157,10 +155,6 @@ parse_function: // rdi=父 AST, rsi=fn 所在 tt 节点, rdx=是否 export -> ra
     mov [PF_EXPLICIT], rcx
     mov r13, rax
     xor edi, edi
-    cmp qword [PF_EXPORT], 0
-    je pf_flags_ready
-    mov edi, AN_FLAG_EXPORT
-pf_flags_ready:
     mov rsi, [PF_CONV]
     mov rdx, [PF_EXPLICIT]
     call parse_decl_flags
@@ -275,91 +269,6 @@ pf_missing_brace:
     lea rsi, [rel pmsg_expected_lbrace]
     lea rdx, [rel pmsg_expected_lbrace_end]
     call die_tok
-}
-
-parse_export_decl: // rdi=父 AST, rsi=export 关键字所在 tt 节点 -> rax=声明之后 tt 节点
-{
-    alias PEX_PARENT = rsp
-    alias PEX_TOK = rsp + 0x8
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 0x10
-    mov [PEX_PARENT], rdi
-    mov r13, rsi
-    mov rdi, r13
-    call tt_ptr
-    mov rbx, [rax + TT_NEXT]
-    mov r15, [rax + TT_TOKIDX]
-    mov [PEX_TOK], r15
-    mov rdi, rbx
-    call parse_skip_trivia
-    mov r13, rax
-    test r13, r13
-    je pex_expected_fn
-    mov rdi, r13
-    call tt_ptr
-    mov rcx, [rax + TT_KIND]
-    cmp rcx, TTG_TOKEN
-    jne pex_expected_fn
-    mov rbx, [rax + TT_NEXT]
-    mov r15, [rax + TT_TOKIDX]
-    mov rdi, r15
-    call tok1_ptr
-    mov rcx, [rax + TK_KIND]
-    cmp rcx, TK_IDENT
-    jne pex_expected_fn
-    cmp qword [rax + TK_SUB], 0
-    jne pex_expected_fn
-    mov rcx, [rax + TK_LEN]
-    mov rdx, [rax + TK_PTR]
-    cmp rcx, 0x2
-    je pex_try_fn
-    cmp rcx, 0x6
-    je pex_try_extern
-    jmp pex_expected_fn
-pex_try_fn:
-    cmp byte [rdx], 0x66
-    jne pex_expected_fn
-    cmp byte [rdx + 0x1], 0x6e
-    jne pex_expected_fn
-    mov rdi, [PEX_PARENT]
-    mov rsi, r13
-    mov edx, 1
-    call parse_function
-    jmp pex_done
-pex_try_extern:
-    cmp byte [rdx], 0x65
-    jne pex_expected_fn
-    cmp byte [rdx + 0x1], 0x78
-    jne pex_expected_fn
-    cmp byte [rdx + 0x2], 0x74
-    jne pex_expected_fn
-    cmp byte [rdx + 0x3], 0x65
-    jne pex_expected_fn
-    cmp byte [rdx + 0x4], 0x72
-    jne pex_expected_fn
-    cmp byte [rdx + 0x5], 0x6e
-    jne pex_expected_fn
-    mov rdi, r15
-    lea rsi, [rel pmsg_export_on_extern]
-    lea rdx, [rel pmsg_export_on_extern_end]
-    call die_tok
-pex_expected_fn:
-    mov rdi, [PEX_TOK]
-    lea rsi, [rel pmsg_expected_export_fn]
-    lea rdx, [rel pmsg_expected_export_fn_end]
-    call die_tok
-pex_done:
-    add rsp, 0x10
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
 }
 
 parse_return_type: // rdi=函数声明 AST, rsi=参数列表之后的 tt 节点 -> rax=返回值类型之后的 tt 节点

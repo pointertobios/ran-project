@@ -12,7 +12,7 @@
 ## 使用
 
 ```sh
-./.install/ranc [--verbose-ast] -o/--output <path> <file>
+./.install/ranc [--verbose-ast] [--export-tree <path>] [--export-rasmh <path>] [--import-tree <path>]... -o/--output <path> <file>
 ```
 
 - 输出文件选项必选：`-o <path>` 与 `--output <path>` 等价，生成的 `rasm` 汇编只写入该文件；缺少该选项时
@@ -20,8 +20,20 @@
 - 默认行为：对源文件做前端分析后生成 `rasm` 汇编文本并写入输出文件，退出 0；标准输出无内容。
 - `--verbose-ast`：向标准输出打印 `AST` 标题与抽象语法树；可与 `-o`/`--output` 同用，此时 AST 写标准输出，
   汇编仍只写输出文件。
-- 参数：选项可出现在文件路径前后；缺少文件路径、出现多个文件路径、缺少输出路径、重复输出选项或 `-o` 缺少
-  后续路径参数时报用法错误。
+- `--export-tree <path>`：在当前翻译单元语义分析完成后，另建一套仅含导出项的 AST 并序列化到 `<path>`：
+  从根模块开始保留所有纯 `pub` 模块链中的 `pub` 声明（根模块的 `pub` 声明同样保留），保留规范路径中的
+  模块前缀；类型别名与枚举原样保留；函数声明改为 `extern`（清除链接导出标记并去掉函数体，按 `extern`
+  规则调整有效调用约定），`let` 声明改为 `extern`（去掉初始化表达式，仅保留类型）。该选项可与正常编译同用，
+  导出发生在 `--import-tree` 合并之前；重复指定报用法错误。
+- `--import-tree <path>`：读取 `--export-tree` 生成的序列化 AST，把其中的顶层声明接到当前翻译单元 AST 根节点
+  的子链末尾；可多次指定，按出现顺序依次接入。导入的声明不重新参与语义分析，但会出现在 `--verbose-ast`
+  输出与后端代码生成中（`extern` 函数/变量输出为 `.extern`）。导出树文件不可读或格式非法时报错退出。
+- `--export-rasmh <path>`：为当前翻译单元的链接导出符号生成供 `rasm` 程序 `.include` 的 `.rasmh` 头文件：
+  遍历当前 AST 顶层中带链接导出标记且非 `extern` 的函数与 `let`（即普通 `pub` 声明与隐式导出的 `main`），
+  按规范路径将 `::` 转换为 `.`，每个符号输出一行 `    .extern <符号>`。符号顺序与 AST 顶层声明顺序一致；
+  文件不可写时报错退出；重复指定报用法错误。
+- 参数：选项可出现在文件路径前后；缺少文件路径、出现多个文件路径、缺少输出路径、重复输出选项或 `-o`/tree
+  选项缺少后续路径参数时报用法错误。
 - 失败：向标准错误输出 `ranc: error: <原因> at <行>:<列>`（无法定位时省略行列），退出 1；模块文件中的错误会在
   行列前加上源文件路径，例如 `at dir/util.ran:1:5`。
 
@@ -37,11 +49,9 @@
 - **函数声明**：参数列表可为空并允许尾随逗号；参数与返回类型参与函数签名与名称解析。`fn` 后可、函数名
   前可选写一个字符串字面量表示调用约定，默认 `"ranlang"`，仅支持 `"ranlang"`、`"C"`、`"stdcall"`，
   其他字符串报调用约定非法。
-- **调用约定降级**：名义调用约定为 `"ranlang"` 的函数在 `extern` 或 `export` 声明下有效调用约定退化为
-  `"C"`，名义仍为 `"ranlang"`；显式 `"C"` / `"stdcall"` 保持自身。普通 `fn` 默认名义与有效均为
+- **调用约定降级**：名义调用约定为 `"ranlang"` 的函数在 `extern` 声明或普通 `pub` 链接导出声明下有效调用
+  约定退化为 `"C"`，名义仍为 `"ranlang"`；显式 `"C"` / `"stdcall"` 保持自身。普通 `fn` 默认名义与有效均为
   `"ranlang"`。
-- **`export`**：`export` 关键字只能用于非 `extern` 函数声明，表示此函数可供其它翻译单元使用；其调用约定
-  按上述默认规则处理。`export extern fn` 等 `extern` 声明禁止加 `export`，`export` 后不是 `fn` 也报错。
 - **返回值**：返回值类型可省略，省略时默认为 `()`，`ReturnType` 节点始终生成。
 - **类型语法**：所有类型位置共用 EBNF 的 `Type` 规则；类型可以是模块路径、圆括号/元组、函数项类型，或
   前缀 `mut`、`*`、`&`。`mut` 是类型自身的可变性属性而不是独立的类型层：`mut T` 表示可变的基础/元组类型，
@@ -77,8 +87,9 @@
   模块级与函数体内均允许。`use` 绑定在语义阶段解析为规范目标路径，不生成运行期实体。
 - **导入冲突**：同一模块、同一命名空间下显式导入重名，或显式导入与本地项目/子模块同名时报错；多个 glob 为同一
   名称引入不同目标时报歧义；显式导入优先于 glob，本地项目优先于 glob。
-- **可见性**：支持 `pub`、`pub(self)`、`pub(super)`、`pub(in path)`；默认私有。`pub` 只控制模块树内可见性，
-  与链接期的 `export` / `extern` 正交。重导出使用 `pub use`。
+- **可见性**：支持 `pub`、`pub(self)`、`pub(super)`、`pub(in path)`；默认私有。`pub` 控制模块树内可见性；
+  模块级带普通 `pub` 的函数与 `let` 同时作为链接导出项（代码生成输出 `.export`，函数按上述规则降级调用
+  约定），`pub(self)` / `pub(super)` / `pub(in path)` 只控制可见性。重导出使用 `pub use`。
 
 ### 模块路径
 
@@ -227,8 +238,9 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
 - **循环别名**：类型别名循环引用报错。
 - **函数项类型**：函数项的类型为 `fn [约定](P1, ..., Pn) -> R`，也可用 `Type` 语法写出（省略 `-> R` 时返回类型
   为 `()`）；参数类型列表、返回类型与调用约定都相同的函数类型才相同；调用约定默认 `"ranlang"`。RST 中输出
-  `Type function`，显式或非默认约定时附加 ` conv=<约定>`；语义 AST 的函数项类型记录有效调用约定（声明
-  `extern` / `export` 按降级规则得到的约定即其函数类型约定），非 `"ranlang"` 或显式时同样打印 ` conv=<约定>`。
+  `Type function`，显式或非默认约定时附加 ` conv=<约定>`；语义 AST 的函数项类型记录有效调用约定（`extern`
+  声明或普通 `pub` 链接导出函数按降级规则得到的约定即其函数类型约定），非 `"ranlang"` 或显式时同样打印
+  ` conv=<约定>`。
   子节点依次为参数类型列表 `Types` 与返回类型 `Type`。
 - **类型等价**：比较类型时展开类型别名并按结构逐项比较，同时比较最外层可变性；枚举类型要求规范枚举名相同；
   元组、指针与引用类型要求
@@ -372,11 +384,11 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
 ### RST 节点
 
 - `Root`：全局作用域。
-- `FunctionDecl [extern ][export ]<调用约定属性>name=<name>`：函数声明；外部函数声明输出 ` extern`，
-  `export` 函数声明输出 ` export`。显式指定调用约定或名义与有效不同时输出 ` conv=<名义>`，名义与有效不同
-  时再输出 ` abi=<有效>`；默认普通函数不输出约定属性。例如 `FunctionDecl name=f`、
-  `FunctionDecl conv=stdcall name=f`、`FunctionDecl extern conv=ranlang abi=C name=ext`、
-  `FunctionDecl export conv=ranlang abi=C name=exp`。外部函数声明没有 `Body`。
+- `FunctionDecl [extern ]<调用约定属性>name=<name>`：函数声明；外部函数声明输出 ` extern`。显式指定调用约定
+  或名义与有效不同时输出 ` conv=<名义>`，名义与有效不同时再输出 ` abi=<有效>`；默认普通函数不输出约定属性。
+  例如 `FunctionDecl name=f`、`FunctionDecl conv=stdcall name=f`、
+  `FunctionDecl extern conv=ranlang abi=C name=ext`、`FunctionDecl conv=ranlang abi=C name=pub_f`。
+  外部函数声明没有 `Body`。
 - `Params`：参数列表。
 - `Param name=<name>`：单个参数，其类型由 `Type` 子节点表示。
 - `ReturnType`：返回值类型，位于 `Params` 与 `Body` 之间，内部有一个 `Type`；未写 `->` 时同样生成。
@@ -420,7 +432,7 @@ token 序列与 token tree 中，但在语法分析阶段作为 trivia 消费，
 AST 包含声明、语句与完整表达式树；类型已知的表达式节点首个子节点为推导出的 `Type`，类型未定时不输出该子节点。
 
 - `AstRoot`：AST 根节点，对应全局作用域。
-- `FunctionDecl [extern ][export ]<调用约定属性>name=<name>`、`Params`、`Param name=<name>`、`ReturnType`、`Body`：
+- `FunctionDecl [extern ]<调用约定属性>name=<name>`、`Params`、`Param name=<name>`、`ReturnType`、`Body`：
   函数声明；参数类型与返回类型均解析为语义类型子节点；约定属性格式与 RST 相同；外部函数声明没有 `Body`；
   函数体包含语句与表达式。
 - `TypeAlias name=<name>`：类型别名声明，子节点为解析后的右侧类型。
@@ -473,10 +485,11 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
 `cg_emit_value_copy`/`cg_emit_dup_resources` 对 `str` 及递归包含 `str` 的复合值在当前函数栈帧中预留对齐的栈空间并深拷贝字节，其余类型按槽字节复制；深拷贝不使用堆分配。编译器不得因类型大小不确定或类型过大而生成隐式内存分配，堆分配必须由程序显式发起。
 
 模块准备阶段已把模块项目展开为规范路径（如 `math::add`），代码生成以规范路径建立全局符号表；输出汇编时
-`::` 转为 `.`（生成 `math.add`），`pub` / `use` / 可见性不生成运行期代码，重导出直接指向目标符号。枚举声明
+`::` 转为 `.`（生成 `math.add`）；普通 `pub` 函数与 `let` 输出 `.export`，其它 `use` 与类型级可见性不生成
+运行期代码，重导出直接指向目标符号。枚举声明
 不生成运行期符号，枚举变体表达式按枚举实际大小（1/2/4/8/16 字节）的无符号序号常量生成；枚举变量的赋值、参数传递
 与返回值按枚举默认拷贝语义和实际大小复制。根模块的
-`main` 是特殊函数：即使未显式写 `export`，语义阶段也会把 `main` 标记为导出；其签名必须为
+`main` 是特殊函数：即使未声明为 `pub`，语义阶段也会把 `main` 标记为链接导出；其签名必须为
 `fn((usize, *str)) -> i32`，否则前端报 `invalid main signature`；子模块中的同名函数只是普通项目。
 
 `match` 表达式按枚举实际大小读取被匹配值并与各变体序号比较，按分支顺序跳转执行并把分支结果复制到结果槽，`_` 作为默认分支。
@@ -509,9 +522,10 @@ AST 包含声明、语句与完整表达式树；类型已知的表达式节点�
 
 ## 模块划分
 
-- `src/ranc.rasm`：入口、命令行参数（含 `--verbose-ast` 与 `-o`）、文件读取、输出写入与 libran/后端调用流程。
+- `src/ranc.rasm`：入口、命令行参数（含 `--verbose-ast`、`-o`、`--export-tree`、`--export-rasmh` 与 `--import-tree`）、文件读取、输出写入与 libran/后端调用流程。
 - `src/output.rasm`：输出缓冲、缩进、错误诊断格式化与退出。
 - `src/print.rasm`：AST 打印。
+- `src/export_tree.rasm`：导出 AST 的筛选与转换、自包含序列化（节点、token 与字符串数据）、导入时的节点/索引/文本重映射和 AST 根节点合并，以及 `--export-rasmh` 的 `.extern` 头文件生成。
 - `src/codegen.rasm`：后端入口 `generate_program`、全局符号收集与数据/字符串输出、字面量编码、全局常量求值与 `init_table` 初始化项生成。
 - `src/cg_*.rasmh`：后端共享状态、汇编文本输出、类型布局、栈槽/符号表、表达式、运算符、语句、函数与调用约定代码生成辅助。
 - `src/linux_startup.rasm`：Linux ELF 启动代码，生成并安装 `linux_startup.obj`。
@@ -602,9 +616,8 @@ EnumDeclaration = "enum" Identifier "{" [ EnumVariant { "," EnumVariant } [ "," 
 EnumVariant     = Identifier [ "=" Number ] ; (* 变体不携带载荷；Number 为 0..=u128 最大值的整数字面量，枚举内不允许再声明 enum *)
 
 FunctionDeclaration       = "fn" [ CallingConvention ] Identifier "(" ParameterList ")" [ "->" Type ] Block ;
-ExportFunctionDeclaration = "export" FunctionDeclaration ;
 ExternFunctionDeclaration = "extern" "fn" [ CallingConvention ] Identifier "(" ParameterList ")" [ "->" Type ] ";" ;
-CallingConvention         = StringLiteral ; (* 仅 "ranlang"、"C"、"stdcall"；export 不可作用于 extern 声明 *)
+CallingConvention         = StringLiteral ; (* 仅 "ranlang"、"C"、"stdcall" *)
 TypeAliasDeclaration      = "type" Identifier "=" Type ";" ;
 LetDeclaration            = "let" Identifier [ ":" LetType ] "=" Expression ";" ;
 LetType                   = Type | "mut" | "&" ; (* 仅当 mut 或 & 后直接跟 "=" 时按建议解析 *)

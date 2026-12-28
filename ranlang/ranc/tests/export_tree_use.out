@@ -1,0 +1,42 @@
+AST
+AstRoot
+  FunctionDecl conv=ranlang abi=C name=main
+    Params
+      Param name=args
+        Type tuple
+          Types
+            Type builtin=usize
+            Type ptr
+              Type builtin=str
+    ReturnType
+      Type builtin=i32
+    Body
+      Expression literal text="0"
+        Type builtin=i32
+  TypeAlias name=math::Num
+    Type builtin=i32
+  EnumDecl name=math::Color
+    EnumVariant name=Red value=0
+    EnumVariant name=Green value=1
+  FunctionDecl extern conv=ranlang abi=C name=math::add
+    Params
+      Param name=a
+        Type alias=math::Num
+      Param name=b
+        Type alias=math::Num
+    ReturnType
+      Type alias=math::Num
+  Let extern name=math::K
+    Type builtin=i32
+  FunctionDecl extern conv=ranlang abi=C name=math::inner::twice
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32
+  FunctionDecl extern conv=ranlang abi=C name=top
+    Params
+      Param name=x
+        Type builtin=i32
+    ReturnType
+      Type builtin=i32

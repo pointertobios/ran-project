@@ -1,1 +1,1 @@
-ranc: error: usage: ranc [--verbose-ast] -o/--output <path> <file>
+ranc: error: usage: ranc [--verbose-ast] [--export-tree <path>] [--export-rasmh <path>] [--import-tree <path>]... -o/--output <path> <file>

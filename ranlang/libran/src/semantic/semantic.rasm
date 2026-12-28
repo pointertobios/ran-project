@@ -350,6 +350,28 @@ sc_enum_entry:
     mov [rax + TE_TOK], r15
     jmp sc_next
 sc_var:
+    mov rcx, [r14 + AN_DECL_FLAGS]
+    mov rdx, rcx
+    shr rdx, AN_VIS_SHIFT
+    and edx, 7
+    cmp edx, AN_VIS_PUB
+    jne sc_var_pub_done
+    or rcx, AN_FLAG_EXPORT
+    cmp qword [r14 + AN_KIND], AN_FUNC
+    jne sc_var_pub_store
+    mov rax, rcx
+    shr rax, AN_CONV_SHIFT
+    and eax, AN_TYPE_CONV_MASK
+    cmp eax, AN_CONV_RANLANG
+    jne sc_var_pub_store
+    mov rdx, 0xffffffffffffff9f
+    and rcx, rdx
+    mov rdx, AN_CONV_C
+    shl rdx, AN_ABI_SHIFT
+    or rcx, rdx
+sc_var_pub_store:
+    mov [r14 + AN_DECL_FLAGS], rcx
+sc_var_pub_done:
     cmp qword [r14 + AN_KIND], AN_FUNC
     jne sc_var_no_main
     mov rdi, r13

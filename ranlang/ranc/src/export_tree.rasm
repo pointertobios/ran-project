@@ -1,0 +1,1356 @@
+// ranc 导出树：构建等价 AST、序列化以及导入合并
+    .include "../../libran/src/defs.rasmh"
+    .include "std/buf.rasmh"
+    .include "std/io/file.rasmh"
+    .include "std/mem/allocate.rasmh"
+    .include "std/mem/copy.rasmh"
+    .include "std/mem/fill.rasmh"
+
+    .section code
+    .extern ast_ptr, ast_new_node, ast_append_child
+    .extern ast_enum_ord_get, ast_enum_ord_set, tok1_ptr
+    .extern die_simple
+
+alias ET_MAGIC = 0x31454552544e4152
+alias ET_HEADER_SIZE = 0x20
+alias ET_NODE_REC_SIZE = 0x50
+alias ET_TOK_REC_SIZE = 0x30
+alias ET_TYPE_IDX_MASK = 0x3fffffffffffffff
+alias ET_TYPE_HIGH_MASK = 0xc000000000000000
+alias ET_PATH_ENTRY_SIZE = 0x10
+
+    .section data
+et_out_buf:
+    .u64 0, 0, 0
+et_text_buf:
+    .u64 0, 0, 0
+et_in_buf:
+    .u64 0, 0, 0
+et_imp_buf:
+    .u64 0, 0, 0
+et_save_ast:
+    .u64 0, 0, 0
+et_save_ord:
+    .u64 0, 0, 0
+et_src_ast_ptr:
+    .u64 0
+et_src_ord_ptr:
+    .u64 0
+et_map_ptr:
+    .u64 0
+
+    .section code
+    .export et_paths_init
+et_paths_init:
+    lea rdi, [rel et_imp_buf]
+    jmp std.buf.init
+
+    .export et_add_import_path
+et_add_import_path: // rdi=path ptr, rsi=path len
+{
+    alias EAP_PTR = rsp
+    alias EAP_LEN = rsp + 0x8
+    sub rsp, 0x18
+    mov [EAP_PTR], rdi
+    mov [EAP_LEN], rsi
+    lea rdi, [rel et_imp_buf]
+    mov rsi, rsp
+    mov edx, ET_PATH_ENTRY_SIZE
+    call std.buf.append
+    test rax, rax
+    js et_die_oom
+    add rsp, 0x18
+    ret
+}
+
+et_die_oom:
+    lea rdi, [rel et_msg_oom]
+    lea rsi, [rel et_msg_oom_end]
+    jmp die_simple
+
+et_die_read:
+    lea rdi, [rel et_msg_read]
+    lea rsi, [rel et_msg_read_end]
+    jmp die_simple
+
+et_die_write:
+    lea rdi, [rel et_msg_write]
+    lea rsi, [rel et_msg_write_end]
+    jmp die_simple
+
+et_die_bad:
+    lea rdi, [rel et_msg_bad]
+    lea rsi, [rel et_msg_bad_end]
+    jmp die_simple
+
+et_die_rasmh:
+    lea rdi, [rel et_msg_rasmh]
+    lea rsi, [rel et_msg_rasmh_end]
+    jmp die_simple
+
+et_src_node_ptr: // rdi=旧 AST 节点索引 -> rax=节点地址
+    mov rax, rdi
+    shl rax, 6
+    add rax, [rel et_src_ast_ptr]
+    ret
+
+et_append_u64: // rdi=buf 描述符, rsi=值
+{
+    alias EAU_VAL = rsp
+    sub rsp, 0x10
+    mov [EAU_VAL], rsi
+    mov rsi, rsp
+    mov edx, 0x8
+    call std.buf.append
+    test rax, rax
+    js et_die_oom
+    add rsp, 0x10
+    ret
+}
+
+et_is_type_kind: // rdi=节点种类 -> eax=1/0
+    cmp rdi, AN_TYPE
+    je et_itk_yes
+    cmp rdi, AN_TYPE_BUILTIN
+    je et_itk_yes
+    cmp rdi, AN_TYPE_ALIAS
+    je et_itk_yes
+    cmp rdi, AN_TYPE_ENUM
+    je et_itk_yes
+    cmp rdi, AN_TYPE_FUNC
+    je et_itk_yes
+    cmp rdi, AN_TYPE_PTR
+    je et_itk_yes
+    cmp rdi, AN_TYPE_REF
+    je et_itk_yes
+    cmp rdi, AN_TYPE_ARRAY
+    je et_itk_yes
+    cmp rdi, AN_TYPE_INT_LIT
+    je et_itk_yes
+    cmp rdi, AN_TYPE_MUT
+    je et_itk_yes
+    xor eax, eax
+    ret
+et_itk_yes:
+    mov eax, 1
+    ret
+
+et_find_let_type: // rdi=旧 let 节点索引 -> rax=旧 Type 节点索引或 0
+{
+    alias FLT_CUR = rsp
+    alias FLT_NEXT = rsp + 0x8
+    alias FLT_NODE = rsp + 0x10
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x18
+    call et_src_node_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [FLT_CUR], rcx
+flt_loop:
+    mov rcx, [FLT_CUR]
+    test rcx, rcx
+    je flt_none
+    mov rdi, rcx
+    call et_src_node_ptr
+    mov [FLT_NODE], rax
+    mov rcx, [rax + AN_NEXT]
+    mov [FLT_NEXT], rcx
+    mov rdi, [rax + AN_KIND]
+    call et_is_type_kind
+    test eax, eax
+    jne flt_found_cur
+    mov rax, [FLT_NODE]
+    mov r12, [rax + AN_FIRST]
+    test r12, r12
+    je flt_next
+    mov rdi, r12
+    call et_src_node_ptr
+    mov rdi, [rax + AN_KIND]
+    call et_is_type_kind
+    test eax, eax
+    jne flt_found_child
+flt_next:
+    mov rcx, [FLT_NEXT]
+    mov [FLT_CUR], rcx
+    jmp flt_loop
+flt_found_cur:
+    mov rax, [FLT_CUR]
+    jmp flt_done
+flt_found_child:
+    mov rax, r12
+    jmp flt_done
+flt_none:
+    xor eax, eax
+flt_done:
+    add rsp, 0x18
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+et_find_module: // rdi=路径 ptr, rsi=路径 len -> rax=模块 id 或 -1
+{
+    alias FM_PTR = rsp
+    alias FM_LEN = rsp + 0x8
+    alias FM_OFF = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov [FM_PTR], rdi
+    mov [FM_LEN], rsi
+    mov qword [FM_OFF], ME_SIZE
+fm_loop:
+    mov rax, [FM_OFF]
+    cmp rax, [MOD_TABLE_BUF + RB_LEN]
+    jae fm_none
+    mov r12, [MOD_TABLE_BUF + RB_PTR]
+    add r12, rax
+    mov rcx, [r12 + ME_PATH_LEN]
+    cmp rcx, [FM_LEN]
+    jne fm_next
+    mov rdi, [r12 + ME_PATH_PTR]
+    mov rsi, [FM_PTR]
+    mov rdx, [FM_LEN]
+    call et_bytes_equal
+    test eax, eax
+    jne fm_found
+fm_next:
+    add qword [FM_OFF], ME_SIZE
+    jmp fm_loop
+fm_found:
+    mov rax, [FM_OFF]
+    jmp fm_done
+fm_none:
+    mov rax, -1
+fm_done:
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+et_bytes_equal: // rdi=p1, rsi=p2, rdx=len -> eax=1/0
+{
+    xor ecx, ecx
+    test rdx, rdx
+    je ebe_yes
+ebe_loop:
+    cmp rcx, rdx
+    jae ebe_yes
+    mov al, [rdi + rcx]
+    cmp al, [rsi + rcx]
+    jne ebe_no
+    inc rcx
+    jmp ebe_loop
+ebe_yes:
+    mov eax, 1
+    ret
+ebe_no:
+    xor eax, eax
+    ret
+}
+
+et_decl_exportable: // rdi=旧 AST 声明节点索引 -> eax=1/0
+{
+    alias DE_NODE = rsp
+    alias DE_NAME = rsp + 0x8
+    alias DE_LEN = rsp + 0x10
+    alias DE_POS = rsp + 0x18
+    alias DE_MOD = rsp + 0x20
+    push rbx
+    push r12
+    sub rsp, 0x28
+    mov [DE_NODE], rdi
+    call et_src_node_ptr
+    mov rbx, rax
+    mov rax, [rbx + AN_DECL_FLAGS]
+    shr rax, AN_VIS_SHIFT
+    and eax, 7
+    cmp eax, AN_VIS_PUB
+    jne de_no
+    mov rax, [rbx + AN_TEXT_PTR]
+    test rax, rax
+    je de_token_name
+    mov [DE_NAME], rax
+    mov rax, [rbx + AN_TEXT_LEN]
+    mov [DE_LEN], rax
+    jmp de_scan
+de_token_name:
+    mov rdi, [rbx + AN_TOKIDX]
+    test rdi, rdi
+    je de_no
+    call tok1_ptr
+    mov rcx, [rax + TK_PTR]
+    mov [DE_NAME], rcx
+    mov rcx, [rax + TK_LEN]
+    mov [DE_LEN], rcx
+de_scan:
+    mov rcx, [DE_LEN]
+    cmp rcx, 2
+    jb de_ok
+    sub rcx, 2
+    mov [DE_POS], rcx
+de_scan_loop:
+    mov rcx, [DE_POS]
+    mov rdx, [DE_NAME]
+    cmp byte [rdx + rcx], 0x3a
+    jne de_scan_next
+    cmp byte [rdx + rcx + 1], 0x3a
+    je de_check_path
+de_scan_next:
+    test rcx, rcx
+    je de_ok
+    dec rcx
+    mov [DE_POS], rcx
+    jmp de_scan_loop
+de_check_path:
+    mov rdi, [DE_NAME]
+    mov rsi, [DE_POS]
+    call et_find_module
+    cmp rax, -1
+    je de_no
+    mov [DE_MOD], rax
+de_mod_loop:
+    mov rcx, [DE_MOD]
+    test rcx, rcx
+    je de_ok
+    mov rdx, [MOD_TABLE_BUF + RB_PTR]
+    add rdx, rcx
+    cmp qword [rdx + ME_VIS_KIND], AN_VIS_PUB
+    jne de_no
+    mov rcx, [rdx + ME_PARENT]
+    test rcx, rcx
+    js de_no
+    mov [DE_MOD], rcx
+    jmp de_mod_loop
+de_ok:
+    mov eax, 1
+    jmp de_done
+de_no:
+    xor eax, eax
+de_done:
+    add rsp, 0x28
+    pop r12
+    pop rbx
+    ret
+}
+
+et_clone_node: // rdi=旧 AST 节点索引 -> rax=新 AST 节点索引
+{
+    alias CN_OLD = rsp
+    alias CN_NEW = rsp + 0x8
+    alias CN_KIND = rsp + 0x10
+    alias CN_TEXT_PTR = rsp + 0x18
+    alias CN_TEXT_LEN = rsp + 0x20
+    alias CN_TOKIDX = rsp + 0x28
+    alias CN_OPID = rsp + 0x30
+    alias CN_ORD_LO = rsp + 0x38
+    alias CN_ORD_HI = rsp + 0x40
+    alias CN_CUR = rsp + 0x48
+    alias CN_NEXT = rsp + 0x50
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x58
+    mov [CN_OLD], rdi
+    test rdi, rdi
+    je cn_zero
+    mov rax, [rel et_map_ptr]
+    mov rcx, rdi
+    shl rcx, 3
+    mov rdx, [rax + rcx]
+    test rdx, rdx
+    jne cn_map_hit
+    mov rdi, [CN_OLD]
+    call et_src_node_ptr
+    mov rbx, rax
+    mov rax, [rbx + AN_KIND]
+    mov [CN_KIND], rax
+    mov rcx, [rbx + AN_TEXT_PTR]
+    mov [CN_TEXT_PTR], rcx
+    mov rcx, [rbx + AN_TEXT_LEN]
+    mov [CN_TEXT_LEN], rcx
+    mov rcx, [rbx + AN_TOKIDX]
+    mov [CN_TOKIDX], rcx
+    mov rcx, [rbx + AN_OP_ID]
+    mov [CN_OPID], rcx
+    mov rax, [rel et_src_ord_ptr]
+    mov rcx, [CN_OLD]
+    shl rcx, 4
+    add rax, rcx
+    mov rcx, [rax + ORD_LO]
+    mov [CN_ORD_LO], rcx
+    mov rcx, [rax + ORD_HI]
+    mov [CN_ORD_HI], rcx
+    mov rdi, [CN_KIND]
+    call ast_new_node
+    mov [CN_NEW], rax
+    mov rdi, [rel et_map_ptr]
+    mov rcx, [CN_OLD]
+    shl rcx, 3
+    mov [rdi + rcx], rax
+    mov rdi, [CN_NEW]
+    call ast_ptr
+    mov rbx, rax
+    mov rcx, [CN_KIND]
+    mov [rbx + AN_KIND], rcx
+    mov rcx, [CN_TEXT_PTR]
+    mov [rbx + AN_TEXT_PTR], rcx
+    mov rcx, [CN_TEXT_LEN]
+    mov [rbx + AN_TEXT_LEN], rcx
+    mov rcx, [CN_TOKIDX]
+    mov [rbx + AN_TOKIDX], rcx
+    mov rcx, [CN_OPID]
+    mov [rbx + AN_OP_ID], rcx
+    mov rdi, [CN_NEW]
+    mov rsi, [CN_ORD_LO]
+    mov rdx, [CN_ORD_HI]
+    call ast_enum_ord_set
+    mov rax, [CN_KIND]
+    cmp rax, AN_FUNC
+    je cn_func_flags
+    cmp rax, AN_LET
+    je cn_let_flags
+    cmp rax, AN_TYPE_ALIAS
+    je cn_alias
+    jmp cn_children
+cn_func_flags:
+    mov rcx, [CN_OPID]
+    or rcx, AN_FLAG_EXTERN
+    mov rax, 0xfffffffffffffffd
+    and rcx, rax
+    mov rax, rcx
+    shr rax, AN_CONV_SHIFT
+    and eax, AN_TYPE_CONV_MASK
+    cmp eax, AN_CONV_RANLANG
+    jne cn_func_conv_done
+    mov rax, 0xffffffffffffff9f
+    and rcx, rax
+    mov rax, AN_CONV_C
+    shl rax, AN_ABI_SHIFT
+    or rcx, rax
+cn_func_conv_done:
+    mov [CN_OPID], rcx
+    mov rdi, [CN_NEW]
+    call ast_ptr
+    mov rcx, [CN_OPID]
+    mov [rax + AN_OP_ID], rcx
+    jmp cn_children
+cn_let_flags:
+    mov rcx, [CN_OPID]
+    or rcx, AN_FLAG_EXTERN
+    mov rax, 0xfffffffffffffffd
+    and rcx, rax
+    mov [CN_OPID], rcx
+    mov rdi, [CN_NEW]
+    call ast_ptr
+    mov rcx, [CN_OPID]
+    mov [rax + AN_OP_ID], rcx
+    jmp cn_children
+cn_alias:
+    mov rax, [CN_OPID]
+    mov rcx, ET_TYPE_IDX_MASK
+    and rcx, rax
+    test rcx, rcx
+    je cn_children
+    mov rdi, rcx
+    call et_clone_node
+    mov rcx, [CN_OPID]
+    mov rdx, ET_TYPE_HIGH_MASK
+    and rcx, rdx
+    or rcx, rax
+    mov [CN_OPID], rcx
+    mov rdi, [CN_NEW]
+    call ast_ptr
+    mov rcx, [CN_OPID]
+    mov [rax + AN_OP_ID], rcx
+cn_children:
+    mov rax, [CN_KIND]
+    cmp rax, AN_FUNC
+    je cn_func_children
+    cmp rax, AN_LET
+    je cn_let_children
+    mov rdi, [CN_OLD]
+    call et_src_node_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [CN_CUR], rcx
+cn_gen_loop:
+    mov rcx, [CN_CUR]
+    test rcx, rcx
+    je cn_done
+    mov rdi, rcx
+    call et_src_node_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [CN_NEXT], rdx
+    mov rdi, [CN_CUR]
+    call et_clone_node
+    mov r12, rax
+    mov rdi, [CN_NEW]
+    mov rsi, r12
+    call ast_append_child
+    mov rcx, [CN_NEXT]
+    mov [CN_CUR], rcx
+    jmp cn_gen_loop
+cn_func_children:
+    mov rdi, [CN_OLD]
+    call et_src_node_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [CN_CUR], rcx
+cn_func_loop:
+    mov rcx, [CN_CUR]
+    test rcx, rcx
+    je cn_done
+    mov rdi, rcx
+    call et_src_node_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [CN_NEXT], rdx
+    mov r12, [rax + AN_KIND]
+    cmp r12, AN_PARAMS
+    je cn_func_keep
+    cmp r12, AN_RETURNTYPE
+    je cn_func_keep
+    jmp cn_func_next
+cn_func_keep:
+    mov rdi, [CN_CUR]
+    call et_clone_node
+    mov r12, rax
+    mov rdi, [CN_NEW]
+    mov rsi, r12
+    call ast_append_child
+cn_func_next:
+    mov rcx, [CN_NEXT]
+    mov [CN_CUR], rcx
+    jmp cn_func_loop
+cn_let_children:
+    mov rdi, [CN_OLD]
+    call et_find_let_type
+    test rax, rax
+    je cn_done
+    mov rdi, rax
+    call et_clone_node
+    mov r12, rax
+    mov rdi, [CN_NEW]
+    mov rsi, r12
+    call ast_append_child
+    jmp cn_done
+cn_done:
+    mov rax, [CN_NEW]
+    jmp cn_ret
+cn_map_hit:
+    mov rax, rdx
+    jmp cn_ret
+cn_zero:
+    xor eax, eax
+cn_ret:
+    add rsp, 0x58
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+et_serialize_nodes:
+{
+    alias SN_I = rsp
+    alias SN_NODES = rsp + 0x8
+    alias SN_TOKS = rsp + 0x10
+    alias SN_TEXT_LEN = rsp + 0x18
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x28
+    lea rdi, [rel et_out_buf]
+    call std.buf.init
+    lea rdi, [rel et_text_buf]
+    call std.buf.init
+    lea rdi, [rel et_out_buf]
+    lea rsi, [rel et_magic]
+    mov edx, 0x8
+    call std.buf.append
+    test rax, rax
+    js et_die_oom
+    lea rdi, [rel et_out_buf]
+    xor esi, esi
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    xor esi, esi
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    xor esi, esi
+    call et_append_u64
+    mov rax, [AST_BUF + RB_LEN]
+    shr rax, 6
+    mov [SN_NODES], rax
+    mov qword [SN_I], 0
+sn_node_loop:
+    mov rax, [SN_I]
+    cmp rax, [SN_NODES]
+    jae sn_tok_start
+    mov r12, rax
+    shl r12, 6
+    add r12, [AST_BUF + RB_PTR]
+    mov r13, rax
+    shl r13, 4
+    add r13, [ORD_BUF + RB_PTR]
+    xor r14d, r14d
+    mov r15, [r12 + AN_TEXT_PTR]
+    test r15, r15
+    je sn_node_text_done
+    mov r15, [r12 + AN_TEXT_LEN]
+    test r15, r15
+    je sn_node_text_done
+    mov r14, [et_text_buf + RB_LEN]
+    lea rdi, [rel et_text_buf]
+    mov rsi, [r12 + AN_TEXT_PTR]
+    mov rdx, [r12 + AN_TEXT_LEN]
+    call std.buf.append
+    test rax, rax
+    js et_die_oom
+sn_node_text_done:
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r12 + AN_KIND]
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, r14
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, r15
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r12 + AN_TOKIDX]
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r12 + AN_OP_ID]
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r12 + AN_FIRST]
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r12 + AN_LAST]
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r12 + AN_NEXT]
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r13 + ORD_LO]
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r13 + ORD_HI]
+    call et_append_u64
+    inc qword [SN_I]
+    jmp sn_node_loop
+sn_tok_start:
+    mov rax, [TOK_BUF + RB_LEN]
+    shr rax, 6
+    mov [SN_TOKS], rax
+    mov qword [SN_I], 0
+sn_tok_loop:
+    mov rax, [SN_I]
+    cmp rax, [SN_TOKS]
+    jae sn_text_append
+    mov r12, rax
+    shl r12, 6
+    add r12, [TOK_BUF + RB_PTR]
+    xor r14d, r14d
+    mov r15, [r12 + TK_LEN]
+    test r15, r15
+    je sn_tok_text_done
+    mov rbx, [r12 + TK_PTR]
+    test rbx, rbx
+    je sn_tok_no_text
+    mov r14, [et_text_buf + RB_LEN]
+    lea rdi, [rel et_text_buf]
+    mov rsi, rbx
+    mov rdx, r15
+    call std.buf.append
+    test rax, rax
+    js et_die_oom
+    jmp sn_tok_text_done
+sn_tok_no_text:
+    xor r15d, r15d
+sn_tok_text_done:
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r12 + TK_KIND]
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r12 + TK_SUB]
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, r14
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, r15
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r12 + TK_LINE]
+    call et_append_u64
+    lea rdi, [rel et_out_buf]
+    mov rsi, [r12 + TK_COL]
+    call et_append_u64
+    inc qword [SN_I]
+    jmp sn_tok_loop
+sn_text_append:
+    mov rax, [et_text_buf + RB_LEN]
+    mov [SN_TEXT_LEN], rax
+    test rax, rax
+    je sn_patch
+    lea rdi, [rel et_out_buf]
+    mov rsi, [et_text_buf + RB_PTR]
+    mov rdx, rax
+    call std.buf.append
+    test rax, rax
+    js et_die_oom
+sn_patch:
+    mov r12, [et_out_buf + RB_PTR]
+    mov rax, [SN_NODES]
+    mov [r12 + 0x8], rax
+    mov rax, [SN_TOKS]
+    mov [r12 + 0x10], rax
+    mov rax, [SN_TEXT_LEN]
+    mov [r12 + 0x18], rax
+    add rsp, 0x28
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+    .export et_export_write
+et_export_write: // rdi=AST 根节点, rsi=路径 ptr, rdx=路径 len
+{
+    alias EW_ROOT = rsp
+    alias EW_PATH = rsp + 0x8
+    alias EW_PLEN = rsp + 0x10
+    alias EW_CUR = rsp + 0x18
+    alias EW_NEXT = rsp + 0x20
+    alias EW_NEWROOT = rsp + 0x28
+    alias EW_MAPLEN = rsp + 0x30
+    alias EW_MAPSIZE = rsp + 0x38
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x40
+    mov [EW_ROOT], rdi
+    mov [EW_PATH], rsi
+    mov [EW_PLEN], rdx
+    lea rbx, [rel et_save_ast]
+    mov rax, [AST_BUF + RB_PTR]
+    mov [rbx + RB_PTR], rax
+    mov rax, [AST_BUF + RB_LEN]
+    mov [rbx + RB_LEN], rax
+    mov rax, [AST_BUF + RB_CAP]
+    mov [rbx + RB_CAP], rax
+    lea rbx, [rel et_save_ord]
+    mov rax, [ORD_BUF + RB_PTR]
+    mov [rbx + RB_PTR], rax
+    mov rax, [ORD_BUF + RB_LEN]
+    mov [rbx + RB_LEN], rax
+    mov rax, [ORD_BUF + RB_CAP]
+    mov [rbx + RB_CAP], rax
+    mov rdi, AST_BUF
+    call std.buf.init
+    mov rdi, ORD_BUF
+    call std.buf.init
+    xor edi, edi
+    call ast_new_node
+    mov rdi, AN_AST_ROOT
+    call ast_new_node
+    mov [EW_NEWROOT], rax
+    mov rax, [rel et_save_ast]
+    mov [rel et_src_ast_ptr], rax
+    mov rax, [rel et_save_ord]
+    mov [rel et_src_ord_ptr], rax
+    mov rax, [rel et_save_ast]
+    mov rax, [rel et_save_ast + RB_LEN]
+    shr rax, 6
+    mov [EW_MAPLEN], rax
+    mov rcx, rax
+    shl rcx, 3
+    test rcx, rcx
+    jne ew_map_size_ok
+    mov rcx, 8
+ew_map_size_ok:
+    mov [EW_MAPSIZE], rcx
+    mov rdi, rcx
+    call std.mem.allocate
+    test rax, rax
+    je et_die_oom
+    mov [rel et_map_ptr], rax
+    mov rdi, rax
+    mov rsi, [EW_MAPSIZE]
+    xor edx, edx
+    call std.mem.fill
+    mov rdi, [EW_ROOT]
+    call et_src_node_ptr
+    mov rcx, [rax + AN_FIRST]
+    mov [EW_CUR], rcx
+ew_decl_loop:
+    mov rcx, [EW_CUR]
+    test rcx, rcx
+    je ew_decl_done
+    mov rdi, rcx
+    call et_src_node_ptr
+    mov rdx, [rax + AN_NEXT]
+    mov [EW_NEXT], rdx
+    mov rdi, [EW_CUR]
+    call et_decl_exportable
+    test eax, eax
+    je ew_decl_next
+    mov rdi, [EW_CUR]
+    call et_clone_node
+    mov rsi, rax
+    mov rdi, [EW_NEWROOT]
+    call ast_append_child
+ew_decl_next:
+    mov rcx, [EW_NEXT]
+    mov [EW_CUR], rcx
+    jmp ew_decl_loop
+ew_decl_done:
+    mov rdi, [rel et_map_ptr]
+    call std.mem.deallocate
+    call et_serialize_nodes
+    lea rbx, [rel et_save_ast]
+    mov rax, [rbx + RB_PTR]
+    mov [AST_BUF + RB_PTR], rax
+    mov rax, [rbx + RB_LEN]
+    mov [AST_BUF + RB_LEN], rax
+    mov rax, [rbx + RB_CAP]
+    mov [AST_BUF + RB_CAP], rax
+    lea rbx, [rel et_save_ord]
+    mov rax, [rbx + RB_PTR]
+    mov [ORD_BUF + RB_PTR], rax
+    mov rax, [rbx + RB_LEN]
+    mov [ORD_BUF + RB_LEN], rax
+    mov rax, [rbx + RB_CAP]
+    mov [ORD_BUF + RB_CAP], rax
+    mov rdi, [EW_PATH]
+    mov rsi, [EW_PLEN]
+    mov rdx, [et_out_buf + RB_PTR]
+    mov rcx, [et_out_buf + RB_LEN]
+    call std.io.file.write_file
+    test rax, rax
+    js et_die_write
+    add rsp, 0x40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+et_rasmh_append: // rdi=字节指针, rsi=长度
+    mov rdx, rsi
+    mov rsi, rdi
+    lea rdi, [rel et_out_buf]
+    call std.buf.append
+    test rax, rax
+    js et_die_oom
+    ret
+
+et_rasmh_byte: // edi=字节
+{
+    alias RB_BYTE = rsp
+    sub rsp, 0x10
+    mov [RB_BYTE], dil
+    mov rdi, rsp
+    mov esi, 0x1
+    call et_rasmh_append
+    add rsp, 0x10
+    ret
+}
+
+et_rasmh_name: // rdi=AST 节点指针 -> rax=名称指针, rdx=长度
+    mov rcx, [rdi + AN_TEXT_PTR]
+    test rcx, rcx
+    je et_rasmh_name_token
+    mov rax, rcx
+    mov rdx, [rdi + AN_TEXT_LEN]
+    ret
+et_rasmh_name_token:
+    mov rdi, [rdi + AN_TOKIDX]
+    test rdi, rdi
+    je et_rasmh_name_none
+    call tok1_ptr
+    mov rdx, [rax + TK_LEN]
+    mov rax, [rax + TK_PTR]
+    ret
+et_rasmh_name_none:
+    xor eax, eax
+    xor edx, edx
+    ret
+
+et_rasmh_emit_sym: // rdi=名称指针, rsi=长度
+{
+    alias ES_PTR = rsp
+    alias ES_LEN = rsp + 0x8
+    alias ES_I = rsp + 0x10
+    alias ES_OUT = rsp + 0x18
+    alias ES_BYTE = rsp + 0x20
+    sub rsp, 0x28
+    mov [ES_PTR], rdi
+    mov [ES_LEN], rsi
+    mov qword [ES_I], 0
+    mov qword [ES_OUT], 0
+es_loop:
+    mov rcx, [ES_I]
+    cmp rcx, [ES_LEN]
+    jae es_done
+    mov rax, [ES_PTR]
+    add rax, rcx
+    movzx edx, byte [rax]
+    mov [ES_BYTE], rdx
+    cmp edx, 0x3a
+    jne es_byte
+    mov rdx, [ES_I]
+    inc rdx
+    cmp rdx, [ES_LEN]
+    jae es_byte
+    cmp byte [rax + 0x1], 0x3a
+    jne es_byte
+    add qword [ES_I], 2
+    cmp qword [ES_OUT], 0
+    je es_loop
+    mov edi, 0x2e
+    call et_rasmh_byte
+    inc qword [ES_OUT]
+    jmp es_loop
+es_byte:
+    mov edi, [ES_BYTE]
+    call et_rasmh_byte
+    inc qword [ES_OUT]
+    inc qword [ES_I]
+    jmp es_loop
+es_done:
+    add rsp, 0x28
+    ret
+}
+
+    .export et_rasmh_write
+et_rasmh_write: // rdi=AST 根节点, rsi=路径 ptr, rdx=路径 len
+{
+    alias RW_ROOT = rsp
+    alias RW_PATH = rsp + 0x8
+    alias RW_PLEN = rsp + 0x10
+    alias RW_CUR = rsp + 0x18
+    alias RW_NEXT = rsp + 0x20
+    alias RW_NODE = rsp + 0x28
+    alias RW_NAME = rsp + 0x30
+    alias RW_NLEN = rsp + 0x38
+    push rbx
+    push r12
+    push r13
+    sub rsp, 0x40
+    mov [RW_ROOT], rdi
+    mov [RW_PATH], rsi
+    mov [RW_PLEN], rdx
+    lea rdi, [rel et_out_buf]
+    call std.buf.init
+    mov rdi, [RW_ROOT]
+    shl rdi, 6
+    add rdi, [AST_BUF + RB_PTR]
+    mov rcx, [rdi + AN_FIRST]
+    mov [RW_CUR], rcx
+rw_loop:
+    mov rcx, [RW_CUR]
+    test rcx, rcx
+    je rw_done
+    mov rdi, rcx
+    shl rdi, 6
+    add rdi, [AST_BUF + RB_PTR]
+    mov [RW_NODE], rdi
+    mov rax, [rdi + AN_NEXT]
+    mov [RW_NEXT], rax
+    mov rax, [rdi + AN_KIND]
+    cmp rax, AN_FUNC
+    je rw_check
+    cmp rax, AN_LET
+    jne rw_next
+rw_check:
+    mov rax, [rdi + AN_DECL_FLAGS]
+    test rax, AN_FLAG_EXTERN
+    jne rw_next
+    test rax, AN_FLAG_EXPORT
+    je rw_next
+    call et_rasmh_name
+    test rdx, rdx
+    je rw_next
+    mov [RW_NAME], rax
+    mov [RW_NLEN], rdx
+    lea rdi, [rel et_rasmh_prefix]
+    lea rsi, [rel et_rasmh_prefix_end]
+    sub rsi, rdi
+    call et_rasmh_append
+    mov rdi, [RW_NAME]
+    mov rsi, [RW_NLEN]
+    call et_rasmh_emit_sym
+    mov edi, 0xa
+    call et_rasmh_byte
+rw_next:
+    mov rcx, [RW_NEXT]
+    mov [RW_CUR], rcx
+    jmp rw_loop
+rw_done:
+    mov rdi, [RW_PATH]
+    mov rsi, [RW_PLEN]
+    mov rdx, [et_out_buf + RB_PTR]
+    mov rcx, [et_out_buf + RB_LEN]
+    call std.io.file.write_file
+    test rax, rax
+    js et_die_rasmh
+    add rsp, 0x40
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+    .export et_import_all
+et_import_all: // rdi=当前 AST 根节点
+{
+    alias IA_ROOT = rsp
+    alias IA_OFF = rsp + 0x8
+    alias IA_BASE = rsp + 0x10
+    push rbx
+    push r12
+    sub rsp, 0x18
+    mov [IA_ROOT], rdi
+    lea rbx, [rel et_imp_buf]
+    mov qword [IA_OFF], 0
+ia_loop:
+    mov rax, [IA_OFF]
+    cmp rax, [rbx + RB_LEN]
+    jae ia_done
+    mov r12, [rbx + RB_PTR]
+    add r12, rax
+    mov rdi, [r12]
+    mov rsi, [r12 + 0x8]
+    mov rdx, [IA_ROOT]
+    call et_import_one
+    add qword [IA_OFF], ET_PATH_ENTRY_SIZE
+    jmp ia_loop
+ia_done:
+    add rsp, 0x18
+    pop r12
+    pop rbx
+    ret
+}
+
+et_import_one: // rdi=路径 ptr, rsi=路径 len, rdx=当前 AST 根节点
+{
+    alias IO_PATH = rsp
+    alias IO_PLEN = rsp + 0x8
+    alias IO_ROOT = rsp + 0x10
+    alias IO_LEN = rsp + 0x18
+    alias IO_NODES = rsp + 0x20
+    alias IO_TOKS = rsp + 0x28
+    alias IO_TEXT_LEN = rsp + 0x30
+    alias IO_NODES_OFF = rsp + 0x38
+    alias IO_TOKS_OFF = rsp + 0x40
+    alias IO_TEXT_OFF = rsp + 0x48
+    alias IO_TEXT_STORE = rsp + 0x50
+    alias IO_I = rsp + 0x58
+    alias IO_REC = rsp + 0x60
+    alias IO_BASE_NODE = rsp + 0x68
+    alias IO_BASE_TOK = rsp + 0x70
+    alias IO_OLD_LEN = rsp + 0x78
+    alias IO_TMP = rsp + 0x80
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x88
+    mov [IO_PATH], rdi
+    mov [IO_PLEN], rsi
+    mov [IO_ROOT], rdx
+    lea rdi, [rel et_in_buf]
+    call std.buf.init
+    mov rdi, [IO_PATH]
+    mov rsi, [IO_PLEN]
+    lea rdx, [rel et_in_buf]
+    call std.io.file.read_all_buf
+    test rax, rax
+    js et_die_read
+    mov [IO_LEN], rax
+    cmp qword [IO_LEN], ET_HEADER_SIZE
+    jb et_die_bad
+    mov rbx, [et_in_buf + RB_PTR]
+    mov rax, ET_MAGIC
+    cmp [rbx], rax
+    jne et_die_bad
+    mov rax, [rbx + 0x8]
+    mov [IO_NODES], rax
+    mov rax, [rbx + 0x10]
+    mov [IO_TOKS], rax
+    mov rax, [rbx + 0x18]
+    mov [IO_TEXT_LEN], rax
+    mov qword [IO_NODES_OFF], ET_HEADER_SIZE
+    mov rax, [IO_NODES]
+    mov rcx, ET_NODE_REC_SIZE
+    mul rcx
+    test rdx, rdx
+    jne et_die_bad
+    add rax, ET_HEADER_SIZE
+    jc et_die_bad
+    mov [IO_TOKS_OFF], rax
+    mov rax, [IO_TOKS]
+    mov rcx, ET_TOK_REC_SIZE
+    mul rcx
+    test rdx, rdx
+    jne et_die_bad
+    add rax, [IO_TOKS_OFF]
+    jc et_die_bad
+    mov [IO_TEXT_OFF], rax
+    mov rcx, [IO_TEXT_LEN]
+    add rax, rcx
+    jc et_die_bad
+    cmp rax, [IO_LEN]
+    ja et_die_bad
+    xor eax, eax
+    mov [IO_TEXT_STORE], rax
+    mov rcx, [IO_TEXT_LEN]
+    test rcx, rcx
+    je io_tokens_start
+    mov rdi, rcx
+    call std.mem.allocate
+    test rax, rax
+    je et_die_oom
+    mov [IO_TEXT_STORE], rax
+    mov rdi, rax
+    mov rsi, [et_in_buf + RB_PTR]
+    add rsi, [IO_TEXT_OFF]
+    mov rdx, [IO_TEXT_LEN]
+    call std.mem.copy
+io_tokens_start:
+    mov rax, [TOK_BUF + RB_LEN]
+    shr rax, 6
+    mov [IO_BASE_TOK], rax
+    mov rcx, [IO_TOKS]
+    test rcx, rcx
+    je io_nodes_start
+    mov rdx, rcx
+    shl rdx, 6
+    add rdx, [TOK_BUF + RB_LEN]
+    jc et_die_oom
+    mov [IO_OLD_LEN], rdx
+    mov rdi, TOK_BUF
+    mov rsi, rdx
+    call std.buf.resize
+    test rax, rax
+    js et_die_oom
+    mov rax, [TOK_BUF + RB_LEN]
+    mov rcx, [IO_TOKS]
+    shl rcx, 6
+    sub rax, rcx
+    mov rdi, [TOK_BUF + RB_PTR]
+    add rdi, rax
+    mov rsi, rcx
+    xor edx, edx
+    call std.mem.fill
+    mov qword [IO_I], 0
+io_tok_loop:
+    mov rax, [IO_I]
+    cmp rax, [IO_TOKS]
+    jae io_nodes_start
+    mov r12, rax
+    shl r12, 4
+    mov rcx, rax
+    shl rcx, 5
+    add r12, rcx
+    add r12, [et_in_buf + RB_PTR]
+    add r12, [IO_TOKS_OFF]
+    mov r13, [IO_I]
+    add r13, [IO_BASE_TOK]
+    shl r13, 6
+    add r13, [TOK_BUF + RB_PTR]
+    mov rax, [r12 + 0x0]
+    mov [r13 + TK_KIND], rax
+    mov rax, [r12 + 0x8]
+    mov [r13 + TK_SUB], rax
+    mov r14, [r12 + 0x10]
+    mov r15, [r12 + 0x18]
+    test r15, r15
+    je io_tok_no_text
+    add r14, [IO_TEXT_STORE]
+io_tok_no_text:
+    mov [r13 + TK_PTR], r14
+    mov [r13 + TK_LEN], r15
+    mov rax, [r12 + 0x20]
+    mov [r13 + TK_LINE], rax
+    mov rax, [r12 + 0x28]
+    mov [r13 + TK_COL], rax
+    inc qword [IO_I]
+    jmp io_tok_loop
+io_nodes_start:
+    mov rax, [AST_BUF + RB_LEN]
+    shr rax, 6
+    mov [IO_BASE_NODE], rax
+    mov rcx, [IO_NODES]
+    test rcx, rcx
+    je io_splice
+    mov rdx, rcx
+    shl rdx, 6
+    add rdx, [AST_BUF + RB_LEN]
+    jc et_die_oom
+    mov rdi, AST_BUF
+    mov rsi, rdx
+    call std.buf.resize
+    test rax, rax
+    js et_die_oom
+    mov rcx, [IO_NODES]
+    mov rsi, rcx
+    shl rsi, 4
+    add rsi, [ORD_BUF + RB_LEN]
+    jc et_die_oom
+    mov rdi, ORD_BUF
+    call std.buf.resize
+    test rax, rax
+    js et_die_oom
+    mov qword [IO_I], 0
+io_node_loop:
+    mov rax, [IO_I]
+    cmp rax, [IO_NODES]
+    jae io_splice
+    mov r12, rax
+    shl r12, 4
+    mov rcx, rax
+    shl rcx, 6
+    add r12, rcx
+    add r12, [et_in_buf + RB_PTR]
+    add r12, [IO_NODES_OFF]
+    mov r13, [IO_I]
+    add r13, [IO_BASE_NODE]
+    mov r14, r13
+    shl r14, 6
+    add r14, [AST_BUF + RB_PTR]
+    mov r15, r13
+    shl r15, 4
+    add r15, [ORD_BUF + RB_PTR]
+    mov rax, [r12 + 0x0]
+    mov [r14 + AN_KIND], rax
+    mov rbx, [r12 + 0x10]
+    test rbx, rbx
+    je io_node_no_text
+    mov rcx, [r12 + 0x8]
+    add rcx, [IO_TEXT_STORE]
+    mov [r14 + AN_TEXT_PTR], rcx
+    jmp io_node_text_len
+io_node_no_text:
+    mov qword [r14 + AN_TEXT_PTR], 0
+io_node_text_len:
+    mov [r14 + AN_TEXT_LEN], rbx
+    mov rcx, [r12 + 0x18]
+    test rcx, rcx
+    je io_node_no_tok
+    add rcx, [IO_BASE_TOK]
+io_node_no_tok:
+    mov [r14 + AN_TOKIDX], rcx
+    mov rcx, [r12 + 0x20]
+    cmp qword [r14 + AN_KIND], AN_TYPE_ALIAS
+    jne io_node_opid_store
+    mov rdx, ET_TYPE_IDX_MASK
+    and rdx, rcx
+    test rdx, rdx
+    je io_node_opid_store
+    add rdx, [IO_BASE_NODE]
+    mov rax, ET_TYPE_HIGH_MASK
+    and rcx, rax
+    or rcx, rdx
+io_node_opid_store:
+    mov [r14 + AN_OP_ID], rcx
+    mov rcx, [r12 + 0x28]
+    test rcx, rcx
+    je io_node_no_first
+    add rcx, [IO_BASE_NODE]
+io_node_no_first:
+    mov [r14 + AN_FIRST], rcx
+    mov rcx, [r12 + 0x30]
+    test rcx, rcx
+    je io_node_no_last
+    add rcx, [IO_BASE_NODE]
+io_node_no_last:
+    mov [r14 + AN_LAST], rcx
+    mov rcx, [r12 + 0x38]
+    test rcx, rcx
+    je io_node_no_next
+    add rcx, [IO_BASE_NODE]
+io_node_no_next:
+    mov [r14 + AN_NEXT], rcx
+    mov rax, [r12 + 0x40]
+    mov [r15 + ORD_LO], rax
+    mov rax, [r12 + 0x48]
+    mov [r15 + ORD_HI], rax
+    inc qword [IO_I]
+    jmp io_node_loop
+io_splice:
+    cmp qword [IO_NODES], 1
+    jbe io_free
+    mov r12, [IO_BASE_NODE]
+    inc r12
+    shl r12, 6
+    add r12, [AST_BUF + RB_PTR]
+    mov r13, [r12 + AN_FIRST]
+    test r13, r13
+    je io_free
+    mov r14, [r12 + AN_LAST]
+    mov r15, [IO_ROOT]
+    shl r15, 6
+    add r15, [AST_BUF + RB_PTR]
+    mov rax, [r15 + AN_FIRST]
+    test rax, rax
+    jne io_splice_append
+    mov [r15 + AN_FIRST], r13
+    mov [r15 + AN_LAST], r14
+    jmp io_free
+io_splice_append:
+    mov rcx, [r15 + AN_LAST]
+    shl rcx, 6
+    add rcx, [AST_BUF + RB_PTR]
+    mov [rcx + AN_NEXT], r13
+    mov [r15 + AN_LAST], r14
+io_free:
+    lea rdi, [rel et_in_buf]
+    call std.buf.free
+    add rsp, 0x88
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+}
+
+    .section rodata
+et_rasmh_prefix:
+    .str "    .extern "
+et_rasmh_prefix_end:
+et_magic:
+    .str "RANTREE1"
+et_msg_oom:
+    .str "out of memory"
+et_msg_oom_end:
+et_msg_read:
+    .str "cannot read export tree"
+et_msg_read_end:
+et_msg_write:
+    .str "cannot write export tree"
+et_msg_write_end:
+et_msg_bad:
+    .str "invalid export tree"
+et_msg_bad_end:
+et_msg_rasmh:
+    .str "cannot write rasm header"
+et_msg_rasmh_end:
